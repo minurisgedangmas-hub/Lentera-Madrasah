@@ -2,11 +2,13 @@ import React, { useMemo, useState } from 'react';
 import { CheckCircle2, Clock, Database, Search, Shield, UserCheck, UserPlus, Users } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import {
+  approveMadrasahRegistration,
   createOrUpdateRoleInvite,
+  rejectMadrasahRegistration,
   seedSampleSchoolData,
   updateUserRoleByAdmin,
 } from '../services/schoolService';
-import { RoleInvite, StudentRecord, UserProfile, UserRole } from '../types/school';
+import { MadrasahRegistrationRecord, RoleInvite, StudentRecord, UserProfile, UserRole } from '../types/school';
 
 const PRESET_SUBJECTS = [
   "Al-Qur'an Hadis",
@@ -26,10 +28,12 @@ export function AdminManagementView({
   users,
   invites,
   students,
+  madrasahRegistrations = [],
 }: {
   users: UserProfile[];
   invites: RoleInvite[];
   students: StudentRecord[];
+  madrasahRegistrations?: MadrasahRegistrationRecord[];
 }) {
   const { firebaseUser, profile } = useAuth();
   const [inviteEmail, setInviteEmail] = useState('');
@@ -53,6 +57,34 @@ export function AdminManagementView({
   const [pendingStudentDrafts, setPendingStudentDrafts] = useState<Record<string, string[]>>({});
   const [pendingSearchDrafts, setPendingSearchDrafts] = useState<Record<string, string>>({});
   const [approvingUid, setApprovingUid] = useState<string | null>(null);
+  const [approvingRegId, setApprovingRegId] = useState<string | null>(null);
+
+  const pendingMadrasahs = useMemo(
+    () => madrasahRegistrations.filter((m) => m.status === 'pending'),
+    [madrasahRegistrations]
+  );
+
+  const handleApproveMadrasah = async (reg: MadrasahRegistrationRecord) => {
+    setApprovingRegId(reg.id);
+    setFeedback(null);
+    try {
+      await approveMadrasahRegistration(reg, firebaseUser?.uid, firebaseUser?.displayName || 'Super Admin');
+      setFeedback(`Madrasah ${reg.namaMadrasah} berhasil disetujui dan diaktifkan.`);
+    } finally {
+      setApprovingRegId(null);
+    }
+  };
+
+  const handleRejectMadrasah = async (regId: string) => {
+    setApprovingRegId(regId);
+    setFeedback(null);
+    try {
+      await rejectMadrasahRegistration(regId);
+      setFeedback('Pendaftaran madrasah telah ditolak.');
+    } finally {
+      setApprovingRegId(null);
+    }
+  };
 
   const sortedStudents = useMemo(
     () =>
@@ -301,6 +333,75 @@ export function AdminManagementView({
           <span>{feedback}</span>
         </div>
       )}
+
+      {/* Persetujuan Pendaftaran Madrasah Baru */}
+      <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl overflow-hidden shadow-sm">
+        <div className="px-6 py-4 bg-[#062C21] text-white flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <Shield className="w-5 h-5 text-[#F3D88B]" />
+            <h2 className="font-display text-base font-bold text-white">
+              Persetujuan Pendaftaran Madrasah ({pendingMadrasahs.length})
+            </h2>
+          </div>
+          <span className="text-xs font-medium text-[#C6DDD4]">
+            Kontrol Akses Multi-Lembaga
+          </span>
+        </div>
+
+        <div className="p-5">
+          {pendingMadrasahs.length === 0 ? (
+            <p className="text-sm text-[#4A5550]">
+              Belum ada permohonan pendaftaran madrasah baru yang menunggu persetujuan.
+            </p>
+          ) : (
+            <div className="space-y-4">
+              {pendingMadrasahs.map((reg) => (
+                <div
+                  key={reg.id}
+                  className="p-4 rounded-xl border border-emerald-800/20 bg-white space-y-3 shadow-xs"
+                >
+                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                    <div>
+                      <h3 className="font-display text-base font-bold text-slate-900">
+                        {reg.namaMadrasah}
+                      </h3>
+                      <p className="text-xs text-slate-600 mt-0.5">
+                        {reg.namaYayasan} · NPSN: <span className="font-mono font-semibold">{reg.npsn}</span> · NSM: <span className="font-mono font-semibold">{reg.nsm}</span>
+                      </p>
+                      <p className="text-xs text-slate-500 mt-1">
+                        Alamat: {reg.alamat} · Kepala Madrasah: {reg.namaKepalaMadrasah}
+                      </p>
+                      <p className="text-xs text-emerald-800 font-medium mt-1">
+                        Admin Pendaftar: {reg.adminName} ({reg.adminEmail})
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={approvingRegId === reg.id}
+                        onClick={() => void handleApproveMadrasah(reg)}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#064E3B] text-white text-xs font-semibold hover:bg-[#04392B] transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        <CheckCircle2 className="w-4 h-4 text-[#F3D88B]" />
+                        <span>{approvingRegId === reg.id ? 'Memproses...' : 'Setujui Madrasah'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={approvingRegId === reg.id}
+                        onClick={() => void handleRejectMadrasah(reg.id)}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-red-300 bg-red-50 text-red-800 text-xs font-semibold hover:bg-red-100 transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        <span>Tolak</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
 
       {/* Cara B: Queue of self-signed-in users waiting verification */}
       <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl overflow-hidden">

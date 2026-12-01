@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   Bell,
-  BookOpenCheck,
   CalendarCheck,
   ChevronDown,
   ChevronRight,
-  Compass,
+  ClipboardList,
   Database,
   ExternalLink,
+  FileCheck2,
   FolderKanban,
   GraduationCap,
   Landmark,
@@ -16,10 +16,9 @@ import {
   Mail,
   Megaphone,
   Menu,
-  PiggyBank,
+  Printer,
   Send,
   Shield,
-  ShieldCheck,
   Users,
   Wallet,
   X,
@@ -27,7 +26,7 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { useSchoolData } from '../hooks/useSchoolData';
 import { seedSampleSchoolData } from '../services/schoolService';
-import { FinanceClassLevel, MadrasahIdentity, PortalPreviewMode } from '../types/school';
+import { MadrasahIdentity, PortalPreviewMode } from '../types/school';
 import {
   AdministrationMailView,
   AdministrasiSubmenu,
@@ -38,7 +37,6 @@ import {
 import { AdminManagementView } from './AdminManagementView';
 import { AnnouncementsView } from './AnnouncementsView';
 import {
-  CLASS_LEVELS_1_TO_6,
   FinanceManagementView,
   KeuanganSubmenu,
 } from './FinanceManagementView';
@@ -60,7 +58,6 @@ type NavTab =
   | 'identitas'
   | 'guru'
   | 'data_siswa'
-  | 'absensi'
   | 'keuangan'
   | 'administrasi'
   | 'pengumuman'
@@ -70,39 +67,12 @@ type NavTab =
 const KEUANGAN_SUBMENUS: Array<{
   id: KeuanganSubmenu;
   label: string;
-  classItemPrefix: string;
-  hasClassSubmenus: boolean;
-  icon: typeof Wallet;
+  icon: typeof Landmark;
 }> = [
-  { id: 'kas_kelas', label: 'KAS Kelas 1-6', classItemPrefix: 'Kas', hasClassSubmenus: true, icon: Wallet },
-  {
-    id: 'tabungan_siswa',
-    label: 'Tabungan Siswa Kelas 1-6',
-    classItemPrefix: 'Tabungan',
-    hasClassSubmenus: true,
-    icon: PiggyBank,
-  },
-  {
-    id: 'tabungan_wajib_6',
-    label: 'Tabungan Wajib Kelas 6',
-    classItemPrefix: 'Tabungan Wajib',
-    hasClassSubmenus: false,
-    icon: ShieldCheck,
-  },
-  {
-    id: 'pembayaran_kursus',
-    label: 'Pembayaran Kursus',
-    classItemPrefix: 'Kursus',
-    hasClassSubmenus: true,
-    icon: BookOpenCheck,
-  },
-  {
-    id: 'ekstra_pramuka',
-    label: 'Kegiatan Ekstra Pramuka',
-    classItemPrefix: 'Pramuka',
-    hasClassSubmenus: true,
-    icon: Compass,
-  },
+  { id: 'erkam', label: 'ERKAM (Jan–Des)', icon: ClipboardList },
+  { id: 'bos_madrasah', label: 'BOS Madrasah', icon: Landmark },
+  { id: 'cetak_kwitansi', label: 'Cetak Kwitansi', icon: Printer },
+  { id: 'bukti_fisik', label: 'Bukti Fisik', icon: FileCheck2 },
 ];
 
 export function DashboardWorkspace() {
@@ -115,12 +85,16 @@ export function DashboardWorkspace() {
     announcements,
     notifications,
     unreadCount,
+    publicProfiles,
     allUsers,
     roleInvites,
     teachers,
     studentMutations,
     financeTransactions,
+    erkamPlans,
+    physicalProofs,
     outgoingMails,
+    madrasahRegistrations,
     attendanceReportLinks,
     loading,
     latestToast,
@@ -158,9 +132,7 @@ export function DashboardWorkspace() {
   const [guruSubmenu, setGuruSubmenu] = useState<GuruSubmenu>('direktori');
   const [siswaSubmenu, setSiswaSubmenu] = useState<SiswaSubmenu>('daftar');
   const [keuanganSubmenu, setKeuanganSubmenu] = useState<KeuanganSubmenu | null>(null);
-  const [keuanganClassLevel, setKeuanganClassLevel] = useState<FinanceClassLevel | null>(null);
   const [keuanganMenuOpen, setKeuanganMenuOpen] = useState(false);
-  const [expandedFinanceCategory, setExpandedFinanceCategory] = useState<KeuanganSubmenu | null>(null);
   const [administrasiSubmenu, setAdministrasiSubmenu] = useState<AdministrasiSubmenu | null>(null);
   const [administrasiSecondSubmenu, setAdministrasiSecondSubmenu] =
     useState<SuratMenyuratSubmenu | null>(null);
@@ -193,7 +165,6 @@ export function DashboardWorkspace() {
         ? [{ id: 'guru' as NavTab, label: 'Data Guru', icon: GraduationCap }]
         : []),
       { id: 'data_siswa', label: 'Data Siswa', icon: Users },
-      { id: 'absensi', label: 'Laporan Absensi', icon: CalendarCheck },
       { id: 'keuangan', label: 'Keuangan Madrasah', icon: Wallet },
       { id: 'administrasi', label: 'Administrasi', icon: FolderKanban },
       { id: 'notifikasi', label: 'Notifikasi Real-Time', icon: Bell },
@@ -209,9 +180,7 @@ export function DashboardWorkspace() {
     setPreviewMode(mode);
     setActiveTab('pengumuman');
     setKeuanganSubmenu(null);
-    setKeuanganClassLevel(null);
     setKeuanganMenuOpen(false);
-    setExpandedFinanceCategory(null);
     setAdministrasiSubmenu(null);
     setAdministrasiSecondSubmenu(null);
     setSuratKeluarCategory('semua');
@@ -254,11 +223,7 @@ export function DashboardWorkspace() {
         : 'Data Siswa / Daftar Siswa'
       : activeTab === 'keuangan'
       ? keuanganSubmenu
-        ? `Keuangan Madrasah / ${KEUANGAN_SUBMENUS.find((s) => s.id === keuanganSubmenu)?.label || ''}${
-            keuanganClassLevel && keuanganSubmenu !== 'tabungan_wajib_6'
-              ? ` / ${keuanganClassLevel}`
-              : ''
-          }`
+        ? `Keuangan Madrasah / ${KEUANGAN_SUBMENUS.find((s) => s.id === keuanganSubmenu)?.label || ''}`
         : 'Keuangan Madrasah'
       : activeTab === 'administrasi'
       ? administrasiSubmenu === 'surat_menyurat'
@@ -334,9 +299,7 @@ export function DashboardWorkspace() {
                         } else {
                           setActiveTab('keuangan');
                           setKeuanganSubmenu(null);
-                          setKeuanganClassLevel(null);
                           setKeuanganMenuOpen(true);
-                          setExpandedFinanceCategory(null);
                           setAdministrasiMenuOpen(false);
                         }
                       }}
@@ -366,98 +329,29 @@ export function DashboardWorkspace() {
                         {KEUANGAN_SUBMENUS.map((sub) => {
                           const SubIcon = sub.icon;
                           const subActive = activeTab === 'keuangan' && keuanganSubmenu === sub.id;
-                          const isCatExpanded = expandedFinanceCategory === sub.id;
-
-                          if (!sub.hasClassSubmenus) {
-                            return (
-                              <button
-                                key={sub.id}
-                                type="button"
-                                onClick={() => {
-                                  setActiveTab('keuangan');
-                                  setKeuanganSubmenu(sub.id);
-                                  setKeuanganClassLevel('Kelas 6');
-                                  setExpandedFinanceCategory(null);
-                                  setMobileMenuOpen(false);
-                                }}
-                                className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer text-left ${
-                                  subActive
-                                    ? 'bg-[#D4A74A] text-[#062C21] font-semibold'
-                                    : 'text-[#B8D5CA] hover:bg-[#0B3C2E] hover:text-[#FAF8F2]'
-                                }`}
-                              >
-                                <SubIcon
-                                  className={`w-3.5 h-3.5 shrink-0 ${
-                                    subActive ? 'text-[#062C21]' : 'text-[#8BB7A7]'
-                                  }`}
-                                />
-                                <span className="truncate">{sub.label}</span>
-                              </button>
-                            );
-                          }
 
                           return (
-                            <div key={sub.id} className="space-y-1">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setActiveTab('keuangan');
-                                  setKeuanganSubmenu(sub.id);
-                                  setKeuanganClassLevel(null);
-                                  setExpandedFinanceCategory((prev) =>
-                                    prev === sub.id ? null : sub.id
-                                  );
-                                }}
-                                className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer text-left ${
-                                  subActive && !keuanganClassLevel
-                                    ? 'bg-[#0F533F] text-[#FAF8F2] border border-[#2A7860]'
-                                    : subActive
-                                    ? 'bg-[#0B3C2E] text-[#F3D88B]'
-                                    : 'text-[#B8D5CA] hover:bg-[#0B3C2E] hover:text-[#FAF8F2]'
+                            <button
+                              key={sub.id}
+                              type="button"
+                              onClick={() => {
+                                setActiveTab('keuangan');
+                                setKeuanganSubmenu(sub.id);
+                                setMobileMenuOpen(false);
+                              }}
+                              className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer text-left ${
+                                subActive
+                                  ? 'bg-[#D4A74A] text-[#062C21] font-semibold'
+                                  : 'text-[#B8D5CA] hover:bg-[#0B3C2E] hover:text-[#FAF8F2]'
+                              }`}
+                            >
+                              <SubIcon
+                                className={`w-3.5 h-3.5 shrink-0 ${
+                                  subActive ? 'text-[#062C21]' : 'text-[#8BB7A7]'
                                 }`}
-                              >
-                                <span className="flex items-center gap-2 min-w-0">
-                                  <SubIcon
-                                    className={`w-3.5 h-3.5 shrink-0 ${
-                                      subActive ? 'text-[#F3D88B]' : 'text-[#8BB7A7]'
-                                    }`}
-                                  />
-                                  <span className="truncate">{sub.label}</span>
-                                </span>
-                                {isCatExpanded ? (
-                                  <ChevronDown className="w-3.5 h-3.5 shrink-0 text-[#F3D88B]" />
-                                ) : (
-                                  <ChevronRight className="w-3.5 h-3.5 shrink-0 text-[#8BB7A7]" />
-                                )}
-                              </button>
-
-                              {isCatExpanded && (
-                                <div className="ml-3 pl-2.5 border-l border-[#1C5E4A] flex flex-col gap-0.5">
-                                  {CLASS_LEVELS_1_TO_6.map((cls) => {
-                                    const clsActive = subActive && keuanganClassLevel === cls;
-                                    return (
-                                      <button
-                                        key={cls}
-                                        type="button"
-                                        onClick={() => {
-                                          setActiveTab('keuangan');
-                                          setKeuanganSubmenu(sub.id);
-                                          setKeuanganClassLevel(cls);
-                                          setMobileMenuOpen(false);
-                                        }}
-                                        className={`w-full text-left px-2.5 py-1.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
-                                          clsActive
-                                            ? 'bg-[#D4A74A] text-[#062C21] font-semibold'
-                                            : 'text-[#B8D5CA] hover:bg-[#0B3C2E] hover:text-[#FAF8F2]'
-                                        }`}
-                                      >
-                                        {sub.classItemPrefix} {cls}
-                                      </button>
-                                    );
-                                  })}
-                                </div>
-                              )}
-                            </div>
+                              />
+                              <span className="truncate">{sub.label}</span>
+                            </button>
                           );
                         })}
                       </div>
@@ -483,7 +377,6 @@ export function DashboardWorkspace() {
                           setSuratMenyuratOpen(true);
                           setSuratKeluarOpen(false);
                           setKeuanganMenuOpen(false);
-                          setExpandedFinanceCategory(null);
                         }
                       }}
                       className={`w-full flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-lg text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
@@ -641,7 +534,6 @@ export function DashboardWorkspace() {
                   onClick={() => {
                     setActiveTab(item.id);
                     setKeuanganMenuOpen(false);
-                    setExpandedFinanceCategory(null);
                     setAdministrasiMenuOpen(false);
                     setMobileMenuOpen(false);
                   }}
@@ -833,29 +725,21 @@ export function DashboardWorkspace() {
                 />
               )}
 
-              {activeTab === 'absensi' && canTeach && (
-                <AbsensiPreviewView
-                  links={attendanceReportLinks}
-                  classes={classes}
-                  fallbackAbsensiReportUrl={madrasahIdentity?.absensiReportUrl}
-                  madrasahName={madrasahIdentity?.namaMadrasah}
-                  canEdit={canTeach}
-                  isAdmin={isAdminAccount}
-                />
-              )}
+
 
               {activeTab === 'keuangan' && canTeach && (
                 <FinanceManagementView
                   transactions={financeTransactions}
-                  students={students}
+                  erkamPlans={erkamPlans}
+                  physicalProofs={physicalProofs}
+                  teachers={teachers}
+                  publicProfiles={publicProfiles}
                   madrasahName={madrasahIdentity?.namaMadrasah}
+                  madrasahIdentity={madrasahIdentity}
                   activeSubmenu={keuanganSubmenu}
                   onChangeSubmenu={(sub) => {
                     setKeuanganSubmenu(sub);
-                    setExpandedFinanceCategory(sub);
                   }}
-                  selectedClass={keuanganClassLevel}
-                  onChangeClass={setKeuanganClassLevel}
                 />
               )}
 
@@ -906,6 +790,7 @@ export function DashboardWorkspace() {
                   users={allUsers}
                   invites={roleInvites}
                   students={students}
+                  madrasahRegistrations={madrasahRegistrations}
                 />
               )}
             </>
@@ -983,10 +868,10 @@ function TeacherOverview({
           </button>
           <button
             type="button"
-            onClick={() => onNavigate('absensi')}
+            onClick={() => onNavigate('keuangan')}
             className="px-4 py-2 rounded-lg border border-[#2C6B57] bg-[#0B3A2C] text-[#FAF8F2] text-sm font-medium hover:bg-[#104A39] transition-colors whitespace-nowrap cursor-pointer"
           >
-            Laporan Absensi
+            Keuangan Madrasah
           </button>
         </div>
       </div>
@@ -1099,106 +984,40 @@ function TeacherOverview({
         </div>
       </div>
 
-      {/* External Attendance Preview Card & Announcements */}
+      {/* Keuangan & ERKAM Summary Card */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-7 bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl overflow-hidden flex flex-col">
+        <div className="lg:col-span-12 bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl overflow-hidden flex flex-col">
           <div className="px-5 py-4 border-b border-[#EAE6DB] bg-[#F5F3EC] flex items-center justify-between">
-            <h2 className="text-base font-semibold text-slate-900">Preview Laporan Absensi</h2>
+            <h2 className="text-base font-semibold text-slate-900">Keuangan &amp; ERKAM Madrasah</h2>
             <button
               type="button"
-              onClick={() => onNavigate('absensi')}
+              onClick={() => onNavigate('keuangan')}
               className="text-xs font-semibold text-[#064E3B] hover:text-emerald-950 cursor-pointer"
             >
-              Kelola Link &amp; Preview
+              Kelola Keuangan
             </button>
           </div>
-          <div className="p-6 flex-1 flex flex-col justify-between gap-4">
-            {hasAnyAttendanceLink ? (
-              <>
-                <div className="space-y-2">
-                  <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-[#E4EFE9] text-[#064E3B] text-xs font-semibold">
-                    <CalendarCheck className="w-3.5 h-3.5" />
-                    <span>
-                      {attendanceReportLinksCount > 0
-                        ? `${attendanceReportLinksCount} Rombel Terhubung`
-                        : 'Aplikasi Absensi Terhubung'}
-                    </span>
-                  </div>
-                  <p className="text-sm text-slate-700 leading-relaxed">
-                    Laporan kehadiran siswa dipisahkan per kelas dan rombel serta dapat dipratinjau langsung dari menu{' '}
-                    <span className="font-semibold text-slate-900">Lihat Laporan Absensi</span> di halaman depan.
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2.5 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('absensi')}
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#064E3B] text-[#FAF8F2] text-xs font-semibold hover:bg-[#04392B] transition-colors cursor-pointer"
-                  >
-                    <CalendarCheck className="w-3.5 h-3.5 text-[#F3D88B]" />
-                    <span>Buka Preview &amp; Kelola Link</span>
-                  </button>
-                  {absensiUrl && (
-                    <a
-                      href={absensiUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-[#D4CFC2] bg-white text-xs font-semibold text-slate-800 hover:bg-[#F5F3EC] transition-colors"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                      <span>Buka di Tab Baru</span>
-                    </a>
-                  )}
-                </div>
-              </>
-            ) : (
-              <div className="py-4 text-center space-y-3">
-                <p className="text-sm text-slate-600">
-                  Tautan laporan absensi per kelas &amp; rombel belum ditambahkan. Tempel link laporan absensi Anda agar tampil di halaman depan.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('absensi')}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#064E3B] text-[#FAF8F2] text-xs font-semibold hover:bg-[#04392B] transition-colors cursor-pointer"
-                >
-                  <CalendarCheck className="w-3.5 h-3.5 text-[#F3D88B]" />
-                  <span>Atur Link Per Kelas &amp; Rombel</span>
-                </button>
+          <div className="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-2 max-w-2xl">
+              <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-[#E4EFE9] text-[#064E3B] text-xs font-semibold">
+                <Wallet className="w-3.5 h-3.5" />
+                <span>Pengelolaan Dana BOS &amp; Bukti Fisik</span>
               </div>
-            )}
-          </div>
-        </div>
-
-        <div className="lg:col-span-5 bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl overflow-hidden">
-          <div className="px-5 py-4 border-b border-[#EAE6DB] bg-[#F5F3EC] flex items-center justify-between">
-            <h2 className="text-base font-semibold text-slate-900">Pengumuman Madrasah</h2>
-            <button
-              type="button"
-              onClick={() => onNavigate('pengumuman')}
-              className="text-xs font-semibold text-[#064E3B] hover:text-emerald-950 cursor-pointer"
-            >
-              Lihat Semua
-            </button>
-          </div>
-          <div className="divide-y divide-[#EFECE2]">
-            {announcements.length === 0 ? (
-              <p className="p-8 text-center text-sm text-slate-500">
-                Belum ada pengumuman aktif.
+              <p className="text-sm text-slate-700 leading-relaxed">
+                Kelola perencanaan anggaran ERKAM, pencatatan BOS Madrasah, cetak kwitansi, serta bukti fisik daftar penerima honor secara transparan dan terstruktur.
               </p>
-            ) : (
-              announcements.slice(0, 4).map((ann) => (
-                <div key={ann.id} className="px-5 py-3.5 hover:bg-[#F5F3EC]/70 transition-colors">
-                  <div className="text-xs text-slate-500 mb-1">
-                    <span className="font-semibold text-[#064E3B]">{ann.category}</span>
-                    <span className="mx-1.5">·</span>
-                    <span>Untuk {ann.targetAudience}</span>
-                  </div>
-                  <p className="text-sm font-semibold text-slate-900">{ann.title}</p>
-                  <p className="text-xs text-slate-600 mt-1 line-clamp-2">{ann.content}</p>
-                </div>
-              ))
-            )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => onNavigate('keuangan')}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#064E3B] text-[#FAF8F2] text-xs font-semibold hover:bg-[#04392B] transition-colors cursor-pointer"
+              >
+                <Wallet className="w-4 h-4 text-[#F3D88B]" />
+                <span>Buka Menu Keuangan Madrasah</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>

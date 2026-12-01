@@ -13,7 +13,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
   clampString,
   DATE_PATTERN,
@@ -32,6 +32,7 @@ import {
   AttendanceRecord,
   AttendanceReportLink,
   AttendanceStatus,
+  ErkamPlanRecord,
   FinanceCategory,
   FinanceClassLevel,
   FinancePaymentStatus,
@@ -42,6 +43,9 @@ import {
   OutgoingMailCategory,
   OutgoingMailPriority,
   OutgoingMailRecord,
+  PhysicalProofRecipientItem,
+  PhysicalProofRecord,
+  PhysicalProofType,
   OutgoingMailStatus,
   SchoolClass,
   StudentEntryType,
@@ -53,6 +57,7 @@ import {
   TeacherRecord,
   UserProfile,
   UserRole,
+  MadrasahRegistrationRecord,
 } from '../types/school';
 import {
   findMatchingSchoolClass,
@@ -1021,7 +1026,7 @@ export async function markNotificationRead(notif: NotificationRecord, currentUid
 
 export async function createOrUpdateRoleInvite(input: {
   email: string;
-  role: 'guru' | 'siswa' | 'orangtua';
+  role: 'admin' | 'guru' | 'siswa' | 'orangtua';
   displayName: string;
   linkedStudentIds: string[];
   classIds: string[];
@@ -1669,6 +1674,10 @@ export interface FinanceTransactionInput {
   transactionType: FinanceTransactionType;
   amount: number;
   transactionDate: string;
+  realizationDate?: string;
+  accountCode?: string;
+  receiptNumber?: string;
+  erkamPlanId?: string;
   studentId?: string;
   studentName?: string;
   title: string;
@@ -1688,6 +1697,8 @@ export async function createFinanceTransaction(
   const path = `financeTransactions/${id}`;
   const safeAmount = sanitizeFinanceAmount(input.amount);
   const safeDate = DATE_PATTERN.test(input.transactionDate) ? input.transactionDate : todayIsoDate();
+  const safeRealizationDate =
+    input.realizationDate && DATE_PATTERN.test(input.realizationDate) ? input.realizationDate : '';
 
   try {
     await setDoc(doc(db, 'financeTransactions', id), {
@@ -1697,6 +1708,10 @@ export async function createFinanceTransaction(
       transactionType: input.transactionType,
       amount: safeAmount,
       transactionDate: safeDate,
+      realizationDate: safeRealizationDate,
+      accountCode: clampString(input.accountCode || '', LIMITS.FINANCE_CODE_MAX),
+      receiptNumber: clampString(input.receiptNumber || '', LIMITS.FINANCE_RECEIPT_MAX),
+      erkamPlanId: clampString(input.erkamPlanId || '', LIMITS.ID_MAX),
       studentId: clampString(input.studentId || '', LIMITS.ID_MAX),
       studentName: clampString(input.studentName || '', LIMITS.DISPLAY_NAME_MAX),
       title: clampString(input.title, LIMITS.FINANCE_TITLE_MAX),
@@ -1720,6 +1735,8 @@ export async function updateFinanceTransaction(
   const path = `financeTransactions/${record.id}`;
   const safeAmount = sanitizeFinanceAmount(input.amount);
   const safeDate = DATE_PATTERN.test(input.transactionDate) ? input.transactionDate : todayIsoDate();
+  const safeRealizationDate =
+    input.realizationDate && DATE_PATTERN.test(input.realizationDate) ? input.realizationDate : '';
 
   try {
     await updateDoc(doc(db, 'financeTransactions', record.id), {
@@ -1727,6 +1744,10 @@ export async function updateFinanceTransaction(
       transactionType: input.transactionType,
       amount: safeAmount,
       transactionDate: safeDate,
+      realizationDate: safeRealizationDate,
+      accountCode: clampString(input.accountCode || '', LIMITS.FINANCE_CODE_MAX),
+      receiptNumber: clampString(input.receiptNumber || '', LIMITS.FINANCE_RECEIPT_MAX),
+      erkamPlanId: clampString(input.erkamPlanId || '', LIMITS.ID_MAX),
       studentId: clampString(input.studentId || '', LIMITS.ID_MAX),
       studentName: clampString(input.studentName || '', LIMITS.DISPLAY_NAME_MAX),
       title: clampString(input.title, LIMITS.FINANCE_TITLE_MAX),
@@ -1744,6 +1765,315 @@ export async function deleteFinanceTransaction(record: FinanceTransactionRecord)
     await deleteDoc(doc(db, 'financeTransactions', record.id));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `financeTransactions/${record.id}`);
+  }
+}
+
+export interface ErkamPlanInput {
+  year: number;
+  month: number;
+  activityName: string;
+  componentCode?: string;
+  plannedAmount?: number;
+  notes?: string;
+}
+
+function sanitizeErkamYear(raw: number): number {
+  if (!Number.isFinite(raw)) return new Date().getFullYear();
+  return Math.max(2020, Math.min(2100, Math.round(raw)));
+}
+
+function sanitizeErkamMonth(raw: number): number {
+  if (!Number.isFinite(raw)) return 1;
+  return Math.max(1, Math.min(12, Math.round(raw)));
+}
+
+export async function createErkamPlan(
+  input: ErkamPlanInput & { actorUid: string; actorName: string }
+) {
+  const id = makeDocId('erk');
+  const path = `erkamPlans/${id}`;
+  const safeYear = sanitizeErkamYear(input.year);
+  const safeMonth = sanitizeErkamMonth(input.month);
+  const safeAmount = Math.max(0, sanitizeFinanceAmount(input.plannedAmount ?? 0));
+
+  try {
+    await setDoc(doc(db, 'erkamPlans', id), {
+      id,
+      year: safeYear,
+      month: safeMonth,
+      activityName: clampString(input.activityName, LIMITS.ERKAM_ACTIVITY_MAX),
+      componentCode: clampString(input.componentCode || '', LIMITS.ERKAM_COMPONENT_MAX),
+      plannedAmount: safeAmount,
+      notes: clampString(input.notes || '', LIMITS.ERKAM_NOTES_MAX),
+      createdBy: input.actorUid,
+      createdByName: clampString(input.actorName || 'Pengelola Madrasah', LIMITS.DISPLAY_NAME_MAX),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function createErkamPlansForMonths(
+  input: Omit<ErkamPlanInput, 'month'> & {
+    months: number[];
+    actorUid: string;
+    actorName: string;
+  }
+) {
+  const uniqueMonths = Array.from(
+    new Set(input.months.map((m) => sanitizeErkamMonth(m)))
+  ).sort((a, b) => a - b);
+  if (uniqueMonths.length === 0) return [];
+
+  const safeYear = sanitizeErkamYear(input.year);
+  const safeAmount = Math.max(0, sanitizeFinanceAmount(input.plannedAmount ?? 0));
+  const safeActivity = clampString(input.activityName, LIMITS.ERKAM_ACTIVITY_MAX);
+  const safeComponent = clampString(input.componentCode || '', LIMITS.ERKAM_COMPONENT_MAX);
+  const safeNotes = clampString(input.notes || '', LIMITS.ERKAM_NOTES_MAX);
+  const safeActorName = clampString(input.actorName || 'Pengelola Madrasah', LIMITS.DISPLAY_NAME_MAX);
+
+  const batch = writeBatch(db);
+  const createdIds: string[] = [];
+
+  for (const month of uniqueMonths) {
+    const id = makeDocId(`erk_${month}`);
+    createdIds.push(id);
+    batch.set(doc(db, 'erkamPlans', id), {
+      id,
+      year: safeYear,
+      month,
+      activityName: safeActivity,
+      componentCode: safeComponent,
+      plannedAmount: safeAmount,
+      notes: safeNotes,
+      createdBy: input.actorUid,
+      createdByName: safeActorName,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+    return createdIds;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, 'erkamPlans/batch');
+  }
+}
+
+export async function updateErkamPlan(
+  record: ErkamPlanRecord,
+  input: ErkamPlanInput
+) {
+  const path = `erkamPlans/${record.id}`;
+  const safeYear = sanitizeErkamYear(input.year);
+  const safeMonth = sanitizeErkamMonth(input.month);
+  const safeAmount = Math.max(0, sanitizeFinanceAmount(input.plannedAmount ?? 0));
+
+  try {
+    await updateDoc(doc(db, 'erkamPlans', record.id), {
+      year: safeYear,
+      month: safeMonth,
+      activityName: clampString(input.activityName, LIMITS.ERKAM_ACTIVITY_MAX),
+      componentCode: clampString(input.componentCode || '', LIMITS.ERKAM_COMPONENT_MAX),
+      plannedAmount: safeAmount,
+      notes: clampString(input.notes || '', LIMITS.ERKAM_NOTES_MAX),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteErkamPlan(record: ErkamPlanRecord) {
+  try {
+    await deleteDoc(doc(db, 'erkamPlans', record.id));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `erkamPlans/${record.id}`);
+  }
+}
+
+export interface PhysicalProofInput {
+  proofType: PhysicalProofType;
+  title: string;
+  periodLabel: string;
+  proofDate: string;
+  budgetYear: number;
+  budgetMonth: number;
+  sourceOfFunds: string;
+  accountCode?: string;
+  receiptNumber?: string;
+  bosTransactionId?: string;
+  activityName?: string;
+  recipients: PhysicalProofRecipientItem[];
+  headmasterName?: string;
+  treasurerName?: string;
+  signaturePlace?: string;
+  notes?: string;
+}
+
+function sanitizePhysicalProofRecipients(
+  rawList: PhysicalProofRecipientItem[]
+): PhysicalProofRecipientItem[] {
+  const cleaned = rawList
+    .slice(0, LIMITS.PROOF_RECIPIENTS_MAX)
+    .map((item) => {
+      const recipientName = clampString(item.recipientName || '', LIMITS.DISPLAY_NAME_MAX);
+      const roleTitle = clampString(item.roleTitle || '', LIMITS.TEACHER_POSITION_MAX);
+      const volumeRaw = Number(item.volume);
+      const volume = Number.isFinite(volumeRaw)
+        ? Math.max(0, Math.min(10000, Math.round(volumeRaw * 100) / 100))
+        : 1;
+      const unitLabel = clampString(item.unitLabel || 'Bulan', LIMITS.PROOF_UNIT_MAX) || 'Bulan';
+      const unitRate = sanitizeFinanceAmount(Number(item.unitRate));
+      const grossRaw = Math.round(volume * unitRate);
+      const grossAmount = sanitizeFinanceAmount(
+        Number.isFinite(item.grossAmount) && item.grossAmount > 0 ? item.grossAmount : grossRaw
+      );
+      const taxAmount = Math.min(grossAmount, sanitizeFinanceAmount(Number(item.taxAmount || 0)));
+      const netAmount = Math.max(0, grossAmount - taxAmount);
+      const notes = clampString(item.notes || '', LIMITS.PROOF_ITEM_NOTES_MAX);
+      return {
+        recipientName,
+        roleTitle,
+        volume,
+        unitLabel,
+        unitRate,
+        grossAmount,
+        taxAmount,
+        netAmount,
+        notes,
+      };
+    })
+    .filter((item) => item.recipientName.length >= 1);
+
+  if (cleaned.length === 0) {
+    return [
+      {
+        recipientName: 'Penerima',
+        roleTitle: '-',
+        volume: 1,
+        unitLabel: 'Bulan',
+        unitRate: 0,
+        grossAmount: 0,
+        taxAmount: 0,
+        netAmount: 0,
+        notes: '',
+      },
+    ];
+  }
+  return cleaned;
+}
+
+export async function createPhysicalProof(
+  input: PhysicalProofInput & { actorUid: string; actorName: string }
+) {
+  const id = makeDocId('pf');
+  const path = `physicalProofs/${id}`;
+  const safeDate = DATE_PATTERN.test(input.proofDate) ? input.proofDate : todayIsoDate();
+  const safeYear = sanitizeErkamYear(input.budgetYear);
+  const safeMonth = sanitizeErkamMonth(input.budgetMonth);
+  const recipients = sanitizePhysicalProofRecipients(input.recipients);
+  const totalGross = sanitizeFinanceAmount(
+    recipients.reduce((acc, item) => acc + item.grossAmount, 0)
+  );
+  const totalTax = sanitizeFinanceAmount(
+    recipients.reduce((acc, item) => acc + item.taxAmount, 0)
+  );
+  const totalNet = sanitizeFinanceAmount(
+    recipients.reduce((acc, item) => acc + item.netAmount, 0)
+  );
+
+  try {
+    await setDoc(doc(db, 'physicalProofs', id), {
+      id,
+      proofType: input.proofType,
+      title: clampString(input.title, LIMITS.PROOF_TITLE_MAX),
+      periodLabel: clampString(input.periodLabel || '', LIMITS.PROOF_PERIOD_MAX),
+      proofDate: safeDate,
+      budgetYear: safeYear,
+      budgetMonth: safeMonth,
+      sourceOfFunds: clampString(input.sourceOfFunds || '', LIMITS.PROOF_SOURCE_MAX),
+      accountCode: clampString(input.accountCode || '', LIMITS.FINANCE_CODE_MAX),
+      receiptNumber: clampString(input.receiptNumber || '', LIMITS.FINANCE_RECEIPT_MAX),
+      bosTransactionId: clampString(input.bosTransactionId || '', LIMITS.ID_MAX),
+      activityName: clampString(input.activityName || '', LIMITS.PROOF_ACTIVITY_MAX),
+      recipientCount: recipients.length,
+      totalGross,
+      totalTax,
+      totalNet,
+      recipients,
+      headmasterName: clampString(input.headmasterName || '', LIMITS.HEADMASTER_MAX),
+      treasurerName: clampString(input.treasurerName || '', LIMITS.HEADMASTER_MAX),
+      signaturePlace: clampString(input.signaturePlace || '', LIMITS.PROOF_PLACE_MAX),
+      notes: clampString(input.notes || '', LIMITS.PROOF_NOTES_MAX),
+      createdBy: input.actorUid,
+      createdByName: clampString(input.actorName || 'Pengelola Madrasah', LIMITS.DISPLAY_NAME_MAX),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function updatePhysicalProof(
+  record: PhysicalProofRecord,
+  input: PhysicalProofInput
+) {
+  const path = `physicalProofs/${record.id}`;
+  const safeDate = DATE_PATTERN.test(input.proofDate) ? input.proofDate : todayIsoDate();
+  const safeYear = sanitizeErkamYear(input.budgetYear);
+  const safeMonth = sanitizeErkamMonth(input.budgetMonth);
+  const recipients = sanitizePhysicalProofRecipients(input.recipients);
+  const totalGross = sanitizeFinanceAmount(
+    recipients.reduce((acc, item) => acc + item.grossAmount, 0)
+  );
+  const totalTax = sanitizeFinanceAmount(
+    recipients.reduce((acc, item) => acc + item.taxAmount, 0)
+  );
+  const totalNet = sanitizeFinanceAmount(
+    recipients.reduce((acc, item) => acc + item.netAmount, 0)
+  );
+
+  try {
+    await updateDoc(doc(db, 'physicalProofs', record.id), {
+      proofType: input.proofType,
+      title: clampString(input.title, LIMITS.PROOF_TITLE_MAX),
+      periodLabel: clampString(input.periodLabel || '', LIMITS.PROOF_PERIOD_MAX),
+      proofDate: safeDate,
+      budgetYear: safeYear,
+      budgetMonth: safeMonth,
+      sourceOfFunds: clampString(input.sourceOfFunds || '', LIMITS.PROOF_SOURCE_MAX),
+      accountCode: clampString(input.accountCode || '', LIMITS.FINANCE_CODE_MAX),
+      receiptNumber: clampString(input.receiptNumber || '', LIMITS.FINANCE_RECEIPT_MAX),
+      bosTransactionId: clampString(input.bosTransactionId || '', LIMITS.ID_MAX),
+      activityName: clampString(input.activityName || '', LIMITS.PROOF_ACTIVITY_MAX),
+      recipientCount: recipients.length,
+      totalGross,
+      totalTax,
+      totalNet,
+      recipients,
+      headmasterName: clampString(input.headmasterName || '', LIMITS.HEADMASTER_MAX),
+      treasurerName: clampString(input.treasurerName || '', LIMITS.HEADMASTER_MAX),
+      signaturePlace: clampString(input.signaturePlace || '', LIMITS.PROOF_PLACE_MAX),
+      notes: clampString(input.notes || '', LIMITS.PROOF_NOTES_MAX),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deletePhysicalProof(record: PhysicalProofRecord) {
+  try {
+    await deleteDoc(doc(db, 'physicalProofs', record.id));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `physicalProofs/${record.id}`);
   }
 }
 
@@ -1906,5 +2236,115 @@ export async function deleteOutgoingMail(record: OutgoingMailRecord) {
     handleFirestoreError(err, OperationType.DELETE, `outgoingMails/${record.id}`);
   }
 }
+
+export interface MadrasahRegistrationInput {
+  npsn: string;
+  nsm: string;
+  namaMadrasah: string;
+  namaYayasan: string;
+  alamat: string;
+  namaKepalaMadrasah: string;
+  adminEmail: string;
+  adminName: string;
+  adminUid: string;
+}
+
+export async function submitMadrasahRegistration(input: MadrasahRegistrationInput) {
+  const id = makeDocId('madreg');
+  const path = `madrasahRegistrations/${id}`;
+  try {
+    await setDoc(doc(db, 'madrasahRegistrations', id), {
+      id,
+      npsn: clampString(input.npsn, LIMITS.NPSN_MAX),
+      nsm: clampString(input.nsm, LIMITS.NSM_MAX),
+      namaMadrasah: clampString(input.namaMadrasah, LIMITS.MADRASAH_NAME_MAX),
+      namaYayasan: clampString(input.namaYayasan, LIMITS.YAYASAN_MAX),
+      alamat: clampString(input.alamat, LIMITS.ADDRESS_MAX),
+      namaKepalaMadrasah: clampString(input.namaKepalaMadrasah, LIMITS.HEADMASTER_MAX),
+      adminEmail: clampString(input.adminEmail, LIMITS.EMAIL_MAX).toLowerCase(),
+      adminName: clampString(input.adminName, LIMITS.DISPLAY_NAME_MAX),
+      status: 'pending',
+      adminUid: sanitizeIdToken(input.adminUid, ''),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function approveMadrasahRegistration(
+  reg: MadrasahRegistrationRecord,
+  actorUid?: string,
+  actorName?: string
+) {
+  const path = `madrasahRegistrations/${reg.id}`;
+  const currentUid = actorUid || auth.currentUser?.uid || '';
+
+  try {
+    // 1. Update registration status in madrasahRegistrations
+    await updateDoc(doc(db, 'madrasahRegistrations', reg.id), {
+      status: 'approved',
+      updatedAt: serverTimestamp(),
+    });
+
+    // 2. Automatically create/update a role invite for the admin Google email
+    if (reg.adminEmail && currentUid) {
+      try {
+        await createOrUpdateRoleInvite({
+          email: reg.adminEmail,
+          role: 'admin',
+          displayName: reg.adminName || reg.namaMadrasah,
+          linkedStudentIds: [],
+          classIds: [],
+          assignedSubjects: [],
+          adminUid: currentUid,
+        });
+      } catch (inviteErr) {
+        console.warn('Could not auto-create role invite for approved madrasah admin:', inviteErr);
+      }
+    }
+
+    // 3. If adminUid is already known (already logged in), update user directly
+    if (reg.adminUid) {
+      try {
+        await updateDoc(doc(db, 'users', reg.adminUid), {
+          role: 'admin',
+          updatedAt: serverTimestamp(),
+        });
+        await setDoc(
+          doc(db, 'publicProfiles', reg.adminUid),
+          {
+            uid: reg.adminUid,
+            displayName: reg.adminName || reg.namaMadrasah,
+            roleLabel: 'Admin',
+            departmentOrClass: reg.namaMadrasah,
+            isPublic: true,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      } catch (userErr) {
+        console.warn('Could not update user record directly:', userErr);
+      }
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function rejectMadrasahRegistration(regId: string) {
+  const path = `madrasahRegistrations/${regId}`;
+  try {
+    await updateDoc(doc(db, 'madrasahRegistrations', regId), {
+      status: 'rejected',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
 
 

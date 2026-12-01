@@ -28,7 +28,7 @@ export interface PublicProfile {
 export interface RoleInvite {
   id: string;
   email: string;
-  role: 'guru' | 'siswa' | 'orangtua';
+  role: 'admin' | 'guru' | 'siswa' | 'orangtua';
   displayName: string;
   linkedStudentIds: string[];
   classIds: string[];
@@ -193,6 +193,24 @@ export interface NotificationRecord {
 
 export type AccreditationStatus = 'A' | 'B' | 'C' | 'Belum Terakreditasi';
 
+export type MadrasahRegistrationStatus = 'pending' | 'approved' | 'rejected';
+
+export interface MadrasahRegistrationRecord {
+  id: string;
+  npsn: string;
+  nsm: string;
+  namaMadrasah: string;
+  namaYayasan: string;
+  alamat: string;
+  namaKepalaMadrasah: string;
+  adminEmail: string;
+  adminName: string;
+  status: MadrasahRegistrationStatus;
+  adminUid: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
 export interface MadrasahIdentity {
   id: string;
   namaYayasan: string;
@@ -251,12 +269,7 @@ export interface TeacherRecord {
   updatedAt: Timestamp;
 }
 
-export type FinanceCategory =
-  | 'kas_kelas'
-  | 'tabungan_siswa'
-  | 'tabungan_wajib_6'
-  | 'pembayaran_kursus'
-  | 'ekstra_pramuka';
+export type FinanceCategory = 'bos_madrasah';
 
 export type FinanceClassLevel =
   | 'Kelas 1'
@@ -278,10 +291,79 @@ export interface FinanceTransactionRecord {
   transactionType: FinanceTransactionType;
   amount: number;
   transactionDate: string;
+  realizationDate?: string;
+  accountCode?: string;
+  receiptNumber?: string;
+  erkamPlanId?: string;
   studentId: string;
   studentName: string;
   title: string;
   paymentStatus: FinancePaymentStatus;
+  notes: string;
+  createdBy: string;
+  createdByName: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface ErkamPlanRecord {
+  id: string;
+  year: number;
+  month: number; // 1 = Januari .. 12 = Desember
+  activityName: string;
+  componentCode: string;
+  plannedAmount: number;
+  notes: string;
+  createdBy: string;
+  createdByName: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export type PhysicalProofType =
+  | 'honor_guru'
+  | 'honor_bendahara'
+  | 'honor_operator'
+  | 'honor_kebersihan'
+  | 'honor_ekstra'
+  | 'honor_panitia'
+  | 'transport_kegiatan'
+  | 'konsumsi_kegiatan'
+  | 'bukti_lainnya';
+
+export interface PhysicalProofRecipientItem {
+  recipientName: string;
+  roleTitle: string;
+  volume: number;
+  unitLabel: string;
+  unitRate: number;
+  grossAmount: number;
+  taxAmount: number;
+  netAmount: number;
+  notes: string;
+}
+
+export interface PhysicalProofRecord {
+  id: string;
+  proofType: PhysicalProofType;
+  title: string;
+  periodLabel: string;
+  proofDate: string;
+  budgetYear: number;
+  budgetMonth: number;
+  sourceOfFunds: string;
+  accountCode: string;
+  receiptNumber: string;
+  bosTransactionId: string;
+  activityName: string;
+  recipientCount: number;
+  totalGross: number;
+  totalTax: number;
+  totalNet: number;
+  recipients: PhysicalProofRecipientItem[];
+  headmasterName: string;
+  treasurerName: string;
+  signaturePlace?: string;
   notes: string;
   createdBy: string;
   createdByName: string;

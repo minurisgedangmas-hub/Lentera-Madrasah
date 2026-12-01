@@ -18,10 +18,12 @@ import {
   AnnouncementRecord,
   AttendanceRecord,
   AttendanceReportLink,
+  ErkamPlanRecord,
   FinanceTransactionRecord,
   MadrasahIdentity,
   NotificationRecord,
   OutgoingMailRecord,
+  PhysicalProofRecord,
   PublicProfile,
   RoleInvite,
   SchoolClass,
@@ -29,6 +31,7 @@ import {
   StudentRecord,
   TeacherRecord,
   UserProfile,
+  MadrasahRegistrationRecord,
 } from '../types/school';
 
 function sortByCreatedDesc<T extends { createdAt?: { toMillis?: () => number } }>(items: T[]): T[] {
@@ -137,7 +140,10 @@ export function useSchoolData() {
   const [teachers, setTeachers] = useState<TeacherRecord[]>([]);
   const [studentMutations, setStudentMutations] = useState<StudentMutationRecord[]>([]);
   const [financeTransactions, setFinanceTransactions] = useState<FinanceTransactionRecord[]>([]);
+  const [erkamPlans, setErkamPlans] = useState<ErkamPlanRecord[]>([]);
+  const [physicalProofs, setPhysicalProofs] = useState<PhysicalProofRecord[]>([]);
   const [outgoingMails, setOutgoingMails] = useState<OutgoingMailRecord[]>([]);
+  const [madrasahRegistrations, setMadrasahRegistrations] = useState<MadrasahRegistrationRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [latestToast, setLatestToast] = useState<NotificationRecord | null>(null);
 
@@ -159,6 +165,8 @@ export function useSchoolData() {
       setTeachers([]);
       setStudentMutations([]);
       setFinanceTransactions([]);
+      setErkamPlans([]);
+      setPhysicalProofs([]);
       setOutgoingMails([]);
       setLoading(false);
       initialNotifLoadedRef.current = false;
@@ -339,6 +347,16 @@ export function useSchoolData() {
           (err) => handleFirestoreError(err, OperationType.LIST, 'teachers')
         )
       );
+      unsubs.push(
+        onSnapshot(
+          collection(db, 'madrasahRegistrations'),
+          (snap) => {
+            const rows = snap.docs.map((d) => ({ id: d.id, ...d.data() } as MadrasahRegistrationRecord));
+            setMadrasahRegistrations(sortByCreatedDesc(rows));
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'madrasahRegistrations')
+        )
+      );
     }
 
     // 10. Student Mutations (admin sees all, teacher sees mutations they created)
@@ -377,6 +395,48 @@ export function useSchoolData() {
             setFinanceTransactions(items);
           },
           (err) => handleFirestoreError(err, OperationType.LIST, 'financeTransactions')
+        )
+      );
+
+      // 11b. ERKAM Annual/Monthly Plans (Keuangan Madrasah)
+      const erkamQuery =
+        role === 'admin'
+          ? collection(db, 'erkamPlans')
+          : query(collection(db, 'erkamPlans'), where('createdBy', '==', uid));
+
+      unsubs.push(
+        onSnapshot(
+          erkamQuery,
+          (snap) => {
+            const items = snap.docs.map((d) => d.data() as ErkamPlanRecord);
+            items.sort((a, b) => {
+              if (b.year !== a.year) return b.year - a.year;
+              if (a.month !== b.month) return a.month - b.month;
+              return a.activityName.localeCompare(b.activityName, 'id-ID');
+            });
+            setErkamPlans(items);
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'erkamPlans')
+        )
+      );
+
+      // 11c. Bukti Fisik (Daftar Penerima Honor & Pengeluaran BOS)
+      const proofQuery =
+        role === 'admin'
+          ? collection(db, 'physicalProofs')
+          : query(collection(db, 'physicalProofs'), where('createdBy', '==', uid));
+
+      unsubs.push(
+        onSnapshot(
+          proofQuery,
+          (snap) => {
+            const items = sortByCreatedDesc(
+              snap.docs.map((d) => d.data() as PhysicalProofRecord)
+            );
+            items.sort((a, b) => b.proofDate.localeCompare(a.proofDate));
+            setPhysicalProofs(items);
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'physicalProofs')
         )
       );
 
@@ -473,7 +533,10 @@ export function useSchoolData() {
     teachers,
     studentMutations,
     financeTransactions,
+    erkamPlans,
+    physicalProofs,
     outgoingMails,
+    madrasahRegistrations,
     attendanceReportLinks,
     loading,
     latestToast,

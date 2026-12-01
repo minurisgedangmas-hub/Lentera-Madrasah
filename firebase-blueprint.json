@@ -102,7 +102,7 @@
         },
         "role": {
           "type": "string",
-          "enum": ["guru", "siswa", "orangtua"]
+          "enum": ["admin", "guru", "siswa", "orangtua"]
         },
         "displayName": {
           "type": "string",
@@ -967,7 +967,7 @@
     },
     "FinanceTransaction": {
       "title": "FinanceTransaction",
-      "description": "Madrasah financial ledger entry covering Class KAS 1-6, Student Savings 1-6, Class 6 Mandatory Savings, Course Payments, and Pramuka Extracurricular funds.",
+      "description": "Madrasah financial ledger entry for BOS Madrasah (Bantuan Operasional Sekolah Madrasah) receipts and expenditures.",
       "type": "object",
       "properties": {
         "id": {
@@ -978,7 +978,7 @@
         },
         "category": {
           "type": "string",
-          "enum": ["kas_kelas", "tabungan_siswa", "tabungan_wajib_6", "pembayaran_kursus", "ekstra_pramuka"]
+          "enum": ["bos_madrasah"]
         },
         "classLevel": {
           "type": "string",
@@ -996,6 +996,22 @@
           "minLength": 10,
           "maxLength": 10,
           "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "realizationDate": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "accountCode": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "receiptNumber": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "erkamPlanId": {
+          "type": "string",
+          "maxLength": 128
         },
         "studentId": {
           "type": "string",
@@ -1039,6 +1055,213 @@
         }
       },
       "required": ["id", "category", "classLevel", "transactionType", "amount", "transactionDate", "studentId", "studentName", "title", "paymentStatus", "notes", "createdBy", "createdByName", "createdAt", "updatedAt"]
+    },
+    "ErkamPlan": {
+      "title": "ErkamPlan",
+      "description": "Annual/monthly Madrasah ERKAM (Rencana Kerja dan Anggaran Madrasah) expenditure plan from January to December.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "year": {
+          "type": "integer",
+          "description": "Budget fiscal year (2020-2100)"
+        },
+        "month": {
+          "type": "integer",
+          "description": "Calendar month 1 (Januari) to 12 (Desember)"
+        },
+        "activityName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160
+        },
+        "componentCode": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "Komponen / Standar SNP (8 Standar Nasional Pendidikan)"
+        },
+        "plannedAmount": {
+          "type": "number",
+          "description": "Legacy/optional numeric field defaulting to 0 when Pagu Anggaran is omitted"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "year", "month", "activityName", "componentCode", "plannedAmount", "notes", "createdBy", "createdByName", "createdAt", "updatedAt"]
+    },
+    "PhysicalProof": {
+      "title": "PhysicalProof",
+      "description": "Madrasah BOS physical proof (Bukti Fisik) such as honorarium recipient lists for teachers, treasurer, operator, staff, committees, or activity transport.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "proofType": {
+          "type": "string",
+          "enum": [
+            "honor_guru",
+            "honor_bendahara",
+            "honor_operator",
+            "honor_kebersihan",
+            "honor_ekstra",
+            "honor_panitia",
+            "transport_kegiatan",
+            "konsumsi_kegiatan",
+            "bukti_lainnya"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 180
+        },
+        "periodLabel": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "proofDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "budgetYear": {
+          "type": "integer",
+          "description": "Budget fiscal year (2020-2100)"
+        },
+        "budgetMonth": {
+          "type": "integer",
+          "description": "Calendar month 1..12"
+        },
+        "sourceOfFunds": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "accountCode": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "receiptNumber": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "bosTransactionId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "activityName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "recipientCount": {
+          "type": "integer"
+        },
+        "totalGross": {
+          "type": "number"
+        },
+        "totalTax": {
+          "type": "number"
+        },
+        "totalNet": {
+          "type": "number"
+        },
+        "recipients": {
+          "type": "array",
+          "description": "Bounded list (1..50) of recipient maps"
+        },
+        "headmasterName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "treasurerName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "signaturePlace": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Optional signature city/location (kedudukan), e.g., Lumajang"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "proofType",
+        "title",
+        "periodLabel",
+        "proofDate",
+        "budgetYear",
+        "budgetMonth",
+        "sourceOfFunds",
+        "accountCode",
+        "receiptNumber",
+        "bosTransactionId",
+        "activityName",
+        "recipientCount",
+        "totalGross",
+        "totalTax",
+        "totalNet",
+        "recipients",
+        "headmasterName",
+        "treasurerName",
+        "notes",
+        "createdBy",
+        "createdByName",
+        "createdAt",
+        "updatedAt"
+      ]
     },
     "AttendanceReportLink": {
       "title": "AttendanceReportLink",
@@ -1194,6 +1417,78 @@
         }
       },
       "required": ["id", "category", "letterNumber", "letterDate", "subject", "recipient", "priority", "attachmentCount", "studentId", "studentName", "content", "signerName", "signerTitle", "status", "createdBy", "createdByName", "createdAt", "updatedAt"]
+    },
+    "MadrasahRegistration": {
+      "title": "MadrasahRegistration",
+      "description": "Public applicant registration for a madrasah requiring Super Admin approval.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "namaMadrasah": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "namaYayasan": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "npsn": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "nsm": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "alamat": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "namaKepalaMadrasah": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "adminName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "adminEmail": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "adminUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"]
+        },
+        "approvedBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "approvedByName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "namaMadrasah", "adminEmail", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1251,11 +1546,23 @@
     },
     "/financeTransactions/{transactionId}": {
       "schema": { "$ref": "#/entities/FinanceTransaction" },
-      "description": "Madrasah financial ledger records (KAS Kelas 1-6, Tabungan Siswa 1-6, Tabungan Wajib Kelas 6, Pembayaran Kursus, Ekstra Pramuka)"
+      "description": "Madrasah financial ledger records (BOS Madrasah)."
+    },
+    "/erkamPlans/{planId}": {
+      "schema": { "$ref": "#/entities/ErkamPlan" },
+      "description": "Annual/monthly ERKAM activity expenditure plans (Januari - Desember)."
+    },
+    "/physicalProofs/{proofId}": {
+      "schema": { "$ref": "#/entities/PhysicalProof" },
+      "description": "Madrasah BOS physical proof documents (Bukti Fisik / Daftar Penerima Honor)."
     },
     "/outgoingMails/{mailId}": {
       "schema": { "$ref": "#/entities/OutgoingMail" },
       "description": "Madrasah administrative outgoing letters (Surat Keterangan, Undangan, Pemberitahuan, Surat Mutasi, Surat Lainnya)"
+    },
+    "/madrasahRegistrations/{regId}": {
+      "schema": { "$ref": "#/entities/MadrasahRegistration" },
+      "description": "Public applicant registrations for a madrasah requiring Super Admin approval"
     }
   }
 }

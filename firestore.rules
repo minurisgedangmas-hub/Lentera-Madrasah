@@ -118,7 +118,7 @@ service cloud.firestore {
       return data.keys().hasAll(['email', 'role', 'displayName', 'linkedStudentIds', 'classIds', 'createdBy', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly(['email', 'role', 'displayName', 'linkedStudentIds', 'classIds', 'assignedSubjects', 'createdBy', 'createdAt', 'updatedAt']) &&
         isBoundedString(data.email, 3, 160) &&
-        data.role in ['guru', 'siswa', 'orangtua'] &&
+        data.role in ['admin', 'guru', 'siswa', 'orangtua'] &&
         isBoundedString(data.displayName, 1, 100) &&
         isBoundedStringList(data.linkedStudentIds, 10) &&
         isBoundedStringList(data.classIds, 15) &&
@@ -341,17 +341,84 @@ service cloud.firestore {
 
     function isValidFinanceTransaction(data) {
       return data.keys().hasAll(['id', 'category', 'classLevel', 'transactionType', 'amount', 'transactionDate', 'studentId', 'studentName', 'title', 'paymentStatus', 'notes', 'createdBy', 'createdByName', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'category', 'classLevel', 'transactionType', 'amount', 'transactionDate', 'studentId', 'studentName', 'title', 'paymentStatus', 'notes', 'createdBy', 'createdByName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'category', 'classLevel', 'transactionType', 'amount', 'transactionDate', 'realizationDate', 'accountCode', 'receiptNumber', 'erkamPlanId', 'studentId', 'studentName', 'title', 'paymentStatus', 'notes', 'createdBy', 'createdByName', 'createdAt', 'updatedAt']) &&
         isValidId(data.id) &&
-        data.category in ['kas_kelas', 'tabungan_siswa', 'tabungan_wajib_6', 'pembayaran_kursus', 'ekstra_pramuka'] &&
+        data.category in ['bos_madrasah'] &&
         data.classLevel in ['Kelas 1', 'Kelas 2', 'Kelas 3', 'Kelas 4', 'Kelas 5', 'Kelas 6', 'Umum'] &&
         data.transactionType in ['Masuk', 'Keluar'] &&
         (data.amount is int || data.amount is float) && data.amount > 0 && data.amount <= 1000000000 &&
         data.transactionDate is string && data.transactionDate.size() == 10 && data.transactionDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        (!('realizationDate' in data) || (data.realizationDate is string && (data.realizationDate.size() == 0 || (data.realizationDate.size() == 10 && data.realizationDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))))) &&
+        (!('accountCode' in data) || isBoundedString(data.accountCode, 0, 60)) &&
+        (!('receiptNumber' in data) || isBoundedString(data.receiptNumber, 0, 80)) &&
+        (!('erkamPlanId' in data) || isBoundedString(data.erkamPlanId, 0, 128)) &&
         isBoundedString(data.studentId, 0, 128) &&
         isBoundedString(data.studentName, 0, 100) &&
         isBoundedString(data.title, 2, 140) &&
         data.paymentStatus in ['Lunas', 'Cicilan', 'Belum Lunas', ''] &&
+        isBoundedString(data.notes, 0, 300) &&
+        isValidId(data.createdBy) &&
+        isBoundedString(data.createdByName, 1, 100) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidErkamPlan(data) {
+      return data.keys().hasAll(['id', 'year', 'month', 'activityName', 'componentCode', 'plannedAmount', 'notes', 'createdBy', 'createdByName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'year', 'month', 'activityName', 'componentCode', 'plannedAmount', 'notes', 'createdBy', 'createdByName', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.year is int && data.year >= 2020 && data.year <= 2100 &&
+        data.month is int && data.month >= 1 && data.month <= 12 &&
+        isBoundedString(data.activityName, 2, 160) &&
+        isBoundedString(data.componentCode, 0, 60) &&
+        (data.plannedAmount is int || data.plannedAmount is float) && data.plannedAmount >= 0 && data.plannedAmount <= 1000000000 &&
+        isBoundedString(data.notes, 0, 300) &&
+        isValidId(data.createdBy) &&
+        isBoundedString(data.createdByName, 1, 100) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPhysicalProofRecipient(item) {
+      return item is map &&
+        item.keys().hasAll(['recipientName', 'roleTitle', 'volume', 'unitLabel', 'unitRate', 'grossAmount', 'taxAmount', 'netAmount', 'notes']) &&
+        item.keys().hasOnly(['recipientName', 'roleTitle', 'volume', 'unitLabel', 'unitRate', 'grossAmount', 'taxAmount', 'netAmount', 'notes']) &&
+        isBoundedString(item.recipientName, 1, 100) &&
+        isBoundedString(item.roleTitle, 0, 100) &&
+        (item.volume is int || item.volume is float) && item.volume >= 0 && item.volume <= 10000 &&
+        isBoundedString(item.unitLabel, 1, 30) &&
+        (item.unitRate is int || item.unitRate is float) && item.unitRate >= 0 && item.unitRate <= 1000000000 &&
+        (item.grossAmount is int || item.grossAmount is float) && item.grossAmount >= 0 && item.grossAmount <= 1000000000 &&
+        (item.taxAmount is int || item.taxAmount is float) && item.taxAmount >= 0 && item.taxAmount <= 1000000000 &&
+        (item.netAmount is int || item.netAmount is float) && item.netAmount >= 0 && item.netAmount <= 1000000000 &&
+        isBoundedString(item.notes, 0, 200);
+    }
+
+    function isValidPhysicalProof(data) {
+      return data.keys().hasAll(['id', 'proofType', 'title', 'periodLabel', 'proofDate', 'budgetYear', 'budgetMonth', 'sourceOfFunds', 'accountCode', 'receiptNumber', 'bosTransactionId', 'activityName', 'recipientCount', 'totalGross', 'totalTax', 'totalNet', 'recipients', 'headmasterName', 'treasurerName', 'notes', 'createdBy', 'createdByName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'proofType', 'title', 'periodLabel', 'proofDate', 'budgetYear', 'budgetMonth', 'sourceOfFunds', 'accountCode', 'receiptNumber', 'bosTransactionId', 'activityName', 'recipientCount', 'totalGross', 'totalTax', 'totalNet', 'recipients', 'headmasterName', 'treasurerName', 'signaturePlace', 'notes', 'createdBy', 'createdByName', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.proofType in ['honor_guru', 'honor_bendahara', 'honor_operator', 'honor_kebersihan', 'honor_ekstra', 'honor_panitia', 'transport_kegiatan', 'konsumsi_kegiatan', 'bukti_lainnya'] &&
+        isBoundedString(data.title, 2, 180) &&
+        isBoundedString(data.periodLabel, 0, 60) &&
+        data.proofDate is string && data.proofDate.size() == 10 && data.proofDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        data.budgetYear is int && data.budgetYear >= 2020 && data.budgetYear <= 2100 &&
+        data.budgetMonth is int && data.budgetMonth >= 1 && data.budgetMonth <= 12 &&
+        isBoundedString(data.sourceOfFunds, 0, 100) &&
+        isBoundedString(data.accountCode, 0, 60) &&
+        isBoundedString(data.receiptNumber, 0, 80) &&
+        isBoundedString(data.bosTransactionId, 0, 128) &&
+        isBoundedString(data.activityName, 0, 160) &&
+        data.recipientCount is int && data.recipientCount >= 1 && data.recipientCount <= 50 &&
+        (data.totalGross is int || data.totalGross is float) && data.totalGross >= 0 && data.totalGross <= 1000000000 &&
+        (data.totalTax is int || data.totalTax is float) && data.totalTax >= 0 && data.totalTax <= 1000000000 &&
+        (data.totalNet is int || data.totalNet is float) && data.totalNet >= 0 && data.totalNet <= 1000000000 &&
+        data.recipients is list && data.recipients.size() >= 1 && data.recipients.size() <= 50 &&
+        data.recipients.size() == data.recipientCount &&
+        isValidPhysicalProofRecipient(data.recipients[0]) &&
+        isBoundedString(data.headmasterName, 0, 120) &&
+        isBoundedString(data.treasurerName, 0, 120) &&
+        (!('signaturePlace' in data) || isBoundedString(data.signaturePlace, 0, 100)) &&
         isBoundedString(data.notes, 0, 300) &&
         isValidId(data.createdBy) &&
         isBoundedString(data.createdByName, 1, 100) &&
@@ -809,8 +876,54 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (isAdmin() || (isTeacher() && existing().createdBy == request.auth.uid)) &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['classLevel', 'transactionType', 'amount', 'transactionDate', 'studentId', 'studentName', 'title', 'paymentStatus', 'notes', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['classLevel', 'transactionType', 'amount', 'transactionDate', 'realizationDate', 'accountCode', 'receiptNumber', 'erkamPlanId', 'studentId', 'studentName', 'title', 'paymentStatus', 'notes', 'updatedAt']);
       allow delete: if isValidId(transactionId) && (isAdmin() || (isTeacher() && existing().createdBy == request.auth.uid));
+    }
+
+    match /erkamPlans/{planId} {
+      allow get: if isValidId(planId) && isSignedIn() && (isAdmin() || (isTeacher() && existing().createdBy == request.auth.uid));
+      allow list: if isSignedIn() && (isTokenAdmin() || resource.data.createdBy == request.auth.uid);
+      allow create: if isValidId(planId) &&
+        isVerifiedEmail() &&
+        isValidErkamPlan(incoming()) &&
+        incoming().id == planId &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || isTeacher());
+      allow update: if isValidId(planId) &&
+        isVerifiedEmail() &&
+        isValidErkamPlan(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || (isTeacher() && existing().createdBy == request.auth.uid)) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['year', 'month', 'activityName', 'componentCode', 'plannedAmount', 'notes', 'updatedAt']);
+      allow delete: if isValidId(planId) && (isAdmin() || (isTeacher() && existing().createdBy == request.auth.uid));
+    }
+
+    match /physicalProofs/{proofId} {
+      allow get: if isValidId(proofId) && isSignedIn() && (isAdmin() || (isTeacher() && existing().createdBy == request.auth.uid));
+      allow list: if isSignedIn() && (isTokenAdmin() || resource.data.createdBy == request.auth.uid);
+      allow create: if isValidId(proofId) &&
+        isVerifiedEmail() &&
+        isValidPhysicalProof(incoming()) &&
+        incoming().id == proofId &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || isTeacher());
+      allow update: if isValidId(proofId) &&
+        isVerifiedEmail() &&
+        isValidPhysicalProof(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || (isTeacher() && existing().createdBy == request.auth.uid)) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['proofType', 'title', 'periodLabel', 'proofDate', 'budgetYear', 'budgetMonth', 'sourceOfFunds', 'accountCode', 'receiptNumber', 'bosTransactionId', 'activityName', 'recipientCount', 'totalGross', 'totalTax', 'totalNet', 'recipients', 'headmasterName', 'treasurerName', 'signaturePlace', 'notes', 'updatedAt']);
+      allow delete: if isValidId(proofId) && (isAdmin() || (isTeacher() && existing().createdBy == request.auth.uid));
     }
 
     match /attendanceReportLinks/{linkId} {
@@ -865,6 +978,27 @@ service cloud.firestore {
         (isAdmin() || (isTeacher() && existing().createdBy == request.auth.uid)) &&
         incoming().diff(existing()).affectedKeys().hasOnly(['category', 'letterNumber', 'letterDate', 'subject', 'recipient', 'priority', 'attachmentCount', 'studentId', 'studentName', 'content', 'signerName', 'signerTitle', 'status', 'driveUrl', 'updatedAt']);
       allow delete: if isValidId(mailId) && (isAdmin() || (isTeacher() && existing().createdBy == request.auth.uid));
+    }
+
+    match /madrasahRegistrations/{regId} {
+      allow get: if isValidId(regId) && isSignedIn() && (isAdmin() || (('adminUid' in existing()) && existing().adminUid == request.auth.uid));
+      allow list: if isTokenAdmin();
+      allow create: if isValidId(regId) &&
+        incoming().id == regId &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isBoundedString(incoming().namaMadrasah, 2, 140) &&
+        isBoundedString(incoming().adminEmail, 3, 160) &&
+        (!('adminUid' in incoming()) || incoming().adminUid == '' || (isSignedIn() && incoming().adminUid == request.auth.uid));
+      allow update: if isValidId(regId) &&
+        isVerifiedEmail() &&
+        isAdmin() &&
+        (!('id' in existing()) || incoming().id == existing().id) &&
+        (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
+        incoming().updatedAt == request.time &&
+        incoming().status in ['pending', 'approved', 'rejected'];
+      allow delete: if isValidId(regId) && isAdmin();
     }
   }
 }

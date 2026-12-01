@@ -106,5 +106,26 @@
     margin-top: auto !important;
     padding-bottom: 6mm !important;
   }
+
+  body.printing-receipt * {
+    visibility: hidden !important;
+  }
+
+  body.printing-receipt .print-receipt-sheet,
+  body.printing-receipt .print-receipt-sheet * {
+    visibility: visible !important;
+  }
+
+  body.printing-receipt .print-receipt-sheet {
+    position: fixed !important;
+    top: 12mm !important;
+    left: 0 !important;
+    right: 0 !important;
+    width: 100% !important;
+    max-width: 170mm !important;
+    margin: 0 auto !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+  }
 }
 

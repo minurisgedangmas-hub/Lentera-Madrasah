@@ -4,11 +4,11 @@ import {
   BookOpen,
   Building2,
   Calendar,
-  CalendarCheck,
   Compass,
   ExternalLink,
   Image as ImageIcon,
   Landmark,
+  Loader2,
   LogIn,
   Mail,
   MapPin,
@@ -24,17 +24,14 @@ import { useAuth } from '../contexts/AuthContext';
 import {
   useMadrasahIdentity,
   usePublicAnnouncements,
-  usePublicAttendanceReportLinks,
 } from '../hooks/useSchoolData';
 import {
   normalizeWhatsAppUrl,
-  resolveAttendancePreviewUrl,
   resolveMadrasahLogoCandidates,
 } from '../lib/validation';
 import { AnnouncementsView } from './AnnouncementsView';
 import { MadrasahLogo } from './MadrasahEmblem';
 import { PWAInstallButton } from './PWAInstallButton';
-import { AttendanceClassRombelPicker } from './TeacherPortalViews';
 
 type PublicModalType =
   | 'profil'
@@ -43,7 +40,6 @@ type PublicModalType =
   | 'galeri'
   | 'spmb'
   | 'kontak'
-  | 'absensi'
   | null;
 
 const DEFAULT_HERO_PHOTO =
@@ -102,12 +98,20 @@ export function LandingPage() {
   const { signInWithGoogle, authError, clearAuthError } = useAuth();
   const { madrasahIdentity } = useMadrasahIdentity();
   const { announcements, announcementsLoading } = usePublicAnnouncements();
-  const { attendanceReportLinks, attendanceLinksLoading } = usePublicAttendanceReportLinks();
 
   const [signingIn, setSigningIn] = useState(false);
   const [activeModal, setActiveModal] = useState<PublicModalType>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [socialNotice, setSocialNotice] = useState<string | null>(null);
+
+  const handleLogin = async () => {
+    setSigningIn(true);
+    try {
+      await signInWithGoogle();
+    } finally {
+      setSigningIn(false);
+    }
+  };
 
   // Drive-aware hero photo resolution with fallback
   const heroCandidates = useMemo(
@@ -121,15 +125,6 @@ export function LandingPage() {
   }, [madrasahIdentity?.heroPhotoUrl]);
 
   const activeHeroSrc = heroCandidates[heroCandidateIdx] || DEFAULT_HERO_PHOTO;
-
-  const handleLogin = async () => {
-    setSigningIn(true);
-    try {
-      await signInWithGoogle();
-    } finally {
-      setSigningIn(false);
-    }
-  };
 
   const handleSelectMenu = (target: 'beranda' | Exclude<PublicModalType, null>) => {
     setMobileMenuOpen(false);
@@ -205,7 +200,7 @@ export function LandingPage() {
             </div>
           </button>
 
-          <nav className="hidden lg:flex items-center gap-5 text-sm font-semibold text-slate-700">
+          <nav className="hidden lg:flex items-center gap-4 text-sm font-semibold text-slate-700">
             <button
               type="button"
               onClick={() => handleSelectMenu('beranda')}
@@ -282,12 +277,16 @@ export function LandingPage() {
             <PWAInstallButton compact />
             <button
               type="button"
-              onClick={handleLogin}
               disabled={signingIn}
-              className="inline-flex items-center gap-2 px-3.5 sm:px-4 py-2.5 rounded-lg bg-[#064E3B] text-[#FAF8F2] text-xs sm:text-sm font-semibold hover:bg-[#04392B] transition-colors whitespace-nowrap shadow-sm cursor-pointer disabled:opacity-60"
+              onClick={handleLogin}
+              className="inline-flex items-center gap-2 px-3.5 sm:px-4 py-2.5 rounded-lg bg-[#064E3B] text-[#FAF8F2] text-xs sm:text-sm font-semibold hover:bg-[#04392B] transition-colors whitespace-nowrap shadow-sm cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
             >
-              <LogIn className="w-4 h-4 text-[#F3D88B]" />
-              <span>{signingIn ? 'Menghubungkan...' : 'Masuk Portal'}</span>
+              {signingIn ? (
+                <Loader2 className="w-4 h-4 animate-spin text-[#F3D88B]" />
+              ) : (
+                <LogIn className="w-4 h-4 text-[#F3D88B]" />
+              )}
+              <span>{signingIn ? 'Memproses...' : 'Masuk Portal'}</span>
             </button>
             <button
               type="button"
@@ -402,14 +401,6 @@ export function LandingPage() {
                   >
                     <Megaphone className="w-4 h-4" />
                     <span>Lihat Pengumuman</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSelectMenu('absensi')}
-                    className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#064E3B] border border-[#22624E] text-[#FAF8F2] text-sm font-bold hover:bg-[#04392B] transition-colors shadow-md whitespace-nowrap cursor-pointer"
-                  >
-                    <CalendarCheck className="w-4 h-4 text-[#F3D88B]" />
-                    <span>Lihat Laporan Absensi</span>
                   </button>
                 </div>
 
@@ -945,49 +936,6 @@ export function LandingPage() {
                 )}
               </div>
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* Attendance Report Modal Picker */}
-      {activeModal === 'absensi' && (
-        <div
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => setActiveModal(null)}
-        >
-          <div
-            className="bg-[#FAF9F5] border border-[#DDD9CE] rounded-2xl max-w-3xl w-full max-h-[90vh] overflow-y-auto shadow-2xl p-6 relative"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between pb-4 border-b border-[#EAE6DB] mb-4">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-[#062C21] text-[#F3D88B] flex items-center justify-center">
-                  <CalendarCheck className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="font-display text-lg font-bold text-slate-900">
-                    Lihat Laporan Absensi Per Kelas &amp; Rombel
-                  </h3>
-                  <p className="text-xs text-slate-600">
-                    Pilih tingkat kelas dan rombel untuk melihat preview absensi resmi.
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActiveModal(null)}
-                className="p-2 rounded-lg text-slate-500 hover:bg-slate-200 transition-colors cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <AttendanceClassRombelPicker
-              links={attendanceReportLinks}
-              loading={attendanceLinksLoading}
-              requireClassClickFirst={true}
-              onClose={() => setActiveModal(null)}
-            />
           </div>
         </div>
       )}
