@@ -23,6 +23,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { LIMITS, todayIsoDate } from '../lib/validation';
 import {
   createErkamPlan,
+  createErkamPlansForMonths,
   createFinanceTransaction,
   deleteErkamPlan,
   deleteFinanceTransaction,
@@ -841,6 +842,9 @@ export function FinanceManagementView({
   const [editingErkam, setEditingErkam] = useState<ErkamPlanRecord | null>(null);
   const [erkamYearInput, setErkamYearInput] = useState<number>(currentYear);
   const [erkamMonthInput, setErkamMonthInput] = useState<number>(new Date().getMonth() + 1);
+  const [erkamSelectedMonths, setErkamSelectedMonths] = useState<number[]>([
+    new Date().getMonth() + 1,
+  ]);
   const [erkamActivityInput, setErkamActivityInput] = useState('');
   const [erkamComponentInput, setErkamComponentInput] = useState<string>('');
   const [erkamActivityManualMode, setErkamActivityManualMode] = useState(false);
@@ -1187,17 +1191,31 @@ export function FinanceManagementView({
 
   const filteredTransactions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return bosTransactions.filter((tx) => {
-      if (typeFilter !== 'Semua' && tx.transactionType !== typeFilter) return false;
-      if (!q) return true;
-      return (
-        tx.title.toLowerCase().includes(q) ||
-        tx.studentName.toLowerCase().includes(q) ||
-        tx.notes.toLowerCase().includes(q) ||
-        (tx.accountCode || '').toLowerCase().includes(q) ||
-        (tx.receiptNumber || '').toLowerCase().includes(q)
-      );
-    });
+    return bosTransactions
+      .filter((tx) => {
+        if (typeFilter !== 'Semua' && tx.transactionType !== typeFilter) return false;
+        if (!q) return true;
+        return (
+          tx.title.toLowerCase().includes(q) ||
+          tx.studentName.toLowerCase().includes(q) ||
+          tx.notes.toLowerCase().includes(q) ||
+          (tx.accountCode || '').toLowerCase().includes(q) ||
+          (tx.receiptNumber || '').toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => {
+        // Buku Kas Umum: susunan paling atas catatan Penerimaan BOS ('Masuk'), baru ke bawah urutan Pengeluaran ('Keluar')
+        if (a.transactionType !== b.transactionType) {
+          return a.transactionType === 'Masuk' ? -1 : 1;
+        }
+        const dateCmp = (a.transactionDate || '').localeCompare(b.transactionDate || '');
+        if (dateCmp !== 0) return dateCmp;
+        const realCmp = (a.realizationDate || '').localeCompare(b.realizationDate || '');
+        if (realCmp !== 0) return realCmp;
+        return (a.receiptNumber || '').localeCompare(b.receiptNumber || '', 'id', {
+          numeric: true,
+        });
+      });
   }, [bosTransactions, searchQuery, typeFilter]);
 
   const buildTxSnapshot = (tx: FinanceTransactionRecord) =>
@@ -1577,12 +1595,13 @@ export function FinanceManagementView({
   };
 
   const resetErkamForm = (defaultMonth?: number) => {
+    const initialMonth =
+      defaultMonth ??
+      (erkamMonthFilter === 'Semua' ? new Date().getMonth() + 1 : erkamMonthFilter);
     setEditingErkam(null);
     setErkamYearInput(erkamYearFilter);
-    setErkamMonthInput(
-      defaultMonth ??
-        (erkamMonthFilter === 'Semua' ? new Date().getMonth() + 1 : erkamMonthFilter)
-    );
+    setErkamMonthInput(initialMonth);
+    setErkamSelectedMonths([initialMonth]);
     setErkamActivityInput('');
     setErkamComponentInput('');
     setErkamActivityManualMode(false);
@@ -1639,6 +1658,7 @@ export function FinanceManagementView({
     setEditingErkam(plan);
     setErkamYearInput(plan.year);
     setErkamMonthInput(plan.month);
+    setErkamSelectedMonths([plan.month]);
     setErkamActivityInput(plan.activityName);
     setErkamComponentInput(plan.componentCode || '');
     const isCatalogOrSaved =
@@ -1675,6 +1695,15 @@ export function FinanceManagementView({
       savedCustom?.snp ||
       '';
 
+    const sortedSelectedMonths = Array.from(new Set(erkamSelectedMonths)).sort((a, b) => a - b);
+    if (!editingErkam && sortedSelectedMonths.length === 0) {
+      setErkamFeedback({
+        type: 'error',
+        text: 'Pilih minimal 1 bulan pelaksanaan kegiatan ERKAM.',
+      });
+      return;
+    }
+
     setSavingErkam(true);
     setErkamFeedback(null);
     try {
@@ -1692,21 +1721,40 @@ export function FinanceManagementView({
           text: `Kegiatan ERKAM "${cleanActivity}" (${getMonthLabel(erkamMonthInput)} ${erkamYearInput}) berhasil diperbarui.`,
         });
       } else {
-        await createErkamPlan({
-          year: erkamYearInput,
-          month: erkamMonthInput,
-          activityName: cleanActivity,
-          componentCode: cleanComponent,
-          plannedAmount: 0,
-          notes: '',
-          actorUid: firebaseUser.uid,
-          actorName: profile.displayName,
-        });
+        if (sortedSelectedMonths.length === 1) {
+          await createErkamPlan({
+            year: erkamYearInput,
+            month: sortedSelectedMonths[0],
+            activityName: cleanActivity,
+            componentCode: cleanComponent,
+            plannedAmount: 0,
+            notes: '',
+            actorUid: firebaseUser.uid,
+            actorName: profile.displayName,
+          });
+          setErkamFeedback({
+            type: 'success',
+            text: `Kegiatan ERKAM "${cleanActivity}" (${getMonthLabel(sortedSelectedMonths[0])} ${erkamYearInput}) berhasil ditambahkan.`,
+          });
+        } else {
+          await createErkamPlansForMonths({
+            year: erkamYearInput,
+            months: sortedSelectedMonths,
+            activityName: cleanActivity,
+            componentCode: cleanComponent,
+            plannedAmount: 0,
+            notes: '',
+            actorUid: firebaseUser.uid,
+            actorName: profile.displayName,
+          });
+          setErkamFeedback({
+            type: 'success',
+            text: `Kegiatan ERKAM "${cleanActivity}" berhasil ditambahkan untuk ${sortedSelectedMonths.length} bulan (${sortedSelectedMonths
+              .map((m) => getMonthLabel(m))
+              .join(', ')} ${erkamYearInput}).`,
+          });
+        }
         setErkamYearFilter(erkamYearInput);
-        setErkamFeedback({
-          type: 'success',
-          text: `Kegiatan ERKAM "${cleanActivity}" (${getMonthLabel(erkamMonthInput)} ${erkamYearInput}) berhasil ditambahkan.`,
-        });
       }
       setErkamFormOpen(false);
       resetErkamForm();
@@ -2283,40 +2331,147 @@ export function FinanceManagementView({
               </button>
             </div>
 
-            <div className="p-6 grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
-              <div className="md:col-span-8 space-y-1.5">
-                <label className="block text-xs font-semibold text-slate-700">
-                  Uraian Kegiatan <span className="text-red-600">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  minLength={2}
-                  maxLength={LIMITS.ERKAM_ACTIVITY_MAX}
-                  value={erkamActivityInput}
-                  onChange={(e) => handleErkamActivityChange(e.target.value)}
-                  placeholder="Ketik uraian kegiatan ERKAM..."
-                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-sm text-slate-900"
-                />
-              </div>
+            <div className="p-6 space-y-5">
+              {editingErkam ? (
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
+                  <div className="md:col-span-8 space-y-1.5">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Uraian Kegiatan <span className="text-red-600">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      minLength={2}
+                      maxLength={LIMITS.ERKAM_ACTIVITY_MAX}
+                      value={erkamActivityInput}
+                      onChange={(e) => handleErkamActivityChange(e.target.value)}
+                      placeholder="Ketik uraian kegiatan ERKAM..."
+                      className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-sm text-slate-900"
+                    />
+                  </div>
 
-              <div className="md:col-span-4 space-y-1.5">
-                <label className="block text-xs font-semibold text-slate-700">
-                  Bulan <span className="text-red-600">*</span>
-                </label>
-                <select
-                  required
-                  value={erkamMonthInput}
-                  onChange={(e) => setErkamMonthInput(Number(e.target.value))}
-                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-sm text-slate-900"
-                >
-                  {MONTH_OPTIONS.map((m) => (
-                    <option key={m.value} value={m.value}>
-                      {String(m.value).padStart(2, '0')} · {m.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
+                  <div className="md:col-span-4 space-y-1.5">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Bulan <span className="text-red-600">*</span>
+                    </label>
+                    <select
+                      required
+                      value={erkamMonthInput}
+                      onChange={(e) => setErkamMonthInput(Number(e.target.value))}
+                      className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-sm text-slate-900"
+                    >
+                      {MONTH_OPTIONS.map((m) => (
+                        <option key={m.value} value={m.value}>
+                          {String(m.value).padStart(2, '0')} · {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Uraian Kegiatan <span className="text-red-600">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      minLength={2}
+                      maxLength={LIMITS.ERKAM_ACTIVITY_MAX}
+                      value={erkamActivityInput}
+                      onChange={(e) => handleErkamActivityChange(e.target.value)}
+                      placeholder="Contoh: Pembayaran Honorarium Guru, Langganan Daya & Jasa, ATK..."
+                      className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-sm text-slate-900"
+                    />
+                  </div>
+
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700">
+                          Pilih Bulan Pelaksanaan (Ceklis Januari – Desember) <span className="text-red-600">*</span>
+                        </label>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          Ceklis lebih dari satu bulan untuk kegiatan rutin bulanan seperti honor guru. Terpilih:{' '}
+                          <span className="font-semibold text-[#064E3B]">
+                            {erkamSelectedMonths.length} bulan
+                          </span>
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setErkamSelectedMonths([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
+                          }
+                          className="px-2.5 py-1 rounded-md border border-emerald-700/30 bg-emerald-50 text-[#064E3B] text-[11px] font-semibold hover:bg-emerald-100 transition-colors cursor-pointer"
+                        >
+                          Semua Bulan (Jan–Des)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setErkamSelectedMonths([1, 2, 3, 4, 5, 6])}
+                          className="px-2.5 py-1 rounded-md border border-[#D4CFC2] bg-white text-slate-700 text-[11px] font-medium hover:bg-[#F5F3EC] transition-colors cursor-pointer"
+                        >
+                          Jan–Jun
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setErkamSelectedMonths([7, 8, 9, 10, 11, 12])}
+                          className="px-2.5 py-1 rounded-md border border-[#D4CFC2] bg-white text-slate-700 text-[11px] font-medium hover:bg-[#F5F3EC] transition-colors cursor-pointer"
+                        >
+                          Jul–Des
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setErkamSelectedMonths([])}
+                          className="px-2.5 py-1 rounded-md border border-[#D4CFC2] bg-white text-slate-500 text-[11px] font-medium hover:bg-slate-100 transition-colors cursor-pointer"
+                        >
+                          Kosongkan
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2">
+                      {MONTH_OPTIONS.map((m) => {
+                        const checked = erkamSelectedMonths.includes(m.value);
+                        return (
+                          <label
+                            key={m.value}
+                            className={`flex items-center gap-2 px-3 py-2 rounded-lg border text-xs font-medium transition-colors cursor-pointer select-none ${
+                              checked
+                                ? 'bg-emerald-50 border-[#064E3B] text-[#064E3B] font-semibold shadow-2xs'
+                                : 'bg-white border-[#DDD9CE] text-slate-700 hover:bg-[#F5F3EC]'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setErkamSelectedMonths((prev) =>
+                                    Array.from(new Set([...prev, m.value])).sort((a, b) => a - b)
+                                  );
+                                } else {
+                                  setErkamSelectedMonths((prev) =>
+                                    prev.filter((item) => item !== m.value)
+                                  );
+                                }
+                              }}
+                              className="h-4 w-4 rounded border-slate-300 text-[#064E3B] focus:ring-[#064E3B] accent-[#064E3B] cursor-pointer"
+                            />
+                            <span className="truncate">
+                              {String(m.value).padStart(2, '0')} · {m.label}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
 
             <div className="px-6 py-4 border-t border-[#EAE6DB] bg-[#F5F3EC] flex items-center justify-end">
@@ -2329,6 +2484,8 @@ export function FinanceManagementView({
                   ? 'Menyimpan...'
                   : editingErkam
                   ? 'Perbarui Kegiatan ERKAM'
+                  : erkamSelectedMonths.length > 1
+                  ? `Simpan Kegiatan (${erkamSelectedMonths.length} Bulan)`
                   : 'Simpan Kegiatan ERKAM'}
               </button>
             </div>
