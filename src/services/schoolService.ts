@@ -21,6 +21,7 @@ import {
   makeDocId,
   normalizeEmailKey,
   sanitizeIdToken,
+  TIME_PATTERN,
   todayIsoDate,
   YEAR_PATTERN,
 } from '../lib/validation';
@@ -1675,6 +1676,7 @@ export interface FinanceTransactionInput {
   amount: number;
   transactionDate: string;
   realizationDate?: string;
+  realizationTime?: string;
   accountCode?: string;
   receiptNumber?: string;
   erkamPlanId?: string;
@@ -1699,6 +1701,8 @@ export async function createFinanceTransaction(
   const safeDate = DATE_PATTERN.test(input.transactionDate) ? input.transactionDate : todayIsoDate();
   const safeRealizationDate =
     input.realizationDate && DATE_PATTERN.test(input.realizationDate) ? input.realizationDate : '';
+  const safeRealizationTime =
+    input.realizationTime && TIME_PATTERN.test(input.realizationTime) ? input.realizationTime : '';
 
   try {
     await setDoc(doc(db, 'financeTransactions', id), {
@@ -1709,6 +1713,7 @@ export async function createFinanceTransaction(
       amount: safeAmount,
       transactionDate: safeDate,
       realizationDate: safeRealizationDate,
+      realizationTime: safeRealizationTime,
       accountCode: clampString(input.accountCode || '', LIMITS.FINANCE_CODE_MAX),
       receiptNumber: clampString(input.receiptNumber || '', LIMITS.FINANCE_RECEIPT_MAX),
       erkamPlanId: clampString(input.erkamPlanId || '', LIMITS.ID_MAX),
@@ -1737,6 +1742,8 @@ export async function updateFinanceTransaction(
   const safeDate = DATE_PATTERN.test(input.transactionDate) ? input.transactionDate : todayIsoDate();
   const safeRealizationDate =
     input.realizationDate && DATE_PATTERN.test(input.realizationDate) ? input.realizationDate : '';
+  const safeRealizationTime =
+    input.realizationTime && TIME_PATTERN.test(input.realizationTime) ? input.realizationTime : '';
 
   try {
     await updateDoc(doc(db, 'financeTransactions', record.id), {
@@ -1745,6 +1752,7 @@ export async function updateFinanceTransaction(
       amount: safeAmount,
       transactionDate: safeDate,
       realizationDate: safeRealizationDate,
+      realizationTime: safeRealizationTime,
       accountCode: clampString(input.accountCode || '', LIMITS.FINANCE_CODE_MAX),
       receiptNumber: clampString(input.receiptNumber || '', LIMITS.FINANCE_RECEIPT_MAX),
       erkamPlanId: clampString(input.erkamPlanId || '', LIMITS.ID_MAX),

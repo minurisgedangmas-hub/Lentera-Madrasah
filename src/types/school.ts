@@ -292,6 +292,7 @@ export interface FinanceTransactionRecord {
   amount: number;
   transactionDate: string;
   realizationDate?: string;
+  realizationTime?: string;
   accountCode?: string;
   receiptNumber?: string;
   erkamPlanId?: string;

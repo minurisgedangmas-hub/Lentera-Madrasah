@@ -20,7 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import { LIMITS, todayIsoDate } from '../lib/validation';
+import { currentIsoTime, LIMITS, todayIsoDate } from '../lib/validation';
 import {
   createErkamPlan,
   createErkamPlansForMonths,
@@ -820,6 +820,7 @@ export function FinanceManagementView({
   const [amountInput, setAmountInput] = useState('');
   const [transactionDate, setTransactionDate] = useState(todayIsoDate());
   const [realizationDate, setRealizationDate] = useState(todayIsoDate());
+  const [realizationTime, setRealizationTime] = useState(currentIsoTime());
   const [accountCodeInput, setAccountCodeInput] = useState('');
   const [receiptNumberInput, setReceiptNumberInput] = useState('');
   const [manualAccountCode, setManualAccountCode] = useState(false);
@@ -1018,6 +1019,7 @@ export function FinanceManagementView({
       setErkamPlanIdInput(plan.id);
       setTransactionDate(suggestedDate);
       setRealizationDate(suggestedDate);
+      setRealizationTime(currentIsoTime());
       setAmountInput('');
       setTitleInput(plan.activityName);
       setPartyInput('');
@@ -1054,6 +1056,7 @@ export function FinanceManagementView({
       setErkamPlanIdInput('');
       setTransactionDate(suggestedDate);
       setRealizationDate(suggestedDate);
+      setRealizationTime(currentIsoTime());
       setAmountInput(proof.totalNet > 0 ? String(Math.round(proof.totalNet)) : '');
       setTitleInput(proof.periodLabel ? `${proof.title} (${proof.periodLabel})` : proof.title);
       setPartyInput(
@@ -1212,6 +1215,8 @@ export function FinanceManagementView({
         if (dateCmp !== 0) return dateCmp;
         const realCmp = (a.realizationDate || '').localeCompare(b.realizationDate || '');
         if (realCmp !== 0) return realCmp;
+        const timeCmp = (a.realizationTime || '').localeCompare(b.realizationTime || '');
+        if (timeCmp !== 0) return timeCmp;
         return (a.receiptNumber || '').localeCompare(b.receiptNumber || '', 'id', {
           numeric: true,
         });
@@ -1223,6 +1228,7 @@ export function FinanceManagementView({
       accountCode: tx.accountCode || '',
       receiptNumber: tx.receiptNumber || '',
       realizationDate: tx.realizationDate || '',
+      realizationTime: tx.realizationTime || '',
       transactionDate: tx.transactionDate || '',
       amount: tx.amount,
       title: tx.title,
@@ -1469,6 +1475,7 @@ export function FinanceManagementView({
           amount: receiptData.jumlahUang,
           transactionDate: linkedTx.transactionDate || effectiveDate,
           realizationDate: effectiveDate,
+          realizationTime: linkedTx.realizationTime || '',
           accountCode: finalKode,
           receiptNumber: finalBukti,
           studentId: linkedTx.studentId || '',
@@ -1496,6 +1503,7 @@ export function FinanceManagementView({
           amount: receiptData.jumlahUang,
           transactionDate: effectiveDate,
           realizationDate: effectiveDate,
+          realizationTime: currentIsoTime(),
           accountCode: finalKode,
           receiptNumber: finalBukti,
           studentId: '',
@@ -1559,6 +1567,7 @@ export function FinanceManagementView({
     setAmountInput('');
     setTransactionDate(today);
     setRealizationDate(overrideType === 'Keluar' ? today : '');
+    setRealizationTime(overrideType === 'Keluar' ? currentIsoTime() : '');
     setManualAccountCode(false);
     setManualReceiptNumber(false);
     setAccountCodeInput(
@@ -1823,6 +1832,7 @@ export function FinanceManagementView({
     const effectiveRealDate =
       tx.realizationDate || (tx.transactionType === 'Keluar' ? tx.transactionDate : '');
     setRealizationDate(effectiveRealDate);
+    setRealizationTime(tx.realizationTime || '');
     const otherTxs = bosTransactions.filter((item) => item.id !== tx.id);
     const fallbackKode = generateNextBosNomorKode(otherTxs, {
       transactionType: tx.transactionType,
@@ -1870,6 +1880,8 @@ export function FinanceManagementView({
 
     const effectiveRealizationDate =
       transactionType === 'Keluar' ? realizationDate || transactionDate : '';
+    const effectiveRealizationTime =
+      transactionType === 'Keluar' ? realizationTime.trim() : '';
     const dateForCode = effectiveRealizationDate || transactionDate || todayIsoDate();
     const otherTxs = editingTx
       ? bosTransactions.filter((item) => item.id !== editingTx.id)
@@ -1896,6 +1908,7 @@ export function FinanceManagementView({
           amount: numericAmount,
           transactionDate,
           realizationDate: effectiveRealizationDate,
+          realizationTime: effectiveRealizationTime,
           accountCode: finalAccountCode,
           receiptNumber: finalReceiptNumber,
           studentId: '',
@@ -1917,6 +1930,7 @@ export function FinanceManagementView({
           amount: numericAmount,
           transactionDate,
           realizationDate: effectiveRealizationDate,
+          realizationTime: effectiveRealizationTime,
           accountCode: finalAccountCode,
           receiptNumber: finalReceiptNumber,
           studentId: '',
@@ -3562,8 +3576,13 @@ export function FinanceManagementView({
                   setTransactionType(nextType);
                   if (nextType === 'Masuk') {
                     setErkamPlanIdInput('');
-                  } else if (!realizationDate) {
-                    setRealizationDate(transactionDate || todayIsoDate());
+                  } else {
+                    if (!realizationDate) {
+                      setRealizationDate(transactionDate || todayIsoDate());
+                    }
+                    if (!realizationTime) {
+                      setRealizationTime(currentIsoTime());
+                    }
                   }
                   if (!editingTx) {
                     setPartyInput(nextType === 'Masuk' ? 'Kementerian Agama / RKAM BOS' : '');
@@ -3595,18 +3614,31 @@ export function FinanceManagementView({
             </div>
 
             {transactionType === 'Keluar' ? (
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Tanggal Realisasi <span className="text-red-600">*</span>
-                </label>
-                <input
-                  type="date"
-                  required
-                  value={realizationDate}
-                  onChange={(e) => setRealizationDate(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white font-mono text-sm text-slate-900 tabular-nums"
-                />
-              </div>
+              <>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    Tanggal Realisasi <span className="text-red-600">*</span>
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={realizationDate}
+                    onChange={(e) => setRealizationDate(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white font-mono text-sm text-slate-900 tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    Jam Realisasi
+                  </label>
+                  <input
+                    type="time"
+                    value={realizationTime}
+                    onChange={(e) => setRealizationTime(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white font-mono text-sm text-slate-900 tabular-nums"
+                  />
+                </div>
+              </>
             ) : (
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
@@ -3988,7 +4020,10 @@ export function FinanceManagementView({
                       {tx.transactionDate}
                     </td>
                     <td className="px-4 py-3 font-mono text-xs tabular-nums text-slate-600 whitespace-nowrap">
-                      {tx.realizationDate || '-'}
+                      <div>{tx.realizationDate || '-'}</div>
+                      {tx.realizationTime && (
+                        <div className="text-[11px] text-slate-500">Jam {tx.realizationTime}</div>
+                      )}
                     </td>
                     <td className="px-4 py-3 font-mono text-xs text-slate-800 whitespace-nowrap">
                       {tx.accountCode || '-'}

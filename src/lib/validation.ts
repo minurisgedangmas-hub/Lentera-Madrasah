@@ -1,5 +1,6 @@
 export const ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
 export const DATE_PATTERN = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
+export const TIME_PATTERN = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
 export const YEAR_PATTERN = /^[0-9]{4}$/;
 
 export const LIMITS = {
@@ -107,6 +108,13 @@ export function todayIsoDate(): string {
   const m = String(now.getMonth() + 1).padStart(2, '0');
   const d = String(now.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+export function currentIsoTime(): string {
+  const now = new Date();
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mm = String(now.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
 }
 
 export function extractGoogleDriveFileId(rawUrl: string): string | null {
