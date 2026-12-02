@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Bell,
-  CalendarCheck,
+  BellRing,
+  Building2,
   ChevronDown,
   ChevronRight,
   ClipboardList,
   Database,
-  ExternalLink,
+  DatabaseBackup,
   FileCheck2,
   FolderKanban,
   GraduationCap,
@@ -18,7 +18,7 @@ import {
   Menu,
   Printer,
   Send,
-  Shield,
+  ShieldCheck,
   Users,
   Wallet,
   X,
@@ -36,6 +36,7 @@ import {
 } from './AdministrationMailView';
 import { AdminManagementView } from './AdminManagementView';
 import { AnnouncementsView } from './AnnouncementsView';
+import { BackupRestoreView } from './BackupRestoreView';
 import {
   FinanceManagementView,
   KeuanganSubmenu,
@@ -51,7 +52,6 @@ import {
 import { SiswaSubmenu, StudentManagementView } from './StudentManagementView';
 import { StudentParentPortalView } from './StudentParentPortalView';
 import { GuruSubmenu, TeacherDirectoryView } from './TeacherDirectoryView';
-import { AbsensiPreviewView } from './TeacherPortalViews';
 
 type NavTab =
   | 'overview'
@@ -60,20 +60,85 @@ type NavTab =
   | 'data_siswa'
   | 'keuangan'
   | 'administrasi'
-  | 'pengumuman'
   | 'notifikasi'
+  | 'pengumuman'
+  | 'backup_restore'
   | 'admin';
+
+interface NavItemConfig {
+  id: NavTab;
+  label: string;
+  icon: typeof LayoutDashboard;
+  iconIdleClass: string;
+  iconActiveClass: string;
+}
 
 const KEUANGAN_SUBMENUS: Array<{
   id: KeuanganSubmenu;
   label: string;
   icon: typeof Landmark;
+  iconIdleClass: string;
+  activeClass: string;
 }> = [
-  { id: 'erkam', label: 'ERKAM (Jan–Des)', icon: ClipboardList },
-  { id: 'bos_madrasah', label: 'BOS Madrasah', icon: Landmark },
-  { id: 'cetak_kwitansi', label: 'Cetak Kwitansi', icon: Printer },
-  { id: 'bukti_fisik', label: 'Bukti Fisik', icon: FileCheck2 },
+  {
+    id: 'erkam',
+    label: 'ERKAM (Jan–Des)',
+    icon: ClipboardList,
+    iconIdleClass: 'bg-cyan-500/20 text-cyan-300',
+    activeClass: 'bg-cyan-400 text-slate-950 font-semibold',
+  },
+  {
+    id: 'bos_madrasah',
+    label: 'BOS Madrasah',
+    icon: Landmark,
+    iconIdleClass: 'bg-amber-500/20 text-amber-300',
+    activeClass: 'bg-amber-400 text-slate-950 font-semibold',
+  },
+  {
+    id: 'cetak_kwitansi',
+    label: 'Cetak Kwitansi',
+    icon: Printer,
+    iconIdleClass: 'bg-violet-500/20 text-violet-300',
+    activeClass: 'bg-violet-400 text-slate-950 font-semibold',
+  },
+  {
+    id: 'bukti_fisik',
+    label: 'Bukti Fisik',
+    icon: FileCheck2,
+    iconIdleClass: 'bg-rose-500/20 text-rose-300',
+    activeClass: 'bg-rose-400 text-slate-950 font-semibold',
+  },
 ];
+
+const SURAT_CATEGORY_SIDEBAR_COLORS: Record<
+  string,
+  { iconIdleClass: string; activeClass: string }
+> = {
+  surat_keterangan: {
+    iconIdleClass: 'bg-emerald-500/20 text-emerald-300',
+    activeClass: 'bg-emerald-400 text-slate-950 font-semibold',
+  },
+  undangan: {
+    iconIdleClass: 'bg-cyan-500/20 text-cyan-300',
+    activeClass: 'bg-cyan-400 text-slate-950 font-semibold',
+  },
+  pemberitahuan: {
+    iconIdleClass: 'bg-amber-500/20 text-amber-300',
+    activeClass: 'bg-amber-400 text-slate-950 font-semibold',
+  },
+  surat_mutasi: {
+    iconIdleClass: 'bg-violet-500/20 text-violet-300',
+    activeClass: 'bg-violet-400 text-slate-950 font-semibold',
+  },
+  surat_lainnya: {
+    iconIdleClass: 'bg-rose-500/20 text-rose-300',
+    activeClass: 'bg-rose-400 text-slate-950 font-semibold',
+  },
+  sk_panitia: {
+    iconIdleClass: 'bg-teal-500/20 text-teal-300',
+    activeClass: 'bg-teal-400 text-slate-950 font-semibold',
+  },
+};
 
 export function DashboardWorkspace() {
   const { firebaseUser, profile, previewMode, setPreviewMode, effectiveRole, signOut } = useAuth();
@@ -147,31 +212,118 @@ export function DashboardWorkspace() {
   const isAdminAccount = profile?.role === 'admin';
   const canTeach = effectiveRole === 'guru' || effectiveRole === 'admin';
 
-  const navItems = useMemo(() => {
+  const navItems = useMemo<NavItemConfig[]>(() => {
     if (effectiveRole === 'siswa' || effectiveRole === 'orangtua') {
       return [
-        { id: 'pengumuman' as NavTab, label: 'Pengumuman Kegiatan', icon: Megaphone },
-        { id: 'overview' as NavTab, label: 'Ringkasan Akademik MI', icon: LayoutDashboard },
-        { id: 'identitas' as NavTab, label: 'Identitas Madrasah', icon: Landmark },
-        { id: 'notifikasi' as NavTab, label: 'Notifikasi Real-Time', icon: Bell },
+        {
+          id: 'pengumuman',
+          label: 'Pengumuman Kegiatan',
+          icon: Megaphone,
+          iconIdleClass: 'bg-amber-500/20 text-amber-300',
+          iconActiveClass: 'bg-amber-400 text-slate-950',
+        },
+        {
+          id: 'overview',
+          label: 'Ringkasan Akademik MI',
+          icon: LayoutDashboard,
+          iconIdleClass: 'bg-emerald-500/20 text-emerald-300',
+          iconActiveClass: 'bg-emerald-400 text-slate-950',
+        },
+        {
+          id: 'identitas',
+          label: 'Identitas Madrasah',
+          icon: Building2,
+          iconIdleClass: 'bg-sky-500/20 text-sky-300',
+          iconActiveClass: 'bg-sky-400 text-slate-950',
+        },
+        {
+          id: 'notifikasi',
+          label: 'Notifikasi Real-Time',
+          icon: BellRing,
+          iconIdleClass: 'bg-rose-500/20 text-rose-300',
+          iconActiveClass: 'bg-rose-400 text-slate-950',
+        },
       ];
     }
 
-    const items: Array<{ id: NavTab; label: string; icon: typeof LayoutDashboard }> = [
-      { id: 'pengumuman', label: 'Pengumuman Kegiatan', icon: Megaphone },
-      { id: 'overview', label: 'Ringkasan Madrasah', icon: LayoutDashboard },
-      { id: 'identitas', label: 'Identitas Madrasah', icon: Landmark },
+    const items: NavItemConfig[] = [
+      {
+        id: 'pengumuman',
+        label: 'Pengumuman Kegiatan',
+        icon: Megaphone,
+        iconIdleClass: 'bg-amber-500/20 text-amber-300',
+        iconActiveClass: 'bg-amber-400 text-slate-950',
+      },
+      {
+        id: 'overview',
+        label: 'Ringkasan Madrasah',
+        icon: LayoutDashboard,
+        iconIdleClass: 'bg-emerald-500/20 text-emerald-300',
+        iconActiveClass: 'bg-emerald-400 text-slate-950',
+      },
+      {
+        id: 'identitas',
+        label: 'Identitas Madrasah',
+        icon: Building2,
+        iconIdleClass: 'bg-sky-500/20 text-sky-300',
+        iconActiveClass: 'bg-sky-400 text-slate-950',
+      },
       ...(isAdminAccount
-        ? [{ id: 'guru' as NavTab, label: 'Data Guru', icon: GraduationCap }]
+        ? [
+            {
+              id: 'guru' as NavTab,
+              label: 'Data Guru',
+              icon: GraduationCap,
+              iconIdleClass: 'bg-violet-500/20 text-violet-300',
+              iconActiveClass: 'bg-violet-400 text-slate-950',
+            },
+          ]
         : []),
-      { id: 'data_siswa', label: 'Data Siswa', icon: Users },
-      { id: 'keuangan', label: 'Keuangan Madrasah', icon: Wallet },
-      { id: 'administrasi', label: 'Administrasi', icon: FolderKanban },
-      { id: 'notifikasi', label: 'Notifikasi Real-Time', icon: Bell },
+      {
+        id: 'data_siswa',
+        label: 'Data Siswa',
+        icon: Users,
+        iconIdleClass: 'bg-cyan-500/20 text-cyan-300',
+        iconActiveClass: 'bg-cyan-400 text-slate-950',
+      },
+      {
+        id: 'keuangan',
+        label: 'Keuangan Madrasah',
+        icon: Wallet,
+        iconIdleClass: 'bg-lime-500/20 text-lime-300',
+        iconActiveClass: 'bg-lime-400 text-slate-950',
+      },
+      {
+        id: 'administrasi',
+        label: 'Administrasi',
+        icon: FolderKanban,
+        iconIdleClass: 'bg-orange-500/20 text-orange-300',
+        iconActiveClass: 'bg-orange-400 text-slate-950',
+      },
+      {
+        id: 'notifikasi',
+        label: 'Notifikasi Real-Time',
+        icon: BellRing,
+        iconIdleClass: 'bg-rose-500/20 text-rose-300',
+        iconActiveClass: 'bg-rose-400 text-slate-950',
+      },
+      {
+        id: 'backup_restore',
+        label: 'Backup & Restore',
+        icon: DatabaseBackup,
+        iconIdleClass: 'bg-teal-500/20 text-teal-300',
+        iconActiveClass: 'bg-teal-400 text-slate-950',
+      },
     ];
 
     if (isAdminAccount) {
-      items.push({ id: 'admin', label: 'Kelola Peran & Akses', icon: Shield });
+      items.push({
+        id: 'admin',
+        label: 'Kelola Peran & Akses',
+        icon: ShieldCheck,
+        iconIdleClass: 'bg-indigo-500/20 text-indigo-300',
+        iconActiveClass: 'bg-indigo-400 text-slate-950',
+      });
     }
     return items;
   }, [effectiveRole, isAdminAccount]);
@@ -247,9 +399,9 @@ export function DashboardWorkspace() {
         />
       )}
 
-      {/* Left Sidebar (260px Deep Forest Emerald) */}
+      {/* Left Sidebar (264px Deep Forest Emerald) */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 w-[260px] bg-[#062C21] bg-madrasah-lattice-dark text-[#E6F1EC] border-r border-[#144D3C] flex flex-col transition-transform duration-200 lg:static lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-50 w-[264px] bg-[#062C21] bg-madrasah-lattice-dark text-[#E6F1EC] border-r border-[#144D3C] flex flex-col transition-transform duration-200 lg:static lg:translate-x-0 ${
           mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
@@ -303,22 +455,24 @@ export function DashboardWorkspace() {
                           setAdministrasiMenuOpen(false);
                         }
                       }}
-                      className={`w-full flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-lg text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                      className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer whitespace-nowrap border ${
                         active
-                          ? 'bg-[#0F533F] text-[#FAF8F2] border border-[#2A7860]'
-                          : 'text-[#C6DDD4] hover:bg-[#0B3C2E] hover:text-[#FAF8F2] border border-transparent'
+                          ? 'bg-[#0F533F] text-[#FAF8F2] border-[#2A7860] shadow-xs'
+                          : 'text-[#C6DDD4] hover:bg-white/10 hover:text-[#FAF8F2] border-transparent'
                       }`}
                     >
                       <span className="flex items-center gap-2.5 min-w-0">
-                        <Icon
-                          className={`w-4 h-4 shrink-0 ${
-                            active ? 'text-[#F3D88B]' : 'text-[#8BB7A7]'
+                        <span
+                          className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 transition-colors ${
+                            active ? item.iconActiveClass : item.iconIdleClass
                           }`}
-                        />
+                        >
+                          <Icon className="w-3.5 h-3.5" />
+                        </span>
                         <span className="truncate">{item.label}</span>
                       </span>
                       {keuanganMenuOpen ? (
-                        <ChevronDown className="w-4 h-4 shrink-0 text-[#F3D88B]" />
+                        <ChevronDown className="w-4 h-4 shrink-0 text-lime-300" />
                       ) : (
                         <ChevronRight className="w-4 h-4 shrink-0 text-[#8BB7A7]" />
                       )}
@@ -339,17 +493,19 @@ export function DashboardWorkspace() {
                                 setKeuanganSubmenu(sub.id);
                                 setMobileMenuOpen(false);
                               }}
-                              className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer text-left ${
+                              className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer text-left ${
                                 subActive
-                                  ? 'bg-[#D4A74A] text-[#062C21] font-semibold'
-                                  : 'text-[#B8D5CA] hover:bg-[#0B3C2E] hover:text-[#FAF8F2]'
+                                  ? sub.activeClass
+                                  : 'text-[#C6DDD4] hover:bg-white/10 hover:text-[#FAF8F2]'
                               }`}
                             >
-                              <SubIcon
-                                className={`w-3.5 h-3.5 shrink-0 ${
-                                  subActive ? 'text-[#062C21]' : 'text-[#8BB7A7]'
+                              <span
+                                className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 ${
+                                  subActive ? 'bg-slate-950/15 text-slate-950' : sub.iconIdleClass
                                 }`}
-                              />
+                              >
+                                <SubIcon className="w-3 h-3" />
+                              </span>
                               <span className="truncate">{sub.label}</span>
                             </button>
                           );
@@ -379,22 +535,24 @@ export function DashboardWorkspace() {
                           setKeuanganMenuOpen(false);
                         }
                       }}
-                      className={`w-full flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-lg text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                      className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer whitespace-nowrap border ${
                         active
-                          ? 'bg-[#0F533F] text-[#FAF8F2] border border-[#2A7860]'
-                          : 'text-[#C6DDD4] hover:bg-[#0B3C2E] hover:text-[#FAF8F2] border border-transparent'
+                          ? 'bg-[#0F533F] text-[#FAF8F2] border-[#2A7860] shadow-xs'
+                          : 'text-[#C6DDD4] hover:bg-white/10 hover:text-[#FAF8F2] border-transparent'
                       }`}
                     >
                       <span className="flex items-center gap-2.5 min-w-0">
-                        <Icon
-                          className={`w-4 h-4 shrink-0 ${
-                            active ? 'text-[#F3D88B]' : 'text-[#8BB7A7]'
+                        <span
+                          className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 transition-colors ${
+                            active ? item.iconActiveClass : item.iconIdleClass
                           }`}
-                        />
+                        >
+                          <Icon className="w-3.5 h-3.5" />
+                        </span>
                         <span className="truncate">{item.label}</span>
                       </span>
                       {administrasiMenuOpen ? (
-                        <ChevronDown className="w-4 h-4 shrink-0 text-[#F3D88B]" />
+                        <ChevronDown className="w-4 h-4 shrink-0 text-orange-300" />
                       ) : (
                         <ChevronRight className="w-4 h-4 shrink-0 text-[#8BB7A7]" />
                       )}
@@ -413,28 +571,32 @@ export function DashboardWorkspace() {
                               setSuratKeluarCategory('semua');
                               setSuratMenyuratOpen((prev) => !prev);
                             }}
-                            className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer text-left ${
+                            className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer text-left ${
                               activeTab === 'administrasi' &&
                               administrasiSubmenu === 'surat_menyurat' &&
                               !administrasiSecondSubmenu
-                                ? 'bg-[#0F533F] text-[#FAF8F2] border border-[#2A7860]'
+                                ? 'bg-sky-400 text-slate-950 font-semibold'
                                 : activeTab === 'administrasi' && administrasiSubmenu === 'surat_menyurat'
-                                ? 'bg-[#0B3C2E] text-[#F3D88B]'
-                                : 'text-[#B8D5CA] hover:bg-[#0B3C2E] hover:text-[#FAF8F2]'
+                                ? 'bg-white/10 text-sky-200'
+                                : 'text-[#C6DDD4] hover:bg-white/10 hover:text-[#FAF8F2]'
                             }`}
                           >
                             <span className="flex items-center gap-2 min-w-0">
-                              <Mail
-                                className={`w-3.5 h-3.5 shrink-0 ${
-                                  activeTab === 'administrasi' && administrasiSubmenu === 'surat_menyurat'
-                                    ? 'text-[#F3D88B]'
-                                    : 'text-[#8BB7A7]'
+                              <span
+                                className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 ${
+                                  activeTab === 'administrasi' &&
+                                  administrasiSubmenu === 'surat_menyurat' &&
+                                  !administrasiSecondSubmenu
+                                    ? 'bg-slate-950/15 text-slate-950'
+                                    : 'bg-sky-500/20 text-sky-300'
                                 }`}
-                              />
+                              >
+                                <Mail className="w-3 h-3" />
+                              </span>
                               <span className="truncate">Surat Menyurat</span>
                             </span>
                             {suratMenyuratOpen ? (
-                              <ChevronDown className="w-3.5 h-3.5 shrink-0 text-[#F3D88B]" />
+                              <ChevronDown className="w-3.5 h-3.5 shrink-0 text-sky-300" />
                             ) : (
                               <ChevronRight className="w-3.5 h-3.5 shrink-0 text-[#8BB7A7]" />
                             )}
@@ -452,27 +614,29 @@ export function DashboardWorkspace() {
                                   setSuratKeluarCategory('semua');
                                   setSuratKeluarOpen((prev) => !prev);
                                 }}
-                                className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer text-left ${
+                                className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer text-left ${
                                   activeTab === 'administrasi' &&
                                   administrasiSecondSubmenu === 'surat_keluar' &&
                                   suratKeluarCategory === 'semua'
-                                    ? 'bg-[#D4A74A] text-[#062C21] font-semibold'
+                                    ? 'bg-amber-400 text-slate-950 font-semibold'
                                     : activeTab === 'administrasi' &&
                                       administrasiSecondSubmenu === 'surat_keluar'
-                                    ? 'bg-[#0F533F] text-[#F3D88B]'
-                                    : 'text-[#B8D5CA] hover:bg-[#0B3C2E] hover:text-[#FAF8F2]'
+                                    ? 'bg-white/10 text-amber-200'
+                                    : 'text-[#C6DDD4] hover:bg-white/10 hover:text-[#FAF8F2]'
                                 }`}
                               >
                                 <span className="flex items-center gap-1.5 min-w-0">
-                                  <Send
-                                    className={`w-3 h-3 shrink-0 ${
+                                  <span
+                                    className={`w-4 h-4 rounded flex items-center justify-center shrink-0 ${
                                       activeTab === 'administrasi' &&
                                       administrasiSecondSubmenu === 'surat_keluar' &&
                                       suratKeluarCategory === 'semua'
-                                        ? 'text-[#062C21]'
-                                        : 'text-[#F3D88B]'
+                                        ? 'bg-slate-950/15 text-slate-950'
+                                        : 'bg-amber-500/20 text-amber-300'
                                     }`}
-                                  />
+                                  >
+                                    <Send className="w-2.5 h-2.5" />
+                                  </span>
                                   <span className="truncate">Surat Keluar</span>
                                 </span>
                                 {suratKeluarOpen ? (
@@ -490,6 +654,10 @@ export function DashboardWorkspace() {
                                       activeTab === 'administrasi' &&
                                       administrasiSecondSubmenu === 'surat_keluar' &&
                                       suratKeluarCategory === cat.id;
+                                    const catColor = SURAT_CATEGORY_SIDEBAR_COLORS[cat.id] || {
+                                      iconIdleClass: 'bg-slate-500/20 text-slate-300',
+                                      activeClass: 'bg-amber-400 text-slate-950 font-semibold',
+                                    };
                                     return (
                                       <button
                                         key={cat.id}
@@ -501,17 +669,21 @@ export function DashboardWorkspace() {
                                           setSuratKeluarCategory(cat.id);
                                           setMobileMenuOpen(false);
                                         }}
-                                        className={`w-full flex items-center gap-1.5 text-left px-2.5 py-1.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                                        className={`w-full flex items-center gap-1.5 text-left px-2 py-1.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
                                           catActive
-                                            ? 'bg-[#D4A74A] text-[#062C21] font-semibold'
-                                            : 'text-[#B8D5CA] hover:bg-[#0B3C2E] hover:text-[#FAF8F2]'
+                                            ? catColor.activeClass
+                                            : 'text-[#C6DDD4] hover:bg-white/10 hover:text-[#FAF8F2]'
                                         }`}
                                       >
-                                        <CatIcon
-                                          className={`w-3 h-3 shrink-0 ${
-                                            catActive ? 'text-[#062C21]' : 'text-[#8BB7A7]'
+                                        <span
+                                          className={`w-4 h-4 rounded flex items-center justify-center shrink-0 ${
+                                            catActive
+                                              ? 'bg-slate-950/15 text-slate-950'
+                                              : catColor.iconIdleClass
                                           }`}
-                                        />
+                                        >
+                                          <CatIcon className="w-2.5 h-2.5" />
+                                        </span>
                                         <span className="truncate">{cat.label}</span>
                                       </button>
                                     );
@@ -537,14 +709,20 @@ export function DashboardWorkspace() {
                     setAdministrasiMenuOpen(false);
                     setMobileMenuOpen(false);
                   }}
-                  className={`w-full flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-lg text-sm font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer whitespace-nowrap border ${
                     active
-                      ? 'bg-[#0F533F] text-[#FAF8F2] border border-[#2A7860]'
-                      : 'text-[#C6DDD4] hover:bg-[#0B3C2E] hover:text-[#FAF8F2] border border-transparent'
+                      ? 'bg-[#0F533F] text-[#FAF8F2] border-[#2A7860] shadow-xs'
+                      : 'text-[#C6DDD4] hover:bg-white/10 hover:text-[#FAF8F2] border-transparent'
                   }`}
                 >
                   <span className="flex items-center gap-2.5 min-w-0">
-                    <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-[#F3D88B]' : 'text-[#8BB7A7]'}`} />
+                    <span
+                      className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 transition-colors ${
+                        active ? item.iconActiveClass : item.iconIdleClass
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                    </span>
                     <span className="truncate">{item.label}</span>
                   </span>
                 </button>
@@ -785,6 +963,10 @@ export function DashboardWorkspace() {
                 <NotificationCenterPage notifications={notifications} />
               )}
 
+              {activeTab === 'backup_restore' && canTeach && (
+                <BackupRestoreView madrasahName={madrasahIdentity?.namaMadrasah} />
+              )}
+
               {activeTab === 'admin' && isAdminAccount && (
                 <AdminManagementView
                   users={allUsers}
@@ -1014,7 +1196,7 @@ function TeacherOverview({
                 onClick={() => onNavigate('keuangan')}
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#064E3B] text-[#FAF8F2] text-xs font-semibold hover:bg-[#04392B] transition-colors cursor-pointer"
               >
-                <Wallet className="w-4 h-4 text-[#F3D88B]" />
+                <Wallet className="w-4 h-4 text-lime-300" />
                 <span>Buka Menu Keuangan Madrasah</span>
               </button>
             </div>

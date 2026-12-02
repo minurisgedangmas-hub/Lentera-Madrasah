@@ -1532,7 +1532,7 @@ export function PhysicalProofView({
 
           {/* Printable A4 Sheet */}
           <div className="p-4 sm:p-6 bg-[#EFECE3] print:p-0 print:bg-white overflow-x-auto">
-            <div className="bg-white border border-slate-900 text-slate-950 p-6 sm:p-8 min-w-[780px] max-w-[1040px] mx-auto shadow-sm print:shadow-none print:border-none print:p-2">
+            <div className="print-proof-sheet bg-white border border-slate-900 text-slate-950 p-6 sm:p-8 min-w-[780px] max-w-[1040px] mx-auto shadow-sm print:shadow-none print:border-none print:p-2">
               <div className="text-center border-b-2 border-slate-900 pb-3 mb-4">
                 <h3 className="text-sm sm:text-base font-bold uppercase tracking-wide">
                   {resolveProofDisplayTitle(previewProof)}

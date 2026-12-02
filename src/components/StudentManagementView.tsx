@@ -464,11 +464,11 @@ export function StudentManagementView({
           onClick={() => onChangeSubmenu('daftar')}
           className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
             activeSubmenu === 'daftar'
-              ? 'bg-[#064E3B] text-[#FAF8F2]'
-              : 'text-slate-700 hover:bg-[#F5F3EC] hover:text-slate-950'
+              ? 'bg-cyan-700 text-white shadow-xs'
+              : 'text-slate-700 hover:bg-cyan-50 hover:text-cyan-900'
           }`}
         >
-          <Users className="w-4 h-4" />
+          <Users className={`w-4 h-4 ${activeSubmenu === 'daftar' ? 'text-cyan-100' : 'text-cyan-700'}`} />
           <span>Daftar Siswa</span>
         </button>
 
@@ -477,11 +477,11 @@ export function StudentManagementView({
           onClick={() => onChangeSubmenu('mutasi')}
           className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
             activeSubmenu === 'mutasi'
-              ? 'bg-[#064E3B] text-[#FAF8F2]'
-              : 'text-slate-700 hover:bg-[#F5F3EC] hover:text-slate-950'
+              ? 'bg-amber-600 text-white shadow-xs'
+              : 'text-slate-700 hover:bg-amber-50 hover:text-amber-900'
           }`}
         >
-          <ArrowLeftRight className="w-4 h-4" />
+          <ArrowLeftRight className={`w-4 h-4 ${activeSubmenu === 'mutasi' ? 'text-amber-100' : 'text-amber-600'}`} />
           <span>Mutasi Keluar &amp; Masuk</span>
         </button>
 
@@ -490,11 +490,11 @@ export function StudentManagementView({
           onClick={() => onChangeSubmenu('kenaikan')}
           className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
             activeSubmenu === 'kenaikan'
-              ? 'bg-[#064E3B] text-[#FAF8F2]'
-              : 'text-slate-700 hover:bg-[#F5F3EC] hover:text-slate-950'
+              ? 'bg-emerald-700 text-white shadow-xs'
+              : 'text-slate-700 hover:bg-emerald-50 hover:text-emerald-900'
           }`}
         >
-          <ArrowUpRight className="w-4 h-4" />
+          <ArrowUpRight className={`w-4 h-4 ${activeSubmenu === 'kenaikan' ? 'text-emerald-100' : 'text-emerald-700'}`} />
           <span>Kenaikan Kelas</span>
         </button>
 
@@ -503,11 +503,11 @@ export function StudentManagementView({
           onClick={() => onChangeSubmenu('alumni')}
           className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
             activeSubmenu === 'alumni'
-              ? 'bg-[#064E3B] text-[#FAF8F2]'
-              : 'text-slate-700 hover:bg-[#F5F3EC] hover:text-slate-950'
+              ? 'bg-violet-700 text-white shadow-xs'
+              : 'text-slate-700 hover:bg-violet-50 hover:text-violet-900'
           }`}
         >
-          <GraduationCap className="w-4 h-4" />
+          <GraduationCap className={`w-4 h-4 ${activeSubmenu === 'alumni' ? 'text-violet-100' : 'text-violet-700'}`} />
           <span>Alumni</span>
         </button>
       </div>

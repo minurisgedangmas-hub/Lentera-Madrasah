@@ -347,7 +347,6 @@ export function BackupRestoreView({ madrasahName }: { madrasahName?: string }) {
   const handleClearLocalCache = () => {
     try {
       localStorage.removeItem('lentera_madrasah_kwitansi_defaults_v1');
-      localStorage.removeItem('lentera_madrasah_theme_v1');
       setFeedback({
         type: 'success',
         text: 'Cache preferensi lokal browser berhasil dibersihkan.',
@@ -430,8 +429,7 @@ export function BackupRestoreView({ madrasahName }: { madrasahName?: string }) {
               type="button"
               disabled={loading}
               onClick={() => void handleExportBackup()}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-[#FAF8F2] text-xs font-semibold hover:opacity-95 cursor-pointer disabled:opacity-50 shadow-sm transition-opacity"
-              style={{ backgroundColor: 'var(--theme-primary, #064E3B)' }}
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#064E3B] text-[#FAF8F2] text-xs font-semibold hover:bg-[#04392B] cursor-pointer disabled:opacity-50 shadow-sm transition-colors"
             >
               <Download className="w-4 h-4" />
               <span>{loading ? 'Menyiapkan Arsip...' : 'Ekspor & Unduh Backup Sekarang'}</span>
@@ -505,7 +503,7 @@ export function BackupRestoreView({ madrasahName }: { madrasahName?: string }) {
           <div>
             <p className="text-xs font-semibold text-slate-800">Pembersihan Cache Lokal</p>
             <p className="text-[11px] text-slate-500">
-              Menghapus preferensi tema &amp; pengaturan default kwitansi sementara di browser ini.
+              Menghapus pengaturan default kwitansi sementara di browser ini.
             </p>
           </div>
           <button

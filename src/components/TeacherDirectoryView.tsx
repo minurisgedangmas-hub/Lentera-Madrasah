@@ -304,11 +304,11 @@ export function TeacherDirectoryView({
           onClick={() => onChangeSubmenu('direktori')}
           className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
             activeSubmenu === 'direktori'
-              ? 'bg-[#064E3B] text-[#FAF8F2]'
-              : 'text-slate-700 hover:bg-[#F5F3EC] hover:text-slate-950'
+              ? 'bg-violet-700 text-white shadow-xs'
+              : 'text-slate-700 hover:bg-violet-50 hover:text-violet-900'
           }`}
         >
-          <Users className="w-4 h-4" />
+          <Users className={`w-4 h-4 ${activeSubmenu === 'direktori' ? 'text-violet-100' : 'text-violet-700'}`} />
           <span>Direktori Data Guru &amp; Excel</span>
         </button>
         <button
@@ -316,11 +316,11 @@ export function TeacherDirectoryView({
           onClick={() => onChangeSubmenu('wali_kelas')}
           className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
             activeSubmenu === 'wali_kelas'
-              ? 'bg-[#064E3B] text-[#FAF8F2]'
-              : 'text-slate-700 hover:bg-[#F5F3EC] hover:text-slate-950'
+              ? 'bg-teal-700 text-white shadow-xs'
+              : 'text-slate-700 hover:bg-teal-50 hover:text-teal-900'
           }`}
         >
-          <UserCheck className="w-4 h-4" />
+          <UserCheck className={`w-4 h-4 ${activeSubmenu === 'wali_kelas' ? 'text-teal-100' : 'text-teal-700'}`} />
           <span>Pengaturan Wali Kelas</span>
         </button>
       </div>
