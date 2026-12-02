@@ -647,30 +647,81 @@ function detectBosSumberDana(params: {
   return buildBosSumberDanaForStage(stage, params.tanggalLunas, combinedText);
 }
 
+export function extractBosReceiptSeq(receiptNumber?: string): number | null {
+  const clean = (receiptNumber || '').trim();
+  if (!clean) return null;
+
+  // Format baru: "080/BOS/MI.NI/2026" atau "80/BOS/MI.NI/2026"
+  const newFormatMatch = clean.match(/^(\d+)\/BOS\//i);
+  if (newFormatMatch) {
+    const val = Number(newFormatMatch[1]);
+    return Number.isFinite(val) ? val : null;
+  }
+
+  // Format awalan angka dengan separator: "079/..." atau "079-..."
+  const prefixMatch = clean.match(/^(\d+)[\/\-_]/);
+  if (prefixMatch) {
+    const val = Number(prefixMatch[1]);
+    if (Number.isFinite(val) && !(val >= 2020 && val <= 2099)) {
+      return val;
+    }
+  }
+
+  // Format angka murni (format lama): "079", "79", "001"
+  const plainMatch = clean.match(/^(\d+)$/);
+  if (plainMatch) {
+    const val = Number(plainMatch[1]);
+    return Number.isFinite(val) ? val : null;
+  }
+
+  // Format akhiran angka (legacy): "BOS-079", "KWT/079"
+  const suffixMatch = clean.match(/(?:^|[\/\-_])(\d{1,4})$/);
+  if (suffixMatch) {
+    const val = Number(suffixMatch[1]);
+    if (Number.isFinite(val) && !(val >= 2020 && val <= 2099)) {
+      return val;
+    }
+  }
+
+  // Cari angka dalam string yang bukan tahun 2020-2099
+  const allNums = Array.from(clean.matchAll(/\d+/g)).map((m) => Number(m[0]));
+  const candidate = allNums.find((n) => !(n >= 2020 && n <= 2099));
+  if (candidate !== undefined && Number.isFinite(candidate)) {
+    return candidate;
+  }
+
+  return null;
+}
+
 function generateNextBosNomorBukti(
   transactions: FinanceTransactionRecord[],
   year?: number
 ): string {
+  const targetYear = year || new Date().getFullYear();
   let maxNumber = 0;
+
   for (const tx of transactions) {
     const txYear = extractReceiptYear(tx.realizationDate || tx.transactionDate);
     if (year && txYear !== year) continue;
-    const match = (tx.receiptNumber || '').trim().match(/(\d+)$/);
-    if (match) {
-      const val = Number(match[1]);
-      if (Number.isFinite(val) && val > maxNumber) {
-        maxNumber = val;
+    const seq = extractBosReceiptSeq(tx.receiptNumber);
+    if (seq !== null && seq > maxNumber) {
+      maxNumber = seq;
+    }
+  }
+
+  // Jika belum ditemukan nomor bukti di tahun yang ditargetkan,
+  // periksa seluruh transaksi agar penomoran melanjutkan bukti sebelumnya
+  if (maxNumber === 0) {
+    for (const tx of transactions) {
+      const seq = extractBosReceiptSeq(tx.receiptNumber);
+      if (seq !== null && seq > maxNumber) {
+        maxNumber = seq;
       }
     }
   }
-  if (maxNumber === 0 && year) {
-    // Fallback check across all transactions if year-filtered had none
-    const sameYearCount = transactions.filter(
-      (tx) => extractReceiptYear(tx.realizationDate || tx.transactionDate) === year
-    ).length;
-    maxNumber = sameYearCount;
-  }
-  return String(maxNumber + 1).padStart(3, '0');
+
+  const nextSeq = String(maxNumber + 1).padStart(3, '0');
+  return `${nextSeq}/BOS/MI.NI/${targetYear}`;
 }
 
 function generateNextBosNomorKode(
@@ -1217,6 +1268,11 @@ export function FinanceManagementView({
         if (realCmp !== 0) return realCmp;
         const timeCmp = (a.realizationTime || '').localeCompare(b.realizationTime || '');
         if (timeCmp !== 0) return timeCmp;
+        const seqA = extractBosReceiptSeq(a.receiptNumber);
+        const seqB = extractBosReceiptSeq(b.receiptNumber);
+        if (seqA !== null && seqB !== null && seqA !== seqB) {
+          return seqA - seqB;
+        }
         return (a.receiptNumber || '').localeCompare(b.receiptNumber || '', 'id', {
           numeric: true,
         });
@@ -2954,7 +3010,7 @@ export function FinanceManagementView({
                       setManualReceiptBukti(true);
                       updateReceiptField('nomorBukti', e.target.value);
                     }}
-                    placeholder="Contoh: 001"
+                    placeholder="Contoh: 080/BOS/MI.NI/2026"
                     className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white font-mono text-sm text-slate-900"
                   />
                 </div>
@@ -3740,7 +3796,7 @@ export function FinanceManagementView({
                   setManualReceiptNumber(true);
                   setReceiptNumberInput(e.target.value);
                 }}
-                placeholder="Contoh: 001"
+                placeholder="Contoh: 080/BOS/MI.NI/2026"
                 className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white font-mono text-sm text-slate-900"
               />
             </div>

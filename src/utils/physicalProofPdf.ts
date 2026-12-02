@@ -9,10 +9,62 @@ export const PHYSICAL_PROOF_TYPE_LABELS: Record<PhysicalProofRecord['proofType']
   honor_kebersihan: 'Honorarium Petugas Kebersihan',
   honor_ekstra: 'Honorarium Pembina Ekstrakurikuler',
   honor_panitia: 'Honorarium Panitia / Proktor / Pengawas',
+  honor_ppdb: 'Honorarium Panitia PPDB',
+  honor_ujian: 'Honorarium Panitia & Pengawas Ujian',
   transport_kegiatan: 'Transport Kegiatan',
   konsumsi_kegiatan: 'Konsumsi Kegiatan',
   bukti_lainnya: 'Bukti Fisik Lainnya',
 };
+
+const PROOF_MONTH_NAMES = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+];
+
+const TEMPLATE_DEFAULT_TITLES = [
+  'Daftar Penerima Honorarium Guru',
+  'Daftar Penerima Honorarium Bendahara BOS',
+  'Daftar Penerima Honorarium Operator Madrasah',
+  'Daftar Penerima Honorarium Petugas Kebersihan',
+  'Daftar Penerima Honorarium Pembina Ekstrakurikuler',
+  'Daftar Penerima Honorarium Panitia / Proktor / Pengawas',
+  'Daftar Penerima Transport Kegiatan',
+  'Daftar Penerima / Pengeluaran Konsumsi Kegiatan',
+  'Daftar Tanda Terima Pembayaran',
+];
+
+export function resolveProofDisplayTitle(
+  proof: Pick<PhysicalProofRecord, 'title' | 'budgetYear' | 'budgetMonth' | 'periodLabel'>
+): string {
+  const rawTitle = (proof.title || 'DAFTAR PENERIMA HONORARIUM').trim();
+  const monthIdx = Math.max(1, Math.min(12, Number(proof.budgetMonth) || 1)) - 1;
+  const fallbackPeriod = `${PROOF_MONTH_NAMES[monthIdx]} ${proof.budgetYear || new Date().getFullYear()}`;
+  const targetPeriod = (proof.periodLabel || '').trim() || fallbackPeriod;
+
+  const match = rawTitle.match(/^(.+?)\s*\(([^()]+)\)\s*$/);
+  if (match) {
+    const baseTitle = match[1].trim();
+    const parenPeriod = match[2].trim();
+    const isTemplateTitle = TEMPLATE_DEFAULT_TITLES.some(
+      (tpl) => tpl.toLowerCase() === baseTitle.toLowerCase()
+    );
+    if (isTemplateTitle && parenPeriod.toLowerCase() !== targetPeriod.toLowerCase()) {
+      return `${baseTitle} (${targetPeriod})`;
+    }
+  }
+
+  return rawTitle;
+}
 
 export function resolveProofSignaturePlace(
   proofPlace?: string,
@@ -81,10 +133,10 @@ function drawTableHeader(
   return y + headerH;
 }
 
-export function downloadPhysicalProofPdf(
+export async function downloadPhysicalProofPdf(
   proof: PhysicalProofRecord,
   madrasahIdentity?: MadrasahIdentity | null
-): void {
+): Promise<void> {
   const doc = new jsPDF({
     orientation: 'landscape',
     unit: 'mm',
@@ -99,16 +151,14 @@ export function downloadPhysicalProofPdf(
   const institutionName =
     madrasahIdentity?.namaMadrasah?.trim() || 'MI Nurul Islam Gedangmas';
   const institutionAddress = madrasahIdentity?.alamat?.trim() || '';
+  const displayTitle = resolveProofDisplayTitle(proof);
 
-  // Document Title
+  // Document Title (without logo)
   let y = 14;
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(12);
-  const titleLines = doc.splitTextToSize(
-    (proof.title || 'DAFTAR PENERIMA HONORARIUM').toUpperCase(),
-    usableW
-  ) as string[];
+  const titleLines = doc.splitTextToSize(displayTitle.toUpperCase(), usableW) as string[];
   doc.text(titleLines, pageW / 2, y, { align: 'center' });
   y += titleLines.length * 5.2;
 

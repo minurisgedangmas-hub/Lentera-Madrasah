@@ -40,6 +40,7 @@ import {
 import {
   downloadPhysicalProofPdf,
   PHYSICAL_PROOF_TYPE_LABELS,
+  resolveProofDisplayTitle,
   resolveProofSignaturePlace,
 } from '../utils/physicalProofPdf';
 import {
@@ -126,6 +127,24 @@ const PROOF_TEMPLATES: Array<{
     defaultActivity: 'Kegiatan ANBK / Ujian Madrasah',
     defaultUnit: 'Kegiatan',
     badgeClass: 'bg-violet-50 text-violet-800 border-violet-200 hover:bg-violet-100',
+  },
+  {
+    type: 'honor_ppdb',
+    shortLabel: 'Panitia PPDB',
+    defaultTitle: 'Daftar Penerima Honorarium Panitia PPDB',
+    defaultRole: 'Panitia PPDB',
+    defaultActivity: 'Penerimaan Peserta Didik Baru (PPDB)',
+    defaultUnit: 'Kegiatan',
+    badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100',
+  },
+  {
+    type: 'honor_ujian',
+    shortLabel: 'Panitia Ujian / Asesmen',
+    defaultTitle: 'Daftar Penerima Honorarium Panitia & Pengawas Ujian',
+    defaultRole: 'Pengawas / Panitia Ujian',
+    defaultActivity: 'Penyelenggaraan Ujian / Asesmen Madrasah',
+    defaultUnit: 'Hari',
+    badgeClass: 'bg-sky-50 text-sky-800 border-sky-200 hover:bg-sky-100',
   },
   {
     type: 'transport_kegiatan',
@@ -243,6 +262,7 @@ export function PhysicalProofView({
   const [editingProof, setEditingProof] = useState<PhysicalProofRecord | null>(null);
   const [proofType, setProofType] = useState<PhysicalProofType>('honor_guru');
   const [title, setTitle] = useState('Daftar Penerima Honorarium Guru');
+  const [manualTitle, setManualTitle] = useState(false);
   const [budgetYear, setBudgetYear] = useState<number>(currentYear);
   const [budgetMonth, setBudgetMonth] = useState<number>(currentMonth);
   const [periodLabel, setPeriodLabel] = useState(`${getMonthName(currentMonth)} ${currentYear}`);
@@ -275,6 +295,16 @@ export function PhysicalProofView({
     null
   );
   const [previewProof, setPreviewProof] = useState<PhysicalProofRecord | null>(null);
+  const [downloadingPdfId, setDownloadingPdfId] = useState<string | null>(null);
+
+  const handleDownloadPdf = async (proof: PhysicalProofRecord) => {
+    setDownloadingPdfId(proof.id);
+    try {
+      await downloadPhysicalProofPdf(proof, madrasahIdentity);
+    } finally {
+      setDownloadingPdfId(null);
+    }
+  };
 
   // Teacher / staff suggestion directory
   const staffDirectory = useMemo(() => {
@@ -353,11 +383,34 @@ export function PhysicalProofView({
     return { gross, tax, net };
   }, [recipients]);
 
-  const applyTemplateToForm = (targetType: PhysicalProofType, resetRows = true) => {
+  const buildSyncedTitle = (
+    targetType: PhysicalProofType,
+    year: number,
+    month: number,
+    customPeriod?: string
+  ) => {
     const tpl =
       PROOF_TEMPLATES.find((item) => item.type === targetType) || PROOF_TEMPLATES[0];
+    const cleanPeriod = (customPeriod || '').trim() || `${getMonthName(month)} ${year}`;
+    return `${tpl.defaultTitle} (${cleanPeriod})`;
+  };
+
+  const applyTemplateToForm = (
+    targetType: PhysicalProofType,
+    resetRows = true,
+    overridePeriod?: { year: number; month: number; label?: string }
+  ) => {
+    const tpl =
+      PROOF_TEMPLATES.find((item) => item.type === targetType) || PROOF_TEMPLATES[0];
+    const targetYr = overridePeriod?.year ?? budgetYear;
+    const targetMo = overridePeriod?.month ?? budgetMonth;
+    const targetLabel =
+      overridePeriod?.label ??
+      (manualPeriodLabel ? periodLabel : `${getMonthName(targetMo)} ${targetYr}`);
     setProofType(targetType);
-    setTitle(`${tpl.defaultTitle} (${getMonthName(budgetMonth)} ${budgetYear})`);
+    if (!manualTitle || resetRows) {
+      setTitle(buildSyncedTitle(targetType, targetYr, targetMo, targetLabel));
+    }
     setActivityName(tpl.defaultActivity);
 
     if (resetRows) {
@@ -421,10 +474,12 @@ export function PhysicalProofView({
     const now = new Date();
     const yr = now.getFullYear();
     const mo = now.getMonth() + 1;
+    const nextPeriod = `${getMonthName(mo)} ${yr}`;
     setBudgetYear(yr);
     setBudgetMonth(mo);
-    setPeriodLabel(`${getMonthName(mo)} ${yr}`);
+    setPeriodLabel(nextPeriod);
     setManualPeriodLabel(false);
+    setManualTitle(false);
     setProofDate(todayIsoDate());
     setSourceOfFunds(detectDefaultSourceOfFunds(yr, mo));
     setManualSourceOfFunds(false);
@@ -435,7 +490,7 @@ export function PhysicalProofView({
     setTreasurerName(readSavedBendaharaName() || '');
     setSignaturePlace(resolveProofSignaturePlace('', madrasahIdentity));
     setNotes('');
-    applyTemplateToForm(initialType, true);
+    applyTemplateToForm(initialType, true, { year: yr, month: mo, label: nextPeriod });
     setFormOpen(true);
   };
 
@@ -443,14 +498,33 @@ export function PhysicalProofView({
     setFeedback(null);
     setEditingProof(proof);
     setProofType(proof.proofType);
-    setTitle(proof.title);
+    const syncedTitle = resolveProofDisplayTitle(proof);
+    setTitle(syncedTitle);
+    const isTemplatePattern = PROOF_TEMPLATES.some(
+      (tpl) =>
+        syncedTitle.trim() === tpl.defaultTitle ||
+        syncedTitle.trim().startsWith(`${tpl.defaultTitle} (`)
+    );
+    setManualTitle(!isTemplatePattern);
     setBudgetYear(proof.budgetYear);
     setBudgetMonth(proof.budgetMonth);
     setPeriodLabel(proof.periodLabel);
-    setManualPeriodLabel(true);
+    const isDefaultPeriod =
+      !proof.periodLabel.trim() ||
+      proof.periodLabel.trim().toLowerCase() ===
+        `${getMonthName(proof.budgetMonth)} ${proof.budgetYear}`.toLowerCase();
+    setManualPeriodLabel(!isDefaultPeriod);
     setProofDate(proof.proofDate);
     setSourceOfFunds(proof.sourceOfFunds);
-    setManualSourceOfFunds(true);
+    const isDefaultSource =
+      !proof.sourceOfFunds.trim() ||
+      proof.sourceOfFunds.trim().toLowerCase() ===
+        detectDefaultSourceOfFunds(
+          proof.budgetYear,
+          proof.budgetMonth,
+          proof.accountCode || ''
+        ).toLowerCase();
+    setManualSourceOfFunds(!isDefaultSource);
     setAccountCode(proof.accountCode || '');
     setReceiptNumber(proof.receiptNumber || '');
     setBosTransactionId(proof.bosTransactionId || '');
@@ -472,8 +546,12 @@ export function PhysicalProofView({
   const handlePeriodSync = (nextYear: number, nextMonth: number) => {
     setBudgetYear(nextYear);
     setBudgetMonth(nextMonth);
+    const nextPeriod = !manualPeriodLabel ? `${getMonthName(nextMonth)} ${nextYear}` : periodLabel;
     if (!manualPeriodLabel) {
-      setPeriodLabel(`${getMonthName(nextMonth)} ${nextYear}`);
+      setPeriodLabel(nextPeriod);
+    }
+    if (!manualTitle) {
+      setTitle(buildSyncedTitle(proofType, nextYear, nextMonth, nextPeriod));
     }
     if (!manualSourceOfFunds) {
       setSourceOfFunds(detectDefaultSourceOfFunds(nextYear, nextMonth, accountCode));
@@ -489,13 +567,20 @@ export function PhysicalProofView({
     const effDate = tx.realizationDate || tx.transactionDate || todayIsoDate();
     const parts = effDate.split('-').map(Number);
     const yr = parts[0] || budgetYear;
-    const mo = parts[1] || budgetMonth;
+    const txText = `${tx.title || ''} ${tx.notes || ''}`.toLowerCase();
+    const mentionedMonth = MONTH_OPTIONS.find((m) =>
+      new RegExp(`\\b${m.label.toLowerCase()}\\b`, 'i').test(txText)
+    );
+    const mo = mentionedMonth?.value || parts[1] || budgetMonth;
+    const nextPeriod = `${getMonthName(mo)} ${yr}`;
 
     setProofDate(effDate);
     setBudgetYear(yr);
     setBudgetMonth(mo);
-    if (!manualPeriodLabel) {
-      setPeriodLabel(`${getMonthName(mo)} ${yr}`);
+    setManualPeriodLabel(false);
+    setPeriodLabel(nextPeriod);
+    if (!manualTitle) {
+      setTitle(buildSyncedTitle(proofType, yr, mo, nextPeriod));
     }
     setAccountCode(tx.accountCode || '');
     setReceiptNumber(tx.receiptNumber || '');
@@ -636,11 +721,17 @@ export function PhysicalProofView({
     e.preventDefault();
     if (!firebaseUser || !profile) return;
 
-    const cleanTitle = title.trim();
-    if (cleanTitle.length < 2) {
+    const rawCleanTitle = title.trim();
+    if (rawCleanTitle.length < 2) {
       setFeedback({ type: 'error', text: 'Judul bukti fisik minimal 2 karakter.' });
       return;
     }
+    const cleanTitle = resolveProofDisplayTitle({
+      title: rawCleanTitle,
+      budgetYear,
+      budgetMonth,
+      periodLabel,
+    });
 
     const validRecipients = recipients.filter((r) => r.recipientName.trim().length >= 1);
     if (validRecipients.length === 0) {
@@ -968,7 +1059,10 @@ export function PhysicalProofView({
                   minLength={2}
                   maxLength={LIMITS.PROOF_TITLE_MAX}
                   value={title}
-                  onChange={(e) => setTitle(e.target.value)}
+                  onChange={(e) => {
+                    setManualTitle(true);
+                    setTitle(e.target.value);
+                  }}
                   placeholder="Contoh: Daftar Penerima Honorarium Guru Bulan Januari 2026"
                   className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-sm text-slate-900"
                 />
@@ -1030,8 +1124,12 @@ export function PhysicalProofView({
                   maxLength={LIMITS.PROOF_PERIOD_MAX}
                   value={periodLabel}
                   onChange={(e) => {
+                    const nextVal = e.target.value;
                     setManualPeriodLabel(true);
-                    setPeriodLabel(e.target.value);
+                    setPeriodLabel(nextVal);
+                    if (!manualTitle) {
+                      setTitle(buildSyncedTitle(proofType, budgetYear, budgetMonth, nextVal));
+                    }
                   }}
                   placeholder="Contoh: Januari 2026 / Triwulan I"
                   className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-sm text-slate-900"
@@ -1092,7 +1190,7 @@ export function PhysicalProofView({
                   maxLength={LIMITS.FINANCE_RECEIPT_MAX}
                   value={receiptNumber}
                   onChange={(e) => setReceiptNumber(e.target.value)}
-                  placeholder="KWT/BOS/2026/01"
+                  placeholder="Contoh: 080/BOS/MI.NI/2026"
                   className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white font-mono text-xs text-slate-900"
                 />
               </div>
@@ -1393,11 +1491,12 @@ export function PhysicalProofView({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => downloadPhysicalProofPdf(previewProof, madrasahIdentity)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#064E3B] text-[#FAF8F2] text-xs font-semibold hover:bg-[#04392B] cursor-pointer"
+                disabled={downloadingPdfId === previewProof.id}
+                onClick={() => void handleDownloadPdf(previewProof)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#064E3B] text-[#FAF8F2] text-xs font-semibold hover:bg-[#04392B] cursor-pointer disabled:opacity-60"
               >
                 <FileDown className="w-3.5 h-3.5" />
-                <span>Unduh PDF (A4)</span>
+                <span>{downloadingPdfId === previewProof.id ? 'Menyiapkan PDF...' : 'Unduh PDF (A4)'}</span>
               </button>
               <button
                 type="button"
@@ -1436,7 +1535,7 @@ export function PhysicalProofView({
             <div className="bg-white border border-slate-900 text-slate-950 p-6 sm:p-8 min-w-[780px] max-w-[1040px] mx-auto shadow-sm print:shadow-none print:border-none print:p-2">
               <div className="text-center border-b-2 border-slate-900 pb-3 mb-4">
                 <h3 className="text-sm sm:text-base font-bold uppercase tracking-wide">
-                  {previewProof.title}
+                  {resolveProofDisplayTitle(previewProof)}
                 </h3>
                 <p className="text-xs sm:text-sm font-bold uppercase mt-0.5">
                   {madrasahIdentity?.namaMadrasah || 'MI Nurul Islam Gedangmas'}
@@ -1676,7 +1775,9 @@ export function PhysicalProofView({
                         </p>
                       </td>
                       <td className="py-3 px-4 max-w-xs">
-                        <p className="font-semibold text-slate-900">{proof.title}</p>
+                        <p className="font-semibold text-slate-900">
+                          {resolveProofDisplayTitle(proof)}
+                        </p>
                         <p className="text-[11px] font-semibold text-[#064E3B] mt-0.5">
                           {PHYSICAL_PROOF_TYPE_LABELS[proof.proofType]}
                         </p>
@@ -1738,9 +1839,10 @@ export function PhysicalProofView({
                             </button>
                             <button
                               type="button"
-                              onClick={() => downloadPhysicalProofPdf(proof, madrasahIdentity)}
+                              disabled={downloadingPdfId === proof.id}
+                              onClick={() => void handleDownloadPdf(proof)}
                               title="Unduh PDF Resmi (A4)"
-                              className="p-1.5 rounded-lg text-slate-600 hover:text-[#064E3B] hover:bg-emerald-50 cursor-pointer"
+                              className="p-1.5 rounded-lg text-slate-600 hover:text-[#064E3B] hover:bg-emerald-50 cursor-pointer disabled:opacity-50"
                             >
                               <FileDown className="w-4 h-4" />
                             </button>

@@ -6,6 +6,7 @@ const CATEGORY_LABEL_MAP: Record<OutgoingMailCategory, string> = {
   undangan: 'Undangan',
   pemberitahuan: 'Pemberitahuan',
   surat_mutasi: 'Surat Mutasi',
+  sk_panitia: 'SK Panitia',
   surat_lainnya: 'Surat Lainnya',
 };
 

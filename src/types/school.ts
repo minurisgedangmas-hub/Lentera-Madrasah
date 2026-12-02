@@ -328,6 +328,8 @@ export type PhysicalProofType =
   | 'honor_kebersihan'
   | 'honor_ekstra'
   | 'honor_panitia'
+  | 'honor_ppdb'
+  | 'honor_ujian'
   | 'transport_kegiatan'
   | 'konsumsi_kegiatan'
   | 'bukti_lainnya';
@@ -398,6 +400,7 @@ export type OutgoingMailCategory =
   | 'undangan'
   | 'pemberitahuan'
   | 'surat_mutasi'
+  | 'sk_panitia'
   | 'surat_lainnya';
 
 export type OutgoingMailPriority = 'Biasa' | 'Penting' | 'Segera' | 'Rahasia';

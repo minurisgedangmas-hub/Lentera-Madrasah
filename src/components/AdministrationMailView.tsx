@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
+  Award,
   BellRing,
   CheckCircle2,
   Download,
@@ -113,6 +114,17 @@ export const SURAT_KELUAR_CATEGORIES: Array<{
     tabActiveClass: 'bg-gradient-to-r from-rose-600 to-pink-600 text-white border-rose-500 shadow-sm',
     textColorClass: 'text-rose-200',
   },
+  {
+    id: 'sk_panitia',
+    label: 'SK Panitia',
+    shortLabel: 'SK Panitia',
+    code: 'SKP',
+    description: 'Surat Keputusan Kepala Madrasah tentang Penetapan Panitia PPDB, Ujian/Asesmen, atau Kegiatan Lain.',
+    icon: Award,
+    cardGradient: 'from-teal-800 via-teal-950 to-[#042A27] border-teal-600/50',
+    tabActiveClass: 'bg-gradient-to-r from-teal-600 to-emerald-600 text-white border-teal-500 shadow-sm',
+    textColorClass: 'text-teal-200',
+  },
 ];
 
 const ROMAN_MONTHS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
@@ -202,6 +214,12 @@ function buildLetterTemplate(input: {
         recipient: 'Yth. Kepala Sekolah / Madrasah Tujuan',
         content: `Yang bertanda tangan di bawah ini Kepala ${mName}, menerangkan dengan sesungguhnya bahwa:\n\n${studentBio}\n\nBerdasarkan permohonan orang tua/wali murid, peserta didik tersebut di atas telah mengajukan pindah/mutasi sekolah ke [Nama Sekolah/Madrasah Tujuan] dengan alasan [Alasan Mutasi].\n\nBersama ini kami sertakan dokumen kelengkapan administrasi dan rapor peserta didik yang bersangkutan. Demikian surat keterangan pindah sekolah ini dibuat agar dapat dipergunakan sebagaimana mestinya.`,
       };
+    case 'sk_panitia':
+      return {
+        subject: 'KEPUTUSAN KEPALA MADRASAH TENTANG PANITIA PPDB / UJIAN MADRASAH',
+        recipient: 'Bapak / Ibu Guru dan Tenaga Kependidikan yang tercantum dalam lampiran SK',
+        content: `KEPUTUSAN KEPALA ${mName.toUpperCase()}\nNomor: [Nomor SK / Tahun]\n\nTENTANG\nPENETAPAN PANITIA PENYELENGGARA KEGIATAN PPDB / UJIAN MADRASAH TAHUN PELAJARAN 2026/2027\n\nMenimbang : dst.\nMengingat : dst.\n\nMEMUTUSKAN:\nMenetapkan:\nPERTAMA : Membentuk dan menugaskan Bapak/Ibu Guru dan Tenaga Kependidikan ${mName} sebagai Panitia Penyelenggara Kegiatan sebagaimana tercantum dalam lampiran keputusan ini.\nKEDUA : Panitia bertugas merencanakan, melaksanakan, dan melaporkan seluruh rangkaian kegiatan secara akuntabel dan penuh tanggung jawab.\nKETIGA : Segala biaya yang timbul akibat pelaksanaan keputusan ini dibebankan pada anggaran Dana BOS Madrasah.\nKEEMPAT : Keputusan ini mulai berlaku sejak tanggal ditetapkan.\n\nDitetapkan di : [Kabupaten]\nPada tanggal : [Tanggal Penetapan]\nKepala Madrasah,`,
+      };
     case 'surat_lainnya':
     default:
       return {
@@ -288,6 +306,7 @@ export function AdministrationMailView({
       undangan: 0,
       pemberitahuan: 0,
       surat_mutasi: 0,
+      sk_panitia: 0,
       surat_lainnya: 0,
     };
     for (const m of mails) {

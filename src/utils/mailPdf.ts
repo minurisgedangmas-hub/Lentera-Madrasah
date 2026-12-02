@@ -74,7 +74,7 @@ async function createDefaultEmblemPngDataUrl(): Promise<string | null> {
   return renderImageUrlToPngDataUrl(dataUri);
 }
 
-async function resolveLogoPng(logoUrl?: string): Promise<string | null> {
+export async function resolveMadrasahLogoPng(logoUrl?: string): Promise<string | null> {
   const candidates = resolveMadrasahLogoCandidates(logoUrl);
   for (const src of candidates) {
     const png = await renderImageUrlToPngDataUrl(src);
@@ -82,6 +82,8 @@ async function resolveLogoPng(logoUrl?: string): Promise<string | null> {
   }
   return createDefaultEmblemPngDataUrl();
 }
+
+const resolveLogoPng = resolveMadrasahLogoPng;
 
 export interface DownloadOutgoingMailPdfInput {
   mail: OutgoingMailRecord;

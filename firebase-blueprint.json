@@ -1140,6 +1140,8 @@
             "honor_kebersihan",
             "honor_ekstra",
             "honor_panitia",
+            "honor_ppdb",
+            "honor_ujian",
             "transport_kegiatan",
             "konsumsi_kegiatan",
             "bukti_lainnya"
@@ -1338,7 +1340,7 @@
         },
         "category": {
           "type": "string",
-          "enum": ["surat_keterangan", "undangan", "pemberitahuan", "surat_mutasi", "surat_lainnya"]
+          "enum": ["surat_keterangan", "undangan", "pemberitahuan", "surat_mutasi", "sk_panitia", "surat_lainnya"]
         },
         "letterNumber": {
           "type": "string",
