@@ -321,7 +321,7 @@ export interface ErkamPlanRecord {
   updatedAt: Timestamp;
 }
 
-export type PhysicalProofType =
+export type BuiltinPhysicalProofType =
   | 'honor_guru'
   | 'honor_bendahara'
   | 'honor_operator'
@@ -333,6 +333,38 @@ export type PhysicalProofType =
   | 'transport_kegiatan'
   | 'konsumsi_kegiatan'
   | 'bukti_lainnya';
+
+export type PhysicalProofType = BuiltinPhysicalProofType | (string & {});
+
+export type PhysicalProofTypeColorKey =
+  | 'emerald'
+  | 'sky'
+  | 'indigo'
+  | 'teal'
+  | 'amber'
+  | 'violet'
+  | 'orange'
+  | 'cyan'
+  | 'rose';
+
+export interface PhysicalProofTypeRecord {
+  id: string;
+  label: string;
+  shortLabel: string;
+  defaultTitle: string;
+  defaultRole: string;
+  defaultActivity: string;
+  defaultUnit: string;
+  colorKey: PhysicalProofTypeColorKey;
+  isCustom: boolean;
+  isHidden: boolean;
+  isShared: boolean;
+  orderNo: number;
+  createdBy: string;
+  createdByName: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
 
 export interface PhysicalProofRecipientItem {
   recipientName: string;
@@ -349,6 +381,7 @@ export interface PhysicalProofRecipientItem {
 export interface PhysicalProofRecord {
   id: string;
   proofType: PhysicalProofType;
+  proofTypeLabel?: string;
   title: string;
   periodLabel: string;
   proofDate: string;
@@ -428,6 +461,96 @@ export interface OutgoingMailRecord {
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }
+
+export type LmsQuestionType =
+  | 'pg'
+  | 'pg_kompleks'
+  | 'menjodohkan'
+  | 'salah_benar'
+  | 'isian_singkat';
+
+export interface LmsMatchingPair {
+  left: string;
+  right: string;
+}
+
+export type LmsAnswerValue = number | number[] | string[] | string;
+
+export interface LmsQuestion {
+  id: string;
+  questionType?: LmsQuestionType;
+  questionText: string;
+  imageUrl?: string; // Optional Google Drive or HTTPS URL for question image
+  options: string[]; // PG / PG Kompleks (2-6 options), Salah/Benar (['Benar','Salah']), others ([])
+  correctAnswer: number; // Used by PG and Salah/Benar
+  correctAnswers?: number[]; // Used by PG Kompleks
+  matchingPairs?: LmsMatchingPair[]; // Used by Menjodohkan
+  acceptedAnswers?: string[]; // Used by Isian Singkat (case-insensitive variants)
+  points: number;
+}
+
+export interface LmsExamRecord {
+  id: string;
+  title: string;
+  subject: string;
+  classId: string;
+  className: string;
+  durationMinutes: number;
+  startTime: string; // ISO datetime or YYYY-MM-DDTHH:mm
+  endTime: string;
+  passingScore: number;
+  questions: LmsQuestion[];
+  isPublished: boolean;
+  randomizeQuestions?: boolean; // Shuffle question order per student
+  randomizeOptions?: boolean; // Shuffle PG choices per student
+  createdBy: string;
+  createdByName: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface LmsExamSubmissionRecord {
+  id: string;
+  examId: string;
+  examTitle: string;
+  examCreatedBy?: string;
+  studentId: string;
+  studentName: string;
+  studentUid: string;
+  answers: Record<string, LmsAnswerValue>;
+  score: number;
+  maxScore: number;
+  status: 'Selesai' | 'Sedang Dikerjakan';
+  tabSwitches?: number; // Count of detected tab switches / fullscreen exits
+  submittedAt?: Timestamp;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export type ViolationSeverity = 'Ringan' | 'Sedang' | 'Berat';
+export type ViolationStatus = 'Dalam Pembinaan' | 'Selesai' | 'Surat Peringatan';
+
+export interface StudentViolationRecord {
+  id: string;
+  studentId: string;
+  studentName: string;
+  studentUid: string;
+  parentUids: string[];
+  classId: string;
+  className: string;
+  date: string; // YYYY-MM-DD
+  academicYear: string;
+  category: string;
+  description: string;
+  points: number;
+  sanction: string;
+  status: ViolationStatus;
+  reportedByUid: string;
+  reportedByName: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
 
 
 

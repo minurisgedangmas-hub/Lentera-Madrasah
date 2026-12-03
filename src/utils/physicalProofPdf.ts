@@ -1,20 +1,15 @@
 import { jsPDF } from 'jspdf';
 import { MadrasahIdentity, PhysicalProofRecord } from '../types/school';
+import {
+  BUILTIN_PROOF_TYPE_TEMPLATES,
+  PhysicalProofTypeTemplate,
+  resolveProofTypeLabel,
+} from './physicalProofTypes';
 import { formatReceiptIndoDate, formatReceiptRupiahNumber } from './receiptPdf';
 
-export const PHYSICAL_PROOF_TYPE_LABELS: Record<PhysicalProofRecord['proofType'], string> = {
-  honor_guru: 'Honorarium Guru',
-  honor_bendahara: 'Honorarium Bendahara',
-  honor_operator: 'Honorarium Operator Madrasah',
-  honor_kebersihan: 'Honorarium Petugas Kebersihan',
-  honor_ekstra: 'Honorarium Pembina Ekstrakurikuler',
-  honor_panitia: 'Honorarium Panitia / Proktor / Pengawas',
-  honor_ppdb: 'Honorarium Panitia PPDB',
-  honor_ujian: 'Honorarium Panitia & Pengawas Ujian',
-  transport_kegiatan: 'Transport Kegiatan',
-  konsumsi_kegiatan: 'Konsumsi Kegiatan',
-  bukti_lainnya: 'Bukti Fisik Lainnya',
-};
+export const PHYSICAL_PROOF_TYPE_LABELS: Record<string, string> = Object.fromEntries(
+  BUILTIN_PROOF_TYPE_TEMPLATES.map((t) => [t.type, t.label])
+);
 
 const PROOF_MONTH_NAMES = [
   'Januari',
@@ -31,31 +26,26 @@ const PROOF_MONTH_NAMES = [
   'Desember',
 ];
 
-const TEMPLATE_DEFAULT_TITLES = [
-  'Daftar Penerima Honorarium Guru',
-  'Daftar Penerima Honorarium Bendahara BOS',
-  'Daftar Penerima Honorarium Operator Madrasah',
-  'Daftar Penerima Honorarium Petugas Kebersihan',
-  'Daftar Penerima Honorarium Pembina Ekstrakurikuler',
-  'Daftar Penerima Honorarium Panitia / Proktor / Pengawas',
-  'Daftar Penerima Transport Kegiatan',
-  'Daftar Penerima / Pengeluaran Konsumsi Kegiatan',
-  'Daftar Tanda Terima Pembayaran',
-];
+const TEMPLATE_DEFAULT_TITLES = BUILTIN_PROOF_TYPE_TEMPLATES.map((t) => t.defaultTitle);
 
 export function resolveProofDisplayTitle(
-  proof: Pick<PhysicalProofRecord, 'title' | 'budgetYear' | 'budgetMonth' | 'periodLabel'>
+  proof: Pick<PhysicalProofRecord, 'title' | 'budgetYear' | 'budgetMonth' | 'periodLabel'>,
+  extraDefaultTitles?: string[]
 ): string {
   const rawTitle = (proof.title || 'DAFTAR PENERIMA HONORARIUM').trim();
   const monthIdx = Math.max(1, Math.min(12, Number(proof.budgetMonth) || 1)) - 1;
   const fallbackPeriod = `${PROOF_MONTH_NAMES[monthIdx]} ${proof.budgetYear || new Date().getFullYear()}`;
   const targetPeriod = (proof.periodLabel || '').trim() || fallbackPeriod;
 
+  const candidateTitles = extraDefaultTitles
+    ? [...TEMPLATE_DEFAULT_TITLES, ...extraDefaultTitles]
+    : TEMPLATE_DEFAULT_TITLES;
+
   const match = rawTitle.match(/^(.+?)\s*\(([^()]+)\)\s*$/);
   if (match) {
     const baseTitle = match[1].trim();
     const parenPeriod = match[2].trim();
-    const isTemplateTitle = TEMPLATE_DEFAULT_TITLES.some(
+    const isTemplateTitle = candidateTitles.some(
       (tpl) => tpl.toLowerCase() === baseTitle.toLowerCase()
     );
     if (isTemplateTitle && parenPeriod.toLowerCase() !== targetPeriod.toLowerCase()) {
@@ -135,7 +125,8 @@ function drawTableHeader(
 
 export async function downloadPhysicalProofPdf(
   proof: PhysicalProofRecord,
-  madrasahIdentity?: MadrasahIdentity | null
+  madrasahIdentity?: MadrasahIdentity | null,
+  customTemplates?: PhysicalProofTypeTemplate[]
 ): Promise<void> {
   const doc = new jsPDF({
     orientation: 'landscape',
@@ -151,7 +142,8 @@ export async function downloadPhysicalProofPdf(
   const institutionName =
     madrasahIdentity?.namaMadrasah?.trim() || 'MI Nurul Islam Gedangmas';
   const institutionAddress = madrasahIdentity?.alamat?.trim() || '';
-  const displayTitle = resolveProofDisplayTitle(proof);
+  const extraTitles = customTemplates?.map((t) => t.defaultTitle);
+  const displayTitle = resolveProofDisplayTitle(proof, extraTitles);
 
   // Document Title (without logo)
   let y = 14;
@@ -198,7 +190,7 @@ export async function downloadPhysicalProofPdf(
   }> = [
     {
       lLabel: 'Jenis Bukti Fisik',
-      lVal: PHYSICAL_PROOF_TYPE_LABELS[proof.proofType] || 'Bukti Fisik BOS',
+      lVal: resolveProofTypeLabel(proof.proofType, customTemplates, proof.proofTypeLabel),
       rLabel: 'Tahun / Periode',
       rVal: `${proof.budgetYear}${proof.periodLabel ? ` · ${proof.periodLabel}` : ''}`,
     },

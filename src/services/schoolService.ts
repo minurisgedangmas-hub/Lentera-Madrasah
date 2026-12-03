@@ -13,13 +13,22 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
+import {
+  auth,
+  db,
+  handleFirestoreError,
+  OperationType,
+  provisionStudentAuthAccount,
+} from '../lib/firebase';
 import {
   clampString,
   DATE_PATTERN,
+  generateStudentInitialPassword,
   LIMITS,
   makeDocId,
+  nisnToAuthEmail,
   normalizeEmailKey,
+  normalizeNisnUsername,
   sanitizeIdToken,
   TIME_PATTERN,
   todayIsoDate,
@@ -47,6 +56,13 @@ import {
   PhysicalProofRecipientItem,
   PhysicalProofRecord,
   PhysicalProofType,
+  PhysicalProofTypeColorKey,
+  AssessmentType,
+  GradeRecord,
+  SemesterType,
+  StudentViolationRecord,
+  ViolationStatus,
+  PhysicalProofTypeRecord,
   OutgoingMailStatus,
   SchoolClass,
   StudentEntryType,
@@ -59,7 +75,17 @@ import {
   UserProfile,
   UserRole,
   MadrasahRegistrationRecord,
+  LmsAnswerValue,
+  LmsExamRecord,
+  LmsExamSubmissionRecord,
+  LmsQuestion,
+  LmsQuestionType,
 } from '../types/school';
+import {
+  gradeLmsQuestion,
+  MAX_LMS_QUESTIONS,
+  normalizeLmsQuestion,
+} from '../utils/lmsQuestionExcel';
 import {
   findMatchingSchoolClass,
   formatAutoClassName,
@@ -1187,6 +1213,107 @@ export async function updateUserRoleByAdmin(input: {
   }
 }
 
+export async function deleteRoleInvite(inviteId: string) {
+  const safeId = sanitizeIdToken(inviteId, '');
+  if (!safeId) {
+    throw new Error('ID undangan peran tidak valid.');
+  }
+  const path = `roleInvites/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'roleInvites', safeId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function deleteRegisteredUser(input: {
+  user: UserProfile;
+  allStudents?: StudentRecord[];
+  actorUid?: string;
+  actorEmail?: string;
+}) {
+  const targetEmail = (input.user.email || '').trim().toLowerCase();
+  if (targetEmail === 'hagoyalitu@gmail.com') {
+    throw new Error('Akun admin utama tidak dapat dihapus.');
+  }
+  if (input.actorUid && input.user.uid === input.actorUid) {
+    throw new Error('Akun yang sedang aktif login tidak dapat dihapus.');
+  }
+
+  const path = `users/${input.user.uid}`;
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'users', input.user.uid));
+  batch.delete(doc(db, 'publicProfiles', input.user.uid));
+
+  const changedStudentIds: string[] = [];
+  if (input.allStudents && input.allStudents.length > 0) {
+    for (const stu of input.allStudents) {
+      const hasParentUid = (stu.parentUids || []).includes(input.user.uid);
+      const hasStudentUid = stu.studentUid === input.user.uid;
+      if (hasParentUid && hasStudentUid) {
+        batch.update(doc(db, 'students', stu.id), {
+          parentUids: arrayRemove(input.user.uid),
+          studentUid: '',
+          updatedAt: serverTimestamp(),
+        });
+        changedStudentIds.push(stu.id);
+      } else if (hasParentUid) {
+        batch.update(doc(db, 'students', stu.id), {
+          parentUids: arrayRemove(input.user.uid),
+          updatedAt: serverTimestamp(),
+        });
+        changedStudentIds.push(stu.id);
+      } else if (hasStudentUid) {
+        batch.update(doc(db, 'students', stu.id), {
+          studentUid: '',
+          updatedAt: serverTimestamp(),
+        });
+        changedStudentIds.push(stu.id);
+      }
+    }
+  }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+
+  const currentActorEmail = (input.actorEmail || auth.currentUser?.email || '').trim().toLowerCase();
+  if (currentActorEmail === 'hagoyalitu@gmail.com') {
+    try {
+      await deleteDoc(doc(db, 'admins', input.user.uid));
+    } catch (err) {
+      console.warn('Could not clean admins record for deleted user:', err);
+    }
+  }
+
+  if (changedStudentIds.length > 0) {
+    for (const sid of Array.from(new Set(changedStudentIds))) {
+      try {
+        const attSnap = await getDocs(
+          query(collection(db, 'attendance'), where('studentId', '==', sid))
+        );
+        if (attSnap.empty) continue;
+        const attBatch = writeBatch(db);
+        for (const attDoc of attSnap.docs) {
+          const patch: Record<string, unknown> = {
+            parentUids: arrayRemove(input.user.uid),
+            updatedAt: serverTimestamp(),
+          };
+          if (attDoc.data().studentUid === input.user.uid) {
+            patch.studentUid = '';
+          }
+          attBatch.update(attDoc.ref, patch);
+        }
+        await attBatch.commit();
+      } catch (err) {
+        console.warn('Cleanup attendance UID for deleted user skipped:', err);
+      }
+    }
+  }
+}
+
 export async function deleteAttendanceRecord(record: AttendanceRecord) {
   try {
     await deleteDoc(doc(db, 'attendance', record.id));
@@ -1309,11 +1436,13 @@ export async function importTeachersBatch(
 }
 
 export async function seedSampleSchoolData(adminUid: string, adminName: string) {
-  const safeTeacherName = clampString(adminName || 'Ustadzah Ratna Sari, S.Pd.I.', LIMITS.DISPLAY_NAME_MAX);
+  const safeTeacherName =
+    clampString(adminName, LIMITS.DISPLAY_NAME_MAX) || 'Ustadzah Ratna Sari, S.Pd.I.';
   const today = todayIsoDate();
 
-  // Step 1: Create MI Classes first so students exist check passes cleanly
+  // Step 1: Create MI Classes first (if not already present) so students exist check passes cleanly
   const classBatch = writeBatch(db);
+  let classOps = 0;
   const classes: Array<Omit<SchoolClass, 'createdAt' | 'updatedAt'>> = [
     {
       id: 'cls_mi_4a',
@@ -1339,22 +1468,28 @@ export async function seedSampleSchoolData(adminUid: string, adminName: string) 
     },
   ];
 
-  for (const cls of classes) {
-    classBatch.set(doc(db, 'classes', cls.id), {
-      ...cls,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  }
-
   try {
-    await classBatch.commit();
+    const classSnaps = await Promise.all(classes.map((cls) => getDoc(doc(db, 'classes', cls.id))));
+    classes.forEach((cls, idx) => {
+      if (!classSnaps[idx].exists()) {
+        classBatch.set(doc(db, 'classes', cls.id), {
+          ...cls,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        classOps++;
+      }
+    });
+    if (classOps > 0) {
+      await classBatch.commit();
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'classes');
   }
 
   // Step 2: Create MI Students (classes now exist in Firestore)
   const studentBatch = writeBatch(db);
+  let studentOps = 0;
   const sampleStudents = [
     { id: 'stu_mi_01', nisn: '3154129001', fullName: 'Aisyah Zahra Putri', classId: 'cls_mi_4a', className: 'IV A' },
     { id: 'stu_mi_02', nisn: '3154129002', fullName: 'Muhammad Fatih Al-Ghifari', classId: 'cls_mi_4a', className: 'IV A' },
@@ -1363,26 +1498,34 @@ export async function seedSampleSchoolData(adminUid: string, adminName: string) 
     { id: 'stu_mi_05', nisn: '3144129005', fullName: 'Khadijah Az-Zahra', classId: 'cls_mi_5b', className: 'V B' },
   ];
 
-  for (const stu of sampleStudents) {
-    studentBatch.set(doc(db, 'students', stu.id), {
-      ...stu,
-      studentUid: '',
-      parentUids: [],
-      teacherUids: [adminUid],
-      createdBy: adminUid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  }
-
   try {
-    await studentBatch.commit();
+    const studentSnaps = await Promise.all(
+      sampleStudents.map((stu) => getDoc(doc(db, 'students', stu.id)))
+    );
+    sampleStudents.forEach((stu, idx) => {
+      if (!studentSnaps[idx].exists()) {
+        studentBatch.set(doc(db, 'students', stu.id), {
+          ...stu,
+          studentUid: '',
+          parentUids: [],
+          teacherUids: [adminUid],
+          createdBy: adminUid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        studentOps++;
+      }
+    });
+    if (studentOps > 0) {
+      await studentBatch.commit();
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'students');
   }
 
   // Step 3: Create MI Attendance, Announcements & Broadcast Notifications
   const dataBatch = writeBatch(db);
+  let dataOps = 0;
 
   const sampleAtt: Array<{
     id: string;
@@ -1440,19 +1583,6 @@ export async function seedSampleSchoolData(adminUid: string, adminName: string) 
     },
   ];
 
-  for (const a of sampleAtt) {
-    dataBatch.set(doc(db, 'attendance', a.id), {
-      ...a,
-      studentUid: '',
-      parentUids: [],
-      date: today,
-      teacherUid: adminUid,
-      teacherName: safeTeacherName,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  }
-
   const sampleAnnouncements = [
     {
       id: 'ann_mi_1',
@@ -1478,37 +1608,70 @@ export async function seedSampleSchoolData(adminUid: string, adminName: string) 
     },
   ];
 
-  for (const ann of sampleAnnouncements) {
-    dataBatch.set(doc(db, 'announcements', ann.id), {
-      ...ann,
-      isPublished: true,
-      authorUid: adminUid,
-      authorName: safeTeacherName,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  }
-
-  dataBatch.set(doc(db, 'notifications', 'ntf_mi_welcome'), {
-    id: 'ntf_mi_welcome',
-    recipientUid: 'ALL_SCHOOL',
-    isBroadcast: true,
-    type: 'pengumuman',
-    title: 'Pengumuman Madrasah: Gebyar Kaligrafi & Sains Cilik MI 2026',
-    message: 'Festival Madrasah tahunan akan diselenggarakan pada 5 Desember 2026 di Aula Utama Madrasah. Orang tua murid diundang hadir.',
-    studentId: '',
-    studentName: '',
-    relatedId: 'ann_mi_1',
-    isRead: false,
-    readByUids: [],
-    senderUid: adminUid,
-    senderName: safeTeacherName,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
-
   try {
-    const existingProfile = await getDoc(doc(db, 'madrasahProfile', 'main'));
+    const [attSnaps, pubAnnSnap, ownAnnSnap, notifSnap, existingProfile] = await Promise.all([
+      Promise.all(sampleAtt.map((a) => getDoc(doc(db, 'attendance', a.id)))),
+      getDocs(query(collection(db, 'announcements'), where('isPublished', '==', true))),
+      getDocs(query(collection(db, 'announcements'), where('authorUid', '==', adminUid))),
+      getDoc(doc(db, 'notifications', 'ntf_mi_welcome')),
+      getDoc(doc(db, 'madrasahProfile', 'main')),
+    ]);
+
+    sampleAtt.forEach((a, idx) => {
+      if (!attSnaps[idx].exists()) {
+        dataBatch.set(doc(db, 'attendance', a.id), {
+          ...a,
+          studentUid: '',
+          parentUids: [],
+          date: today,
+          teacherUid: adminUid,
+          teacherName: safeTeacherName,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        dataOps++;
+      }
+    });
+
+    const existingAnnIds = new Set<string>();
+    pubAnnSnap.forEach((d) => existingAnnIds.add(d.id));
+    ownAnnSnap.forEach((d) => existingAnnIds.add(d.id));
+
+    for (const ann of sampleAnnouncements) {
+      if (!existingAnnIds.has(ann.id)) {
+        dataBatch.set(doc(db, 'announcements', ann.id), {
+          ...ann,
+          isPublished: true,
+          authorUid: adminUid,
+          authorName: safeTeacherName,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        dataOps++;
+      }
+    }
+
+    if (!notifSnap.exists()) {
+      dataBatch.set(doc(db, 'notifications', 'ntf_mi_welcome'), {
+        id: 'ntf_mi_welcome',
+        recipientUid: 'ALL_SCHOOL',
+        isBroadcast: true,
+        type: 'pengumuman',
+        title: 'Pengumuman Madrasah: Gebyar Kaligrafi & Sains Cilik MI 2026',
+        message: 'Festival Madrasah tahunan akan diselenggarakan pada 5 Desember 2026 di Aula Utama Madrasah. Orang tua murid diundang hadir.',
+        studentId: '',
+        studentName: '',
+        relatedId: 'ann_mi_1',
+        isRead: false,
+        readByUids: [],
+        senderUid: adminUid,
+        senderName: safeTeacherName,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      dataOps++;
+    }
+
     if (!existingProfile.exists()) {
       dataBatch.set(doc(db, 'madrasahProfile', 'main'), {
         id: 'main',
@@ -1528,8 +1691,12 @@ export async function seedSampleSchoolData(adminUid: string, adminName: string) 
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+      dataOps++;
     }
-    await dataBatch.commit();
+
+    if (dataOps > 0) {
+      await dataBatch.commit();
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'seedSampleSchoolData');
   }
@@ -1906,6 +2073,7 @@ export async function deleteErkamPlan(record: ErkamPlanRecord) {
 
 export interface PhysicalProofInput {
   proofType: PhysicalProofType;
+  proofTypeLabel?: string;
   title: string;
   periodLabel: string;
   proofDate: string;
@@ -1995,10 +2163,16 @@ export async function createPhysicalProof(
     recipients.reduce((acc, item) => acc + item.netAmount, 0)
   );
 
+  const safeProofType = sanitizeIdToken(input.proofType, 'bukti_lainnya').slice(
+    0,
+    LIMITS.PROOF_TYPE_ID_MAX
+  );
+
   try {
     await setDoc(doc(db, 'physicalProofs', id), {
       id,
-      proofType: input.proofType,
+      proofType: safeProofType,
+      proofTypeLabel: clampString(input.proofTypeLabel || '', LIMITS.PROOF_TYPE_LABEL_MAX),
       title: clampString(input.title, LIMITS.PROOF_TITLE_MAX),
       periodLabel: clampString(input.periodLabel || '', LIMITS.PROOF_PERIOD_MAX),
       proofDate: safeDate,
@@ -2048,9 +2222,15 @@ export async function updatePhysicalProof(
     recipients.reduce((acc, item) => acc + item.netAmount, 0)
   );
 
+  const safeProofType = sanitizeIdToken(input.proofType, 'bukti_lainnya').slice(
+    0,
+    LIMITS.PROOF_TYPE_ID_MAX
+  );
+
   try {
     await updateDoc(doc(db, 'physicalProofs', record.id), {
-      proofType: input.proofType,
+      proofType: safeProofType,
+      proofTypeLabel: clampString(input.proofTypeLabel || '', LIMITS.PROOF_TYPE_LABEL_MAX),
       title: clampString(input.title, LIMITS.PROOF_TITLE_MAX),
       periodLabel: clampString(input.periodLabel || '', LIMITS.PROOF_PERIOD_MAX),
       proofDate: safeDate,
@@ -2082,6 +2262,96 @@ export async function deletePhysicalProof(record: PhysicalProofRecord) {
     await deleteDoc(doc(db, 'physicalProofs', record.id));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `physicalProofs/${record.id}`);
+  }
+}
+
+export interface PhysicalProofTypeConfigInput {
+  id?: string;
+  label: string;
+  shortLabel: string;
+  defaultTitle: string;
+  defaultRole: string;
+  defaultActivity: string;
+  defaultUnit: string;
+  colorKey: PhysicalProofTypeColorKey;
+  isCustom: boolean;
+  isHidden?: boolean;
+  orderNo: number;
+}
+
+export async function savePhysicalProofTypeConfig(
+  input: PhysicalProofTypeConfigInput & { actorUid: string; actorName: string }
+): Promise<string> {
+  const id = input.id
+    ? sanitizeIdToken(input.id, makeDocId('pt')).slice(0, LIMITS.PROOF_TYPE_ID_MAX)
+    : makeDocId('pt').slice(0, LIMITS.PROOF_TYPE_ID_MAX);
+  const path = `physicalProofTypes/${id}`;
+  const docRef = doc(db, 'physicalProofTypes', id);
+
+  const safeLabel = clampString(input.label, LIMITS.PROOF_TYPE_LABEL_MAX) || 'Jenis Bukti Fisik';
+  const safeShort = clampString(input.shortLabel || safeLabel, LIMITS.PROOF_TYPE_SHORT_LABEL_MAX) || safeLabel.slice(0, LIMITS.PROOF_TYPE_SHORT_LABEL_MAX);
+  const safeDefaultTitle =
+    clampString(input.defaultTitle || `Daftar ${safeLabel}`, LIMITS.PROOF_TYPE_DEFAULT_TITLE_MAX) ||
+    `Daftar ${safeLabel}`;
+  const safeOrder = Number.isFinite(input.orderNo)
+    ? Math.max(0, Math.min(9999, Math.round(input.orderNo)))
+    : 200;
+
+  try {
+    const existingSnap = await getDoc(docRef);
+    const basePayload = {
+      label: safeLabel,
+      shortLabel: safeShort,
+      defaultTitle: safeDefaultTitle,
+      defaultRole: clampString(input.defaultRole || '', LIMITS.TEACHER_POSITION_MAX),
+      defaultActivity: clampString(input.defaultActivity || '', LIMITS.PROOF_ACTIVITY_MAX),
+      defaultUnit: clampString(input.defaultUnit || 'Kegiatan', LIMITS.PROOF_UNIT_MAX) || 'Kegiatan',
+      colorKey: input.colorKey,
+      isCustom: Boolean(input.isCustom),
+      isHidden: Boolean(input.isHidden),
+      isShared: true,
+      orderNo: safeOrder,
+      updatedAt: serverTimestamp(),
+    };
+
+    if (existingSnap.exists()) {
+      await updateDoc(docRef, basePayload);
+    } else {
+      await setDoc(docRef, {
+        id,
+        ...basePayload,
+        createdBy: input.actorUid,
+        createdByName: clampString(input.actorName || 'Pengelola Madrasah', LIMITS.DISPLAY_NAME_MAX),
+        createdAt: serverTimestamp(),
+      });
+    }
+    return id;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+    return id;
+  }
+}
+
+export async function deletePhysicalProofTypeConfig(typeId: string) {
+  const safeId = sanitizeIdToken(typeId, '').slice(0, LIMITS.PROOF_TYPE_ID_MAX);
+  if (!safeId) return;
+  try {
+    await deleteDoc(doc(db, 'physicalProofTypes', safeId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `physicalProofTypes/${safeId}`);
+  }
+}
+
+export async function resetPhysicalProofTypeConfigs(records: PhysicalProofTypeRecord[]) {
+  if (records.length === 0) return;
+  try {
+    const batch = writeBatch(db);
+    for (const rec of records.slice(0, 400)) {
+      batch.delete(doc(db, 'physicalProofTypes', rec.id));
+    }
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, 'physicalProofTypes');
   }
 }
 
@@ -2245,6 +2515,349 @@ export async function deleteOutgoingMail(record: OutgoingMailRecord) {
   }
 }
 
+export interface LmsExamInput {
+  title: string;
+  subject: string;
+  classId: string;
+  className: string;
+  durationMinutes: number;
+  startTime: string;
+  endTime: string;
+  passingScore: number;
+  questions: LmsQuestion[];
+  randomizeQuestions?: boolean;
+  randomizeOptions?: boolean;
+  isPublished: boolean;
+  actorUid: string;
+  actorName: string;
+}
+
+function sanitizeLmsQuestionForWrite(q: LmsQuestion, idx: number) {
+  const nq = normalizeLmsQuestion(q);
+  const id = sanitizeIdToken(q.id || `q_${idx + 1}`, `q_${idx + 1}`);
+  const questionType: LmsQuestionType = nq.questionType;
+  const questionText = clampString(nq.questionText, 1000);
+  const points = Math.max(1, Math.min(100, Math.round(nq.points || 10)));
+  const cleanImage = nq.imageUrl ? clampString(nq.imageUrl, 500) : '';
+  const imageField = cleanImage ? { imageUrl: cleanImage } : {};
+
+  if (questionType === 'salah_benar') {
+    return {
+      id,
+      questionType,
+      questionText,
+      ...imageField,
+      options: ['Benar', 'Salah'],
+      correctAnswer: nq.correctAnswer === 1 ? 1 : 0,
+      points,
+    };
+  }
+
+  if (questionType === 'pg_kompleks') {
+    const cleanOpts = nq.options
+      .slice(0, 6)
+      .map((opt) => clampString(opt, 200))
+      .filter(Boolean);
+    const safeOpts = cleanOpts.length >= 2 ? cleanOpts : ['Opsi A', 'Opsi B'];
+    const cleanCorrect = Array.from(
+      new Set(nq.correctAnswers.filter((n) => n >= 0 && n < safeOpts.length))
+    ).slice(0, 6);
+    const safeCorrect = cleanCorrect.length > 0 ? cleanCorrect : [0];
+    return {
+      id,
+      questionType,
+      questionText,
+      ...imageField,
+      options: safeOpts,
+      correctAnswer: safeCorrect[0],
+      correctAnswers: safeCorrect,
+      points,
+    };
+  }
+
+  if (questionType === 'menjodohkan') {
+    const pairs = nq.matchingPairs
+      .slice(0, 8)
+      .map((p) => ({
+        left: clampString(p.left, 200),
+        right: clampString(p.right, 200),
+      }))
+      .filter((p) => p.left && p.right);
+    return {
+      id,
+      questionType,
+      questionText,
+      ...imageField,
+      options: [] as string[],
+      correctAnswer: 0,
+      matchingPairs: pairs,
+      points,
+    };
+  }
+
+  if (questionType === 'isian_singkat') {
+    const accepted = Array.from(
+      new Set(nq.acceptedAnswers.map((a) => clampString(a.trim(), 160)).filter(Boolean))
+    ).slice(0, 10);
+    return {
+      id,
+      questionType,
+      questionText,
+      ...imageField,
+      options: [] as string[],
+      correctAnswer: 0,
+      acceptedAnswers: accepted,
+      points,
+    };
+  }
+
+  // Default: PG
+  const cleanOpts = nq.options
+    .slice(0, 6)
+    .map((opt) => clampString(opt, 200))
+    .filter(Boolean);
+  const safeOpts = cleanOpts.length >= 2 ? cleanOpts : ['Opsi A', 'Opsi B'];
+  const safeCorrect = Math.max(0, Math.min(safeOpts.length - 1, nq.correctAnswer || 0));
+  return {
+    id,
+    questionType: 'pg' as LmsQuestionType,
+    questionText,
+    ...imageField,
+    options: safeOpts,
+    correctAnswer: safeCorrect,
+    points,
+  };
+}
+
+export async function createLmsExam(input: LmsExamInput) {
+  const id = makeDocId('exam');
+  const path = `lmsExams/${id}`;
+  try {
+    await setDoc(doc(db, 'lmsExams', id), {
+      id,
+      title: clampString(input.title, 140),
+      subject: clampString(input.subject, 60),
+      classId: clampString(input.classId, 128),
+      className: clampString(input.className, 60),
+      durationMinutes: Math.max(5, Math.min(300, input.durationMinutes || 60)),
+      startTime: clampString(input.startTime, 30),
+      endTime: clampString(input.endTime, 30),
+      passingScore: Math.max(0, Math.min(100, input.passingScore || 75)),
+      questions: (input.questions || [])
+        .slice(0, MAX_LMS_QUESTIONS)
+        .map((q, idx) => sanitizeLmsQuestionForWrite(q, idx)),
+      randomizeQuestions: !!input.randomizeQuestions,
+      randomizeOptions: !!input.randomizeOptions,
+      isPublished: !!input.isPublished,
+      createdBy: sanitizeIdToken(input.actorUid, ''),
+      createdByName: clampString(input.actorName, 100),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function updateLmsExam(examId: string, input: Partial<LmsExamInput>) {
+  const path = `lmsExams/${examId}`;
+  try {
+    const patch: Record<string, unknown> = { updatedAt: serverTimestamp() };
+    if (input.title !== undefined) patch.title = clampString(input.title, 140);
+    if (input.subject !== undefined) patch.subject = clampString(input.subject, 60);
+    if (input.classId !== undefined) patch.classId = clampString(input.classId, 128);
+    if (input.className !== undefined) patch.className = clampString(input.className, 60);
+    if (input.durationMinutes !== undefined) {
+      patch.durationMinutes = Math.max(5, Math.min(300, input.durationMinutes));
+    }
+    if (input.startTime !== undefined) patch.startTime = clampString(input.startTime, 30);
+    if (input.endTime !== undefined) patch.endTime = clampString(input.endTime, 30);
+    if (input.passingScore !== undefined) {
+      patch.passingScore = Math.max(0, Math.min(100, input.passingScore));
+    }
+    if (input.questions !== undefined) {
+      patch.questions = input.questions
+        .slice(0, MAX_LMS_QUESTIONS)
+        .map((q, idx) => sanitizeLmsQuestionForWrite(q, idx));
+    }
+    if (input.randomizeQuestions !== undefined) {
+      patch.randomizeQuestions = !!input.randomizeQuestions;
+    }
+    if (input.randomizeOptions !== undefined) {
+      patch.randomizeOptions = !!input.randomizeOptions;
+    }
+    if (input.isPublished !== undefined) patch.isPublished = !!input.isPublished;
+
+    await updateDoc(doc(db, 'lmsExams', examId), patch);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteLmsExam(examId: string) {
+  const path = `lmsExams/${examId}`;
+  try {
+    await deleteDoc(doc(db, 'lmsExams', examId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function submitLmsExam(input: {
+  exam: LmsExamRecord;
+  student: StudentRecord;
+  studentUid: string;
+  answers: Record<string, LmsAnswerValue>;
+  tabSwitches?: number;
+}) {
+  const subId = `sub_${input.exam.id}_${input.student.id}`;
+  const path = `lmsSubmissions/${subId}`;
+
+  let totalScoreEarned = 0;
+  let totalMaxScore = 0;
+  const sanitizedAnswers: Record<string, LmsAnswerValue> = {};
+
+  for (const q of input.exam.questions.slice(0, MAX_LMS_QUESTIONS)) {
+    const nq = normalizeLmsQuestion(q);
+    const rawAns = input.answers[q.id];
+    const graded = gradeLmsQuestion(nq, rawAns);
+    totalScoreEarned += graded.earnedPoints;
+    totalMaxScore += graded.maxPoints;
+
+    if (rawAns === undefined || rawAns === null) continue;
+
+    if (nq.questionType === 'pg' || nq.questionType === 'salah_benar') {
+      if (typeof rawAns === 'number' && Number.isFinite(rawAns) && rawAns >= 0 && rawAns <= 5) {
+        sanitizedAnswers[q.id] = Math.trunc(rawAns);
+      }
+    } else if (nq.questionType === 'pg_kompleks') {
+      if (Array.isArray(rawAns)) {
+        const cleanNums = Array.from(
+          new Set(
+            rawAns
+              .map((v) => Math.trunc(Number(v)))
+              .filter((n) => Number.isFinite(n) && n >= 0 && n <= 5)
+          )
+        )
+          .sort((a, b) => a - b)
+          .slice(0, 6);
+        if (cleanNums.length > 0) sanitizedAnswers[q.id] = cleanNums;
+      }
+    } else if (nq.questionType === 'menjodohkan') {
+      if (Array.isArray(rawAns)) {
+        const cleanStrings = rawAns
+          .slice(0, 8)
+          .map((v) => clampString(String(v ?? ''), 200));
+        if (cleanStrings.some((s) => s.length > 0)) {
+          sanitizedAnswers[q.id] = cleanStrings;
+        }
+      }
+    } else if (nq.questionType === 'isian_singkat') {
+      if (typeof rawAns === 'string' && rawAns.trim().length > 0) {
+        sanitizedAnswers[q.id] = clampString(rawAns.trim(), 200);
+      }
+    }
+  }
+
+  const finalScore =
+    totalMaxScore > 0 ? Math.min(100, Math.round((totalScoreEarned / totalMaxScore) * 100)) : 0;
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'lmsSubmissions', subId), {
+    id: subId,
+    examId: sanitizeIdToken(input.exam.id, ''),
+    examTitle: clampString(input.exam.title, 140),
+    examCreatedBy: sanitizeIdToken(input.exam.createdBy, ''),
+    studentId: sanitizeIdToken(input.student.id, ''),
+    studentName: clampString(input.student.fullName, 100),
+    studentUid: sanitizeIdToken(input.studentUid, ''),
+    answers: sanitizedAnswers,
+    score: finalScore,
+    maxScore: 100,
+    status: 'Selesai',
+    tabSwitches: Math.max(0, Math.min(100, Math.trunc(Number(input.tabSwitches) || 0))),
+    submittedAt: serverTimestamp(),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+    return finalScore;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function syncExamSubmissionsToGrades(input: {
+  exam: LmsExamRecord;
+  submissions: LmsExamSubmissionRecord[];
+  allStudents?: StudentRecord[];
+  actorUid: string;
+  actorName: string;
+}) {
+  const { exam, submissions, allStudents = [], actorUid, actorName } = input;
+  if (!submissions.length) {
+    throw new Error('Tidak ada data nilai ujian yang dapat disinkronkan.');
+  }
+
+  const studentMap = new Map(allStudents.map((s) => [s.id, s]));
+  const batch = writeBatch(db);
+  let syncCount = 0;
+
+  for (const sub of submissions) {
+    const safeStudentId = sanitizeIdToken(sub.studentId, '');
+    if (!safeStudentId) continue;
+    const gradeId = sanitizeIdToken(`grd_${exam.id}_${safeStudentId}`, makeDocId('grd'));
+    const studentRecord = studentMap.get(safeStudentId);
+    const parentUids = Array.isArray(studentRecord?.parentUids)
+      ? studentRecord.parentUids.slice(0, 4).map((u) => clampString(u, 128))
+      : [];
+
+    batch.set(doc(db, 'grades', gradeId), {
+      id: gradeId,
+      studentId: safeStudentId,
+      studentName: clampString(sub.studentName, 100),
+      studentUid: clampString(sub.studentUid || '', 128),
+      parentUids,
+      classId: sanitizeIdToken(exam.classId, 'class_all'),
+      className: clampString(exam.className, 60),
+      subject: clampString(exam.subject, 60),
+      assessmentType: 'UH',
+      title: clampString(`Ujian LMS: ${exam.title}`, 120),
+      score: Math.max(0, Math.min(100, Math.round(sub.score))),
+      maxScore: 100,
+      notes: clampString(
+        `Nilai otomatis dari Ujian LMS (${exam.title}). Pelanggaran tab: ${sub.tabSwitches || 0}x`,
+        400
+      ),
+      semester: 'Genap 2026/2027',
+      teacherUid: sanitizeIdToken(actorUid, ''),
+      teacherName: clampString(actorName, 100),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    syncCount += 1;
+  }
+
+  try {
+    await batch.commit();
+    return syncCount;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'grades/batch_sync');
+  }
+}
+
+export async function deleteLmsSubmission(submissionId: string) {
+  const path = `lmsSubmissions/${submissionId}`;
+  try {
+    await deleteDoc(doc(db, 'lmsSubmissions', submissionId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
 export interface MadrasahRegistrationInput {
   npsn: string;
   nsm: string;
@@ -2354,5 +2967,394 @@ export async function rejectMadrasahRegistration(regId: string) {
   }
 }
 
+export interface ProvisionedStudentCredential {
+  studentId: string;
+  studentUid: string;
+  nisn: string;
+  fullName: string;
+  className: string;
+  password: string;
+}
 
+export interface ProvisionStudentBatchFailure {
+  studentId: string;
+  nisn: string;
+  fullName: string;
+  reason: string;
+}
+
+export async function provisionStudentNisnAccount(input: {
+  student: StudentRecord;
+  password: string;
+}): Promise<ProvisionedStudentCredential> {
+  const cleanNisn = normalizeNisnUsername(input.student.nisn);
+  const authEmail = nisnToAuthEmail(cleanNisn);
+  if (!authEmail) {
+    throw new Error(`NISN siswa "${input.student.fullName}" tidak valid (minimal 4 karakter alfanumerik).`);
+  }
+  const cleanPassword = input.password.trim();
+  if (cleanPassword.length < 6) {
+    throw new Error('Password awal siswa minimal 6 karakter.');
+  }
+
+  const studentUid = await provisionStudentAuthAccount({
+    authEmail,
+    password: cleanPassword,
+    displayName: input.student.fullName,
+  });
+
+  const safeName = clampString(input.student.fullName, LIMITS.DISPLAY_NAME_MAX);
+  const safeClass = clampString(input.student.className || '', 80);
+  const userRef = doc(db, 'users', studentUid);
+  const publicRef = doc(db, 'publicProfiles', studentUid);
+  const studentRef = doc(db, 'students', input.student.id);
+
+  try {
+    const existingUserSnap = await getDoc(userRef);
+    const existingPublicSnap = await getDoc(publicRef);
+    const batch = writeBatch(db);
+
+    if (existingUserSnap.exists()) {
+      batch.update(userRef, {
+        displayName: safeName,
+        role: 'siswa',
+        linkedStudentIds: [input.student.id],
+        classIds: input.student.classId ? [input.student.classId] : [],
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.set(userRef, {
+        uid: studentUid,
+        email: authEmail,
+        displayName: safeName,
+        role: 'siswa',
+        linkedStudentIds: [input.student.id],
+        classIds: input.student.classId ? [input.student.classId] : [],
+        assignedSubjects: [],
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    if (existingPublicSnap.exists()) {
+      batch.update(publicRef, {
+        displayName: safeName,
+        roleLabel: 'Siswa',
+        departmentOrClass: safeClass,
+        isPublic: true,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.set(publicRef, {
+        uid: studentUid,
+        displayName: safeName,
+        roleLabel: 'Siswa',
+        departmentOrClass: safeClass,
+        isPublic: true,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    batch.update(studentRef, {
+      studentUid,
+      updatedAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `users/${studentUid}`);
+  }
+
+  // Best-effort backfill existing attendance, grades, and violations entries so student immediately sees their academic data
+  try {
+    const attSnap = await getDocs(
+      query(collection(db, 'attendance'), where('studentId', '==', input.student.id))
+    );
+    if (!attSnap.empty) {
+      const attBatch = writeBatch(db);
+      for (const attDoc of attSnap.docs) {
+        attBatch.update(attDoc.ref, {
+          studentUid,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await attBatch.commit();
+    }
+  } catch (err) {
+    console.warn('Backfill attendance studentUid skipped:', err);
+  }
+
+  try {
+    const grdSnap = await getDocs(
+      query(collection(db, 'grades'), where('studentId', '==', input.student.id))
+    );
+    if (!grdSnap.empty) {
+      const grdBatch = writeBatch(db);
+      for (const gDoc of grdSnap.docs) {
+        grdBatch.update(gDoc.ref, {
+          studentUid,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await grdBatch.commit();
+    }
+  } catch (err) {
+    console.warn('Backfill grades studentUid skipped:', err);
+  }
+
+  try {
+    const vioSnap = await getDocs(
+      query(collection(db, 'studentViolations'), where('studentId', '==', input.student.id))
+    );
+    if (!vioSnap.empty) {
+      const vioBatch = writeBatch(db);
+      for (const vDoc of vioSnap.docs) {
+        vioBatch.update(vDoc.ref, {
+          studentUid,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await vioBatch.commit();
+    }
+  } catch (err) {
+    console.warn('Backfill violations studentUid skipped:', err);
+  }
+
+  return {
+    studentId: input.student.id,
+    studentUid,
+    nisn: cleanNisn,
+    fullName: input.student.fullName,
+    className: input.student.className,
+    password: cleanPassword,
+  };
+}
+
+export async function provisionStudentNisnAccountsBatch(input: {
+  students: StudentRecord[];
+  passwordMode: 'random' | 'uniform';
+  uniformPassword?: string;
+}): Promise<{
+  created: ProvisionedStudentCredential[];
+  failed: ProvisionStudentBatchFailure[];
+}> {
+  const created: ProvisionedStudentCredential[] = [];
+  const failed: ProvisionStudentBatchFailure[] = [];
+
+  for (const stu of input.students) {
+    const password =
+      input.passwordMode === 'uniform'
+        ? (input.uniformPassword || '').trim()
+        : generateStudentInitialPassword();
+
+    try {
+      const cred = await provisionStudentNisnAccount({
+        student: stu,
+        password,
+      });
+      created.push(cred);
+    } catch (err) {
+      failed.push({
+        studentId: stu.id,
+        nisn: stu.nisn,
+        fullName: stu.fullName,
+        reason: err instanceof Error ? err.message : 'Gagal membuat akun siswa.',
+      });
+    }
+  }
+
+  return { created, failed };
+}
+
+// =============================================================================
+// Grades (Buku Nilai Akademik Siswa) Service
+// =============================================================================
+
+export async function createGradeRecord(input: {
+  student: StudentRecord;
+  classId: string;
+  className: string;
+  subject: string;
+  assessmentType: AssessmentType;
+  title: string;
+  score: number;
+  maxScore?: number;
+  notes?: string;
+  semester: SemesterType;
+  teacherUid: string;
+  teacherName: string;
+}) {
+  const id = makeDocId('grd');
+  const path = `grades/${id}`;
+
+  const parentUids = Array.isArray(input.student.parentUids)
+    ? input.student.parentUids.slice(0, 4).map((u) => clampString(u, 128))
+    : [];
+
+  try {
+    await setDoc(doc(db, 'grades', id), {
+      id,
+      studentId: sanitizeIdToken(input.student.id, ''),
+      studentName: clampString(input.student.fullName, 100),
+      studentUid: clampString(input.student.studentUid || '', 128),
+      parentUids,
+      classId: sanitizeIdToken(input.classId, 'class_all'),
+      className: clampString(input.className, 60),
+      subject: clampString(input.subject, 60),
+      assessmentType: input.assessmentType,
+      title: clampString(input.title, 120),
+      score: Math.max(0, Math.min(100, Math.round(Number(input.score) || 0))),
+      maxScore: 100,
+      notes: clampString(input.notes || '', 400),
+      semester: input.semester,
+      teacherUid: sanitizeIdToken(input.teacherUid, ''),
+      teacherName: clampString(input.teacherName, 100),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function updateGradeRecord(
+  gradeId: string,
+  input: {
+    subject?: string;
+    assessmentType?: AssessmentType;
+    title?: string;
+    score?: number;
+    notes?: string;
+    semester?: SemesterType;
+    studentUid?: string;
+    parentUids?: string[];
+  }
+) {
+  const path = `grades/${gradeId}`;
+  try {
+    const patch: Record<string, unknown> = { updatedAt: serverTimestamp() };
+    if (input.subject !== undefined) patch.subject = clampString(input.subject, 60);
+    if (input.assessmentType !== undefined) patch.assessmentType = input.assessmentType;
+    if (input.title !== undefined) patch.title = clampString(input.title, 120);
+    if (input.score !== undefined) {
+      patch.score = Math.max(0, Math.min(100, Math.round(Number(input.score) || 0)));
+    }
+    if (input.notes !== undefined) patch.notes = clampString(input.notes, 400);
+    if (input.semester !== undefined) patch.semester = input.semester;
+    if (input.studentUid !== undefined) patch.studentUid = clampString(input.studentUid, 128);
+    if (input.parentUids !== undefined) {
+      patch.parentUids = input.parentUids.slice(0, 4).map((u) => clampString(u, 128));
+    }
+
+    await updateDoc(doc(db, 'grades', gradeId), patch);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteGradeRecord(gradeId: string) {
+  const path = `grades/${gradeId}`;
+  try {
+    await deleteDoc(doc(db, 'grades', gradeId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+// =============================================================================
+// Student Disciplinary Violations (Buku Kedisiplinan / BK) Service
+// =============================================================================
+
+export async function createStudentViolation(input: {
+  student: StudentRecord;
+  date: string;
+  academicYear: string;
+  category: string;
+  description: string;
+  points: number;
+  sanction?: string;
+  status?: ViolationStatus;
+  reportedByUid: string;
+  reportedByName: string;
+}) {
+  const id = makeDocId('vio');
+  const path = `studentViolations/${id}`;
+
+  const parentUids = Array.isArray(input.student.parentUids)
+    ? input.student.parentUids.slice(0, 4).map((u) => clampString(u, 128))
+    : [];
+
+  try {
+    await setDoc(doc(db, 'studentViolations', id), {
+      id,
+      studentId: sanitizeIdToken(input.student.id, ''),
+      studentName: clampString(input.student.fullName, 100),
+      studentUid: clampString(input.student.studentUid || '', 128),
+      parentUids,
+      classId: sanitizeIdToken(input.student.classId, 'class_all'),
+      className: clampString(input.student.className, 60),
+      date: input.date,
+      academicYear: clampString(input.academicYear || '2026/2027', 20),
+      category: clampString(input.category, 80),
+      description: clampString(input.description, 500),
+      points: Math.max(1, Math.min(100, Math.trunc(Number(input.points) || 5))),
+      sanction: clampString(input.sanction || '', 300),
+      status: input.status || 'Dalam Pembinaan',
+      reportedByUid: sanitizeIdToken(input.reportedByUid, ''),
+      reportedByName: clampString(input.reportedByName, 100),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function updateStudentViolation(
+  violationId: string,
+  input: {
+    date?: string;
+    academicYear?: string;
+    category?: string;
+    description?: string;
+    points?: number;
+    sanction?: string;
+    status?: ViolationStatus;
+    studentUid?: string;
+    parentUids?: string[];
+  }
+) {
+  const path = `studentViolations/${violationId}`;
+  try {
+    const patch: Record<string, unknown> = { updatedAt: serverTimestamp() };
+    if (input.date !== undefined) patch.date = input.date;
+    if (input.academicYear !== undefined) patch.academicYear = clampString(input.academicYear, 20);
+    if (input.category !== undefined) patch.category = clampString(input.category, 80);
+    if (input.description !== undefined) patch.description = clampString(input.description, 500);
+    if (input.points !== undefined) {
+      patch.points = Math.max(1, Math.min(100, Math.trunc(Number(input.points) || 5)));
+    }
+    if (input.sanction !== undefined) patch.sanction = clampString(input.sanction, 300);
+    if (input.status !== undefined) patch.status = input.status;
+    if (input.studentUid !== undefined) patch.studentUid = clampString(input.studentUid, 128);
+    if (input.parentUids !== undefined) {
+      patch.parentUids = input.parentUids.slice(0, 4).map((u) => clampString(u, 128));
+    }
+
+    await updateDoc(doc(db, 'studentViolations', violationId), patch);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteStudentViolation(violationId: string) {
+  const path = `studentViolations/${violationId}`;
+  try {
+    await deleteDoc(doc(db, 'studentViolations', violationId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
 

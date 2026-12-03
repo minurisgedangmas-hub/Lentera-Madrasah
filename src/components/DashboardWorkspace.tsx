@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowRight,
+  Award,
   BellRing,
   Building2,
   ChevronDown,
@@ -7,26 +9,39 @@ import {
   ClipboardList,
   Database,
   DatabaseBackup,
+  Eye,
   FileCheck2,
+  FileText,
   FolderKanban,
   GraduationCap,
+  KeyRound,
   Landmark,
   LayoutDashboard,
   LogOut,
   Mail,
   Megaphone,
   Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
   Printer,
   Send,
+  ShieldAlert,
   ShieldCheck,
   Users,
   Wallet,
   X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { extractNisnFromAuthEmail } from '../lib/validation';
 import { useSchoolData } from '../hooks/useSchoolData';
 import { seedSampleSchoolData } from '../services/schoolService';
-import { MadrasahIdentity, PortalPreviewMode } from '../types/school';
+import {
+  FinanceTransactionRecord,
+  MadrasahIdentity,
+  OutgoingMailRecord,
+  PortalPreviewMode,
+  TeacherRecord,
+} from '../types/school';
 import {
   AdministrationMailView,
   AdministrasiSubmenu,
@@ -52,12 +67,18 @@ import {
 import { SiswaSubmenu, StudentManagementView } from './StudentManagementView';
 import { StudentParentPortalView } from './StudentParentPortalView';
 import { GuruSubmenu, TeacherDirectoryView } from './TeacherDirectoryView';
+import { LmsExamView } from './LmsExamView';
+import { AcademicGradesManagementView } from './AcademicGradesManagementView';
+import { StudentDisciplineManagementView } from './StudentDisciplineManagementView';
 
 type NavTab =
   | 'overview'
   | 'identitas'
   | 'guru'
   | 'data_siswa'
+  | 'ujian_lms'
+  | 'buku_nilai'
+  | 'kedisiplinan'
   | 'keuangan'
   | 'administrasi'
   | 'notifikasi'
@@ -65,83 +86,77 @@ type NavTab =
   | 'backup_restore'
   | 'admin';
 
+type NavSectionId = 'utama' | 'akademik' | 'keuangan_tu' | 'sistem';
+
 interface NavItemConfig {
   id: NavTab;
   label: string;
+  section: NavSectionId;
   icon: typeof LayoutDashboard;
   iconIdleClass: string;
-  iconActiveClass: string;
+  badgeCount?: number;
 }
+
+const NAV_SECTIONS: Array<{ id: NavSectionId; label: string }> = [
+  { id: 'utama', label: 'Utama' },
+  { id: 'akademik', label: 'Akademik & SDM' },
+  { id: 'keuangan_tu', label: 'Keuangan & Tata Usaha' },
+  { id: 'sistem', label: 'Sistem & Keamanan' },
+];
 
 const KEUANGAN_SUBMENUS: Array<{
   id: KeuanganSubmenu;
   label: string;
   icon: typeof Landmark;
   iconIdleClass: string;
-  activeClass: string;
 }> = [
   {
     id: 'erkam',
     label: 'ERKAM (Jan–Des)',
     icon: ClipboardList,
     iconIdleClass: 'bg-cyan-500/20 text-cyan-300',
-    activeClass: 'bg-cyan-400 text-slate-950 font-semibold',
   },
   {
     id: 'bos_madrasah',
     label: 'BOS Madrasah',
     icon: Landmark,
     iconIdleClass: 'bg-amber-500/20 text-amber-300',
-    activeClass: 'bg-amber-400 text-slate-950 font-semibold',
   },
   {
     id: 'cetak_kwitansi',
     label: 'Cetak Kwitansi',
     icon: Printer,
     iconIdleClass: 'bg-violet-500/20 text-violet-300',
-    activeClass: 'bg-violet-400 text-slate-950 font-semibold',
   },
   {
     id: 'bukti_fisik',
     label: 'Bukti Fisik',
     icon: FileCheck2,
     iconIdleClass: 'bg-rose-500/20 text-rose-300',
-    activeClass: 'bg-rose-400 text-slate-950 font-semibold',
   },
 ];
 
-const SURAT_CATEGORY_SIDEBAR_COLORS: Record<
-  string,
-  { iconIdleClass: string; activeClass: string }
-> = {
-  surat_keterangan: {
-    iconIdleClass: 'bg-emerald-500/20 text-emerald-300',
-    activeClass: 'bg-emerald-400 text-slate-950 font-semibold',
-  },
-  undangan: {
-    iconIdleClass: 'bg-cyan-500/20 text-cyan-300',
-    activeClass: 'bg-cyan-400 text-slate-950 font-semibold',
-  },
-  pemberitahuan: {
-    iconIdleClass: 'bg-amber-500/20 text-amber-300',
-    activeClass: 'bg-amber-400 text-slate-950 font-semibold',
-  },
-  surat_mutasi: {
-    iconIdleClass: 'bg-violet-500/20 text-violet-300',
-    activeClass: 'bg-violet-400 text-slate-950 font-semibold',
-  },
-  surat_lainnya: {
-    iconIdleClass: 'bg-rose-500/20 text-rose-300',
-    activeClass: 'bg-rose-400 text-slate-950 font-semibold',
-  },
-  sk_panitia: {
-    iconIdleClass: 'bg-teal-500/20 text-teal-300',
-    activeClass: 'bg-teal-400 text-slate-950 font-semibold',
-  },
-};
+const SIDEBAR_COLLAPSE_STORAGE_KEY = 'lentera_madrasah_sidebar_collapsed_v1';
+
+function formatRupiah(amount: number): string {
+  return new Intl.NumberFormat('id-ID', {
+    style: 'currency',
+    currency: 'IDR',
+    maximumFractionDigits: 0,
+  }).format(Number.isFinite(amount) ? amount : 0);
+}
 
 export function DashboardWorkspace() {
-  const { firebaseUser, profile, previewMode, setPreviewMode, effectiveRole, signOut } = useAuth();
+  const {
+    firebaseUser,
+    profile,
+    isNisnStudentSession,
+    changeOwnPassword,
+    previewMode,
+    setPreviewMode,
+    effectiveRole,
+    signOut,
+  } = useAuth();
   const {
     madrasahIdentity,
     classes,
@@ -158,9 +173,14 @@ export function DashboardWorkspace() {
     financeTransactions,
     erkamPlans,
     physicalProofs,
+    physicalProofTypes,
     outgoingMails,
     madrasahRegistrations,
+    lmsExams,
+    lmsSubmissions,
     attendanceReportLinks,
+    grades,
+    studentViolations,
     loading,
     latestToast,
     dismissToast,
@@ -171,8 +191,29 @@ export function DashboardWorkspace() {
       const tabParam = new URLSearchParams(window.location.search).get('tab');
       if (tabParam === 'notifikasi') return 'notifikasi';
     }
-    return 'pengumuman';
+    return 'overview';
   });
+
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.localStorage.getItem(SIDEBAR_COLLAPSE_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const toggleSidebarCollapsed = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(SIDEBAR_COLLAPSE_STORAGE_KEY, next ? '1' : '0');
+      } catch {
+        // Ignore storage error
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -194,6 +235,7 @@ export function DashboardWorkspace() {
       navigator.serviceWorker.removeEventListener('message', handleSwMessage);
     };
   }, []);
+
   const [guruSubmenu, setGuruSubmenu] = useState<GuruSubmenu>('direktori');
   const [siswaSubmenu, setSiswaSubmenu] = useState<SiswaSubmenu>('daftar');
   const [keuanganSubmenu, setKeuanganSubmenu] = useState<KeuanganSubmenu | null>(null);
@@ -204,115 +246,192 @@ export function DashboardWorkspace() {
   const [suratKeluarCategory, setSuratKeluarCategory] =
     useState<SuratKeluarCategoryFilter>('semua');
   const [administrasiMenuOpen, setAdministrasiMenuOpen] = useState(false);
-  const [suratMenyuratOpen, setSuratMenyuratOpen] = useState(false);
-  const [suratKeluarOpen, setSuratKeluarOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [seeding, setSeeding] = useState(false);
+  const [changePwModalOpen, setChangePwModalOpen] = useState(false);
+  const [oldPwInput, setOldPwInput] = useState('');
+  const [newPwInput, setNewPwInput] = useState('');
+  const [changingPw, setChangingPw] = useState(false);
+  const [pwFeedback, setPwFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  const handleSubmitChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwFeedback(null);
+    setChangingPw(true);
+    try {
+      await changeOwnPassword(oldPwInput, newPwInput);
+      setOldPwInput('');
+      setNewPwInput('');
+      setPwFeedback({ type: 'success', text: 'Password Anda berhasil diperbarui.' });
+    } catch (err) {
+      setPwFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Gagal mengubah password.',
+      });
+    } finally {
+      setChangingPw(false);
+    }
+  };
 
   const isAdminAccount = profile?.role === 'admin';
   const canTeach = effectiveRole === 'guru' || effectiveRole === 'admin';
+
+  const pendingApprovalsCount = useMemo(() => {
+    if (!isAdminAccount) return 0;
+    const pendingUsers = allUsers.filter((u) => u.role === 'pending').length;
+    const pendingMadrasahs = madrasahRegistrations.filter((m) => m.status === 'pending').length;
+    return pendingUsers + pendingMadrasahs;
+  }, [isAdminAccount, allUsers, madrasahRegistrations]);
 
   const navItems = useMemo<NavItemConfig[]>(() => {
     if (effectiveRole === 'siswa' || effectiveRole === 'orangtua') {
       return [
         {
-          id: 'pengumuman',
-          label: 'Pengumuman Kegiatan',
-          icon: Megaphone,
-          iconIdleClass: 'bg-amber-500/20 text-amber-300',
-          iconActiveClass: 'bg-amber-400 text-slate-950',
-        },
-        {
           id: 'overview',
           label: 'Ringkasan Akademik MI',
+          section: 'utama',
           icon: LayoutDashboard,
           iconIdleClass: 'bg-emerald-500/20 text-emerald-300',
-          iconActiveClass: 'bg-emerald-400 text-slate-950',
         },
         {
-          id: 'identitas',
-          label: 'Identitas Madrasah',
-          icon: Building2,
-          iconIdleClass: 'bg-sky-500/20 text-sky-300',
-          iconActiveClass: 'bg-sky-400 text-slate-950',
+          id: 'buku_nilai',
+          label: effectiveRole === 'orangtua' ? 'Nilai Akademik Anak' : 'Nilai Akademik Saya',
+          section: 'utama',
+          icon: Award,
+          iconIdleClass: 'bg-amber-500/20 text-amber-300',
+        },
+        {
+          id: 'kedisiplinan',
+          label: effectiveRole === 'orangtua' ? 'Catatan Kedisiplinan' : 'Buku Kedisiplinan',
+          section: 'utama',
+          icon: ShieldAlert,
+          iconIdleClass: 'bg-rose-500/20 text-rose-300',
+        },
+        {
+          id: 'pengumuman',
+          label: 'Pengumuman Kegiatan',
+          section: 'utama',
+          icon: Megaphone,
+          iconIdleClass: 'bg-amber-500/20 text-amber-300',
         },
         {
           id: 'notifikasi',
           label: 'Notifikasi Real-Time',
+          section: 'utama',
           icon: BellRing,
           iconIdleClass: 'bg-rose-500/20 text-rose-300',
-          iconActiveClass: 'bg-rose-400 text-slate-950',
+          badgeCount: unreadCount,
         },
+        {
+          id: 'identitas',
+          label: 'Identitas Madrasah',
+          section: 'akademik',
+          icon: Building2,
+          iconIdleClass: 'bg-sky-500/20 text-sky-300',
+        },
+        ...(effectiveRole === 'siswa'
+          ? [
+              {
+                id: 'ujian_lms' as NavTab,
+                label: 'Ujian Berbasis LMS',
+                section: 'akademik' as NavSectionId,
+                icon: FileText,
+                iconIdleClass: 'bg-indigo-500/20 text-indigo-300',
+              },
+            ]
+          : []),
       ];
     }
 
     const items: NavItemConfig[] = [
       {
-        id: 'pengumuman',
-        label: 'Pengumuman Kegiatan',
-        icon: Megaphone,
-        iconIdleClass: 'bg-amber-500/20 text-amber-300',
-        iconActiveClass: 'bg-amber-400 text-slate-950',
-      },
-      {
         id: 'overview',
         label: 'Ringkasan Madrasah',
+        section: 'utama',
         icon: LayoutDashboard,
         iconIdleClass: 'bg-emerald-500/20 text-emerald-300',
-        iconActiveClass: 'bg-emerald-400 text-slate-950',
+      },
+      {
+        id: 'pengumuman',
+        label: 'Pengumuman Kegiatan',
+        section: 'utama',
+        icon: Megaphone,
+        iconIdleClass: 'bg-amber-500/20 text-amber-300',
+      },
+      {
+        id: 'notifikasi',
+        label: 'Notifikasi Real-Time',
+        section: 'utama',
+        icon: BellRing,
+        iconIdleClass: 'bg-rose-500/20 text-rose-300',
+        badgeCount: unreadCount,
       },
       {
         id: 'identitas',
         label: 'Identitas Madrasah',
+        section: 'akademik',
         icon: Building2,
         iconIdleClass: 'bg-sky-500/20 text-sky-300',
-        iconActiveClass: 'bg-sky-400 text-slate-950',
       },
       ...(isAdminAccount
         ? [
             {
               id: 'guru' as NavTab,
               label: 'Data Guru',
+              section: 'akademik' as NavSectionId,
               icon: GraduationCap,
               iconIdleClass: 'bg-violet-500/20 text-violet-300',
-              iconActiveClass: 'bg-violet-400 text-slate-950',
             },
           ]
         : []),
       {
         id: 'data_siswa',
         label: 'Data Siswa',
+        section: 'akademik',
         icon: Users,
         iconIdleClass: 'bg-cyan-500/20 text-cyan-300',
-        iconActiveClass: 'bg-cyan-400 text-slate-950',
+      },
+      {
+        id: 'ujian_lms',
+        label: 'Ujian Berbasis LMS',
+        section: 'akademik',
+        icon: FileText,
+        iconIdleClass: 'bg-indigo-500/20 text-indigo-300',
+      },
+      {
+        id: 'buku_nilai',
+        label: 'Buku Nilai & Asesmen',
+        section: 'akademik',
+        icon: Award,
+        iconIdleClass: 'bg-amber-500/20 text-amber-300',
+      },
+      {
+        id: 'kedisiplinan',
+        label: 'Buku Kedisiplinan & BK',
+        section: 'akademik',
+        icon: ShieldAlert,
+        iconIdleClass: 'bg-rose-500/20 text-rose-300',
       },
       {
         id: 'keuangan',
         label: 'Keuangan Madrasah',
+        section: 'keuangan_tu',
         icon: Wallet,
         iconIdleClass: 'bg-lime-500/20 text-lime-300',
-        iconActiveClass: 'bg-lime-400 text-slate-950',
       },
       {
         id: 'administrasi',
         label: 'Administrasi',
+        section: 'keuangan_tu',
         icon: FolderKanban,
         iconIdleClass: 'bg-orange-500/20 text-orange-300',
-        iconActiveClass: 'bg-orange-400 text-slate-950',
-      },
-      {
-        id: 'notifikasi',
-        label: 'Notifikasi Real-Time',
-        icon: BellRing,
-        iconIdleClass: 'bg-rose-500/20 text-rose-300',
-        iconActiveClass: 'bg-rose-400 text-slate-950',
       },
       {
         id: 'backup_restore',
         label: 'Backup & Restore',
+        section: 'sistem',
         icon: DatabaseBackup,
         iconIdleClass: 'bg-teal-500/20 text-teal-300',
-        iconActiveClass: 'bg-teal-400 text-slate-950',
       },
     ];
 
@@ -320,25 +439,31 @@ export function DashboardWorkspace() {
       items.push({
         id: 'admin',
         label: 'Kelola Peran & Akses',
+        section: 'sistem',
         icon: ShieldCheck,
         iconIdleClass: 'bg-indigo-500/20 text-indigo-300',
-        iconActiveClass: 'bg-indigo-400 text-slate-950',
+        badgeCount: pendingApprovalsCount,
       });
     }
     return items;
-  }, [effectiveRole, isAdminAccount]);
+  }, [effectiveRole, isAdminAccount, unreadCount, pendingApprovalsCount]);
+
+  const groupedNavSections = useMemo(() => {
+    return NAV_SECTIONS.map((sec) => ({
+      ...sec,
+      items: navItems.filter((item) => item.section === sec.id),
+    })).filter((sec) => sec.items.length > 0);
+  }, [navItems]);
 
   const handleModeChange = (mode: PortalPreviewMode) => {
     setPreviewMode(mode);
-    setActiveTab('pengumuman');
+    setActiveTab('overview');
     setKeuanganSubmenu(null);
     setKeuanganMenuOpen(false);
     setAdministrasiSubmenu(null);
     setAdministrasiSecondSubmenu(null);
     setSuratKeluarCategory('semua');
     setAdministrasiMenuOpen(false);
-    setSuratMenyuratOpen(false);
-    setSuratKeluarOpen(false);
   };
 
   const handleQuickSeed = async () => {
@@ -346,6 +471,8 @@ export function DashboardWorkspace() {
     setSeeding(true);
     try {
       await seedSampleSchoolData(firebaseUser.uid, profile.displayName);
+    } catch (err) {
+      console.error('Quick seed failed:', err);
     } finally {
       setSeeding(false);
     }
@@ -381,10 +508,10 @@ export function DashboardWorkspace() {
       ? administrasiSubmenu === 'surat_menyurat'
         ? administrasiSecondSubmenu === 'surat_keluar'
           ? suratKeluarCategory !== 'semua'
-            ? `Administrasi / Surat Menyurat / Surat Keluar / ${
+            ? `Administrasi / Surat Keluar / ${
                 SURAT_KELUAR_CATEGORIES.find((c) => c.id === suratKeluarCategory)?.label || ''
               }`
-            : 'Administrasi / Surat Menyurat / Surat Keluar'
+            : 'Administrasi / Surat Keluar'
           : 'Administrasi / Surat Menyurat'
         : 'Administrasi'
       : navItems.find((i) => i.id === activeTab)?.label || 'Ringkasan';
@@ -399,28 +526,49 @@ export function DashboardWorkspace() {
         />
       )}
 
-      {/* Left Sidebar (264px Deep Forest Emerald) */}
+      {/* Left Sidebar (Deep Forest Emerald, collapsible on desktop) */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 w-[264px] bg-[#062C21] bg-madrasah-lattice-dark text-[#E6F1EC] border-r border-[#144D3C] flex flex-col transition-transform duration-200 lg:static lg:translate-x-0 ${
-          mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
-        }`}
+        className={`fixed inset-y-0 left-0 z-50 bg-[#062C21] bg-madrasah-lattice-dark text-[#E6F1EC] border-r border-[#144D3C] flex flex-col transition-all duration-200 lg:static lg:translate-x-0 shrink-0 ${
+          sidebarCollapsed ? 'w-[264px] lg:w-[76px]' : 'w-[264px]'
+        } ${mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'}`}
       >
-        <div className="px-5 py-4 border-b border-[#165341] flex items-center justify-between">
+        <div
+          className={`px-4 py-4 border-b border-[#165341] flex items-center gap-2 ${
+            sidebarCollapsed ? 'lg:justify-center lg:px-2' : 'justify-between'
+          }`}
+        >
           <div className="flex items-center gap-3 min-w-0">
             <MadrasahLogo
               logoUrl={madrasahIdentity?.logoUrl}
               alt={madrasahIdentity?.namaMadrasah || 'Logo Madrasah'}
               className="w-9 h-9 shrink-0"
             />
-            <div className="min-w-0">
-              <span className="block font-display text-base font-bold text-[#FAF8F2] truncate leading-tight">
-                Lentera Madrasah
-              </span>
-              <span className="block text-[11px] font-medium text-[#F3D88B] truncate mt-0.5">
-                {madrasahIdentity?.namaMadrasah || 'Madrasah Ibtidaiyah (MI)'}
-              </span>
-            </div>
+            {!sidebarCollapsed && (
+              <div className="min-w-0">
+                <span className="block font-display text-base font-bold text-[#FAF8F2] truncate leading-tight">
+                  Lentera Madrasah
+                </span>
+                <span className="block text-[11px] font-medium text-[#F3D88B] truncate mt-0.5">
+                  {madrasahIdentity?.namaMadrasah || 'Madrasah Ibtidaiyah (MI)'}
+                </span>
+              </div>
+            )}
           </div>
+
+          <button
+            type="button"
+            onClick={toggleSidebarCollapsed}
+            title={sidebarCollapsed ? 'Perluas Sidebar' : 'Kecilkan Sidebar'}
+            aria-label={sidebarCollapsed ? 'Perluas Sidebar' : 'Kecilkan Sidebar'}
+            className="hidden lg:inline-flex p-1.5 rounded-lg text-[#B8D1C7] hover:text-[#FAF8F2] hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+          >
+            {sidebarCollapsed ? (
+              <PanelLeftOpen className="w-4 h-4" />
+            ) : (
+              <PanelLeftClose className="w-4 h-4" />
+            )}
+          </button>
+
           <button
             type="button"
             onClick={() => setMobileMenuOpen(false)}
@@ -432,136 +580,171 @@ export function DashboardWorkspace() {
         </div>
 
         <nav className="flex-1 p-3 space-y-4 overflow-y-auto">
-          <div className="space-y-1">
-            <p className="px-3.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-[#F3D88B]">
-              Menu Utama Madrasah
-            </p>
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const active = activeTab === item.id;
+          {groupedNavSections.map((section) => (
+            <div key={section.id} className="space-y-1">
+              {!sidebarCollapsed ? (
+                <p className="px-3 pb-1 text-[10px] font-bold uppercase tracking-wider text-[#F3D88B]/85">
+                  {section.label}
+                </p>
+              ) : (
+                <div className="hidden lg:block mx-2 my-2 border-t border-[#165341]" />
+              )}
 
-              if (item.id === 'keuangan') {
-                return (
-                  <div key={item.id} className="space-y-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (activeTab === 'keuangan') {
-                          setKeuanganMenuOpen((prev) => !prev);
-                        } else {
-                          setActiveTab('keuangan');
-                          setKeuanganSubmenu(null);
-                          setKeuanganMenuOpen(true);
-                          setAdministrasiMenuOpen(false);
-                        }
-                      }}
-                      className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer whitespace-nowrap border ${
-                        active
-                          ? 'bg-[#0F533F] text-[#FAF8F2] border-[#2A7860] shadow-xs'
-                          : 'text-[#C6DDD4] hover:bg-white/10 hover:text-[#FAF8F2] border-transparent'
-                      }`}
-                    >
-                      <span className="flex items-center gap-2.5 min-w-0">
-                        <span
-                          className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 transition-colors ${
-                            active ? item.iconActiveClass : item.iconIdleClass
-                          }`}
-                        >
-                          <Icon className="w-3.5 h-3.5" />
+              {section.items.map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+
+                if (item.id === 'keuangan') {
+                  return (
+                    <div key={item.id} className="space-y-1">
+                      <button
+                        type="button"
+                        title={item.label}
+                        onClick={() => {
+                          if (sidebarCollapsed) {
+                            setActiveTab('keuangan');
+                            setKeuanganSubmenu(null);
+                            setMobileMenuOpen(false);
+                            return;
+                          }
+                          if (activeTab === 'keuangan') {
+                            setKeuanganMenuOpen((prev) => !prev);
+                          } else {
+                            setActiveTab('keuangan');
+                            setKeuanganSubmenu(null);
+                            setKeuanganMenuOpen(true);
+                            setAdministrasiMenuOpen(false);
+                          }
+                        }}
+                        className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer whitespace-nowrap border relative ${
+                          sidebarCollapsed ? 'lg:justify-center lg:px-2' : ''
+                        } ${
+                          active
+                            ? 'bg-[#0F533F] text-[#FAF8F2] border-[#2A7860] shadow-xs'
+                            : 'text-[#C6DDD4] hover:bg-white/10 hover:text-[#FAF8F2] border-transparent'
+                        }`}
+                      >
+                        {active && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-[#D4A74A]"
+                          />
+                        )}
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <span
+                            className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 transition-colors ${
+                              active ? 'bg-[#D4A74A] text-[#062C21]' : item.iconIdleClass
+                            }`}
+                          >
+                            <Icon className="w-3.5 h-3.5" />
+                          </span>
+                          {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
                         </span>
-                        <span className="truncate">{item.label}</span>
-                      </span>
-                      {keuanganMenuOpen ? (
-                        <ChevronDown className="w-4 h-4 shrink-0 text-lime-300" />
-                      ) : (
-                        <ChevronRight className="w-4 h-4 shrink-0 text-[#8BB7A7]" />
-                      )}
-                    </button>
+                        {!sidebarCollapsed &&
+                          (keuanganMenuOpen ? (
+                            <ChevronDown className="w-4 h-4 shrink-0 text-[#F3D88B]" />
+                          ) : (
+                            <ChevronRight className="w-4 h-4 shrink-0 text-[#8BB7A7]" />
+                          ))}
+                      </button>
 
-                    {keuanganMenuOpen && (
-                      <div className="ml-4 pl-3 border-l border-[#1C5E4A] space-y-1">
-                        {KEUANGAN_SUBMENUS.map((sub) => {
-                          const SubIcon = sub.icon;
-                          const subActive = activeTab === 'keuangan' && keuanganSubmenu === sub.id;
+                      {keuanganMenuOpen && !sidebarCollapsed && (
+                        <div className="ml-4 pl-3 border-l border-[#1C5E4A] space-y-1">
+                          {KEUANGAN_SUBMENUS.map((sub) => {
+                            const SubIcon = sub.icon;
+                            const subActive = activeTab === 'keuangan' && keuanganSubmenu === sub.id;
 
-                          return (
-                            <button
-                              key={sub.id}
-                              type="button"
-                              onClick={() => {
-                                setActiveTab('keuangan');
-                                setKeuanganSubmenu(sub.id);
-                                setMobileMenuOpen(false);
-                              }}
-                              className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer text-left ${
-                                subActive
-                                  ? sub.activeClass
-                                  : 'text-[#C6DDD4] hover:bg-white/10 hover:text-[#FAF8F2]'
-                              }`}
-                            >
-                              <span
-                                className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 ${
-                                  subActive ? 'bg-slate-950/15 text-slate-950' : sub.iconIdleClass
+                            return (
+                              <button
+                                key={sub.id}
+                                type="button"
+                                onClick={() => {
+                                  setActiveTab('keuangan');
+                                  setKeuanganSubmenu(sub.id);
+                                  setMobileMenuOpen(false);
+                                }}
+                                className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer text-left border ${
+                                  subActive
+                                    ? 'bg-[#125C46] text-[#F3D88B] border-[#2C7B63] font-semibold'
+                                    : 'text-[#C6DDD4] hover:bg-white/10 hover:text-[#FAF8F2] border-transparent'
                                 }`}
                               >
-                                <SubIcon className="w-3 h-3" />
-                              </span>
-                              <span className="truncate">{sub.label}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                );
-              }
-
-              if (item.id === 'administrasi') {
-                return (
-                  <div key={item.id} className="space-y-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (activeTab === 'administrasi') {
-                          setAdministrasiMenuOpen((prev) => !prev);
-                        } else {
-                          setActiveTab('administrasi');
-                          setAdministrasiSubmenu('surat_menyurat');
-                          setAdministrasiSecondSubmenu(null);
-                          setSuratKeluarCategory('semua');
-                          setAdministrasiMenuOpen(true);
-                          setSuratMenyuratOpen(true);
-                          setSuratKeluarOpen(false);
-                          setKeuanganMenuOpen(false);
-                        }
-                      }}
-                      className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer whitespace-nowrap border ${
-                        active
-                          ? 'bg-[#0F533F] text-[#FAF8F2] border-[#2A7860] shadow-xs'
-                          : 'text-[#C6DDD4] hover:bg-white/10 hover:text-[#FAF8F2] border-transparent'
-                      }`}
-                    >
-                      <span className="flex items-center gap-2.5 min-w-0">
-                        <span
-                          className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 transition-colors ${
-                            active ? item.iconActiveClass : item.iconIdleClass
-                          }`}
-                        >
-                          <Icon className="w-3.5 h-3.5" />
-                        </span>
-                        <span className="truncate">{item.label}</span>
-                      </span>
-                      {administrasiMenuOpen ? (
-                        <ChevronDown className="w-4 h-4 shrink-0 text-orange-300" />
-                      ) : (
-                        <ChevronRight className="w-4 h-4 shrink-0 text-[#8BB7A7]" />
+                                <span
+                                  className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 ${
+                                    subActive ? 'bg-[#D4A74A] text-[#062C21]' : sub.iconIdleClass
+                                  }`}
+                                >
+                                  <SubIcon className="w-3 h-3" />
+                                </span>
+                                <span className="truncate">{sub.label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
                       )}
-                    </button>
+                    </div>
+                  );
+                }
 
-                    {administrasiMenuOpen && (
-                      <div className="ml-4 pl-3 border-l border-[#1C5E4A] space-y-1">
-                        {/* Submenu Pertama: Surat Menyurat */}
-                        <div className="space-y-1">
+                if (item.id === 'administrasi') {
+                  return (
+                    <div key={item.id} className="space-y-1">
+                      <button
+                        type="button"
+                        title={item.label}
+                        onClick={() => {
+                          if (sidebarCollapsed) {
+                            setActiveTab('administrasi');
+                            setAdministrasiSubmenu('surat_menyurat');
+                            setAdministrasiSecondSubmenu('surat_keluar');
+                            setMobileMenuOpen(false);
+                            return;
+                          }
+                          if (activeTab === 'administrasi') {
+                            setAdministrasiMenuOpen((prev) => !prev);
+                          } else {
+                            setActiveTab('administrasi');
+                            setAdministrasiSubmenu('surat_menyurat');
+                            setAdministrasiSecondSubmenu('surat_keluar');
+                            setSuratKeluarCategory('semua');
+                            setAdministrasiMenuOpen(true);
+                            setKeuanganMenuOpen(false);
+                          }
+                        }}
+                        className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer whitespace-nowrap border relative ${
+                          sidebarCollapsed ? 'lg:justify-center lg:px-2' : ''
+                        } ${
+                          active
+                            ? 'bg-[#0F533F] text-[#FAF8F2] border-[#2A7860] shadow-xs'
+                            : 'text-[#C6DDD4] hover:bg-white/10 hover:text-[#FAF8F2] border-transparent'
+                        }`}
+                      >
+                        {active && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-[#D4A74A]"
+                          />
+                        )}
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <span
+                            className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 transition-colors ${
+                              active ? 'bg-[#D4A74A] text-[#062C21]' : item.iconIdleClass
+                            }`}
+                          >
+                            <Icon className="w-3.5 h-3.5" />
+                          </span>
+                          {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                        </span>
+                        {!sidebarCollapsed &&
+                          (administrasiMenuOpen ? (
+                            <ChevronDown className="w-4 h-4 shrink-0 text-[#F3D88B]" />
+                          ) : (
+                            <ChevronRight className="w-4 h-4 shrink-0 text-[#8BB7A7]" />
+                          ))}
+                      </button>
+
+                      {administrasiMenuOpen && !sidebarCollapsed && (
+                        <div className="ml-4 pl-3 border-l border-[#1C5E4A] space-y-1">
                           <button
                             type="button"
                             onClick={() => {
@@ -569,182 +752,166 @@ export function DashboardWorkspace() {
                               setAdministrasiSubmenu('surat_menyurat');
                               setAdministrasiSecondSubmenu(null);
                               setSuratKeluarCategory('semua');
-                              setSuratMenyuratOpen((prev) => !prev);
+                              setMobileMenuOpen(false);
                             }}
-                            className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer text-left ${
+                            className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer text-left border ${
                               activeTab === 'administrasi' &&
                               administrasiSubmenu === 'surat_menyurat' &&
                               !administrasiSecondSubmenu
-                                ? 'bg-sky-400 text-slate-950 font-semibold'
-                                : activeTab === 'administrasi' && administrasiSubmenu === 'surat_menyurat'
-                                ? 'bg-white/10 text-sky-200'
-                                : 'text-[#C6DDD4] hover:bg-white/10 hover:text-[#FAF8F2]'
+                                ? 'bg-[#125C46] text-[#F3D88B] border-[#2C7B63] font-semibold'
+                                : 'text-[#C6DDD4] hover:bg-white/10 hover:text-[#FAF8F2] border-transparent'
                             }`}
                           >
-                            <span className="flex items-center gap-2 min-w-0">
-                              <span
-                                className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 ${
-                                  activeTab === 'administrasi' &&
-                                  administrasiSubmenu === 'surat_menyurat' &&
-                                  !administrasiSecondSubmenu
-                                    ? 'bg-slate-950/15 text-slate-950'
-                                    : 'bg-sky-500/20 text-sky-300'
-                                }`}
-                              >
-                                <Mail className="w-3 h-3" />
-                              </span>
-                              <span className="truncate">Surat Menyurat</span>
+                            <span
+                              className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 ${
+                                activeTab === 'administrasi' &&
+                                administrasiSubmenu === 'surat_menyurat' &&
+                                !administrasiSecondSubmenu
+                                  ? 'bg-[#D4A74A] text-[#062C21]'
+                                  : 'bg-sky-500/20 text-sky-300'
+                              }`}
+                            >
+                              <Mail className="w-3 h-3" />
                             </span>
-                            {suratMenyuratOpen ? (
-                              <ChevronDown className="w-3.5 h-3.5 shrink-0 text-sky-300" />
-                            ) : (
-                              <ChevronRight className="w-3.5 h-3.5 shrink-0 text-[#8BB7A7]" />
-                            )}
+                            <span className="truncate">Portal Surat</span>
                           </button>
 
-                          {suratMenyuratOpen && (
-                            <div className="ml-3 pl-2.5 border-l border-[#1C5E4A] space-y-1">
-                              {/* Submenu Kedua: Surat Keluar */}
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setActiveTab('administrasi');
-                                  setAdministrasiSubmenu('surat_menyurat');
-                                  setAdministrasiSecondSubmenu('surat_keluar');
-                                  setSuratKeluarCategory('semua');
-                                  setSuratKeluarOpen((prev) => !prev);
-                                }}
-                                className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer text-left ${
-                                  activeTab === 'administrasi' &&
-                                  administrasiSecondSubmenu === 'surat_keluar' &&
-                                  suratKeluarCategory === 'semua'
-                                    ? 'bg-amber-400 text-slate-950 font-semibold'
-                                    : activeTab === 'administrasi' &&
-                                      administrasiSecondSubmenu === 'surat_keluar'
-                                    ? 'bg-white/10 text-amber-200'
-                                    : 'text-[#C6DDD4] hover:bg-white/10 hover:text-[#FAF8F2]'
-                                }`}
-                              >
-                                <span className="flex items-center gap-1.5 min-w-0">
-                                  <span
-                                    className={`w-4 h-4 rounded flex items-center justify-center shrink-0 ${
-                                      activeTab === 'administrasi' &&
-                                      administrasiSecondSubmenu === 'surat_keluar' &&
-                                      suratKeluarCategory === 'semua'
-                                        ? 'bg-slate-950/15 text-slate-950'
-                                        : 'bg-amber-500/20 text-amber-300'
-                                    }`}
-                                  >
-                                    <Send className="w-2.5 h-2.5" />
-                                  </span>
-                                  <span className="truncate">Surat Keluar</span>
-                                </span>
-                                {suratKeluarOpen ? (
-                                  <ChevronDown className="w-3 h-3 shrink-0" />
-                                ) : (
-                                  <ChevronRight className="w-3 h-3 shrink-0" />
-                                )}
-                              </button>
-
-                              {suratKeluarOpen && (
-                                <div className="ml-2.5 pl-2 border-l border-[#1C5E4A] flex flex-col gap-0.5">
-                                  {SURAT_KELUAR_CATEGORIES.map((cat) => {
-                                    const CatIcon = cat.icon;
-                                    const catActive =
-                                      activeTab === 'administrasi' &&
-                                      administrasiSecondSubmenu === 'surat_keluar' &&
-                                      suratKeluarCategory === cat.id;
-                                    const catColor = SURAT_CATEGORY_SIDEBAR_COLORS[cat.id] || {
-                                      iconIdleClass: 'bg-slate-500/20 text-slate-300',
-                                      activeClass: 'bg-amber-400 text-slate-950 font-semibold',
-                                    };
-                                    return (
-                                      <button
-                                        key={cat.id}
-                                        type="button"
-                                        onClick={() => {
-                                          setActiveTab('administrasi');
-                                          setAdministrasiSubmenu('surat_menyurat');
-                                          setAdministrasiSecondSubmenu('surat_keluar');
-                                          setSuratKeluarCategory(cat.id);
-                                          setMobileMenuOpen(false);
-                                        }}
-                                        className={`w-full flex items-center gap-1.5 text-left px-2 py-1.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
-                                          catActive
-                                            ? catColor.activeClass
-                                            : 'text-[#C6DDD4] hover:bg-white/10 hover:text-[#FAF8F2]'
-                                        }`}
-                                      >
-                                        <span
-                                          className={`w-4 h-4 rounded flex items-center justify-center shrink-0 ${
-                                            catActive
-                                              ? 'bg-slate-950/15 text-slate-950'
-                                              : catColor.iconIdleClass
-                                          }`}
-                                        >
-                                          <CatIcon className="w-2.5 h-2.5" />
-                                        </span>
-                                        <span className="truncate">{cat.label}</span>
-                                      </button>
-                                    );
-                                  })}
-                                </div>
-                              )}
-                            </div>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveTab('administrasi');
+                              setAdministrasiSubmenu('surat_menyurat');
+                              setAdministrasiSecondSubmenu('surat_keluar');
+                              setSuratKeluarCategory('semua');
+                              setMobileMenuOpen(false);
+                            }}
+                            className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer text-left border ${
+                              activeTab === 'administrasi' &&
+                              administrasiSecondSubmenu === 'surat_keluar'
+                                ? 'bg-[#125C46] text-[#F3D88B] border-[#2C7B63] font-semibold'
+                                : 'text-[#C6DDD4] hover:bg-white/10 hover:text-[#FAF8F2] border-transparent'
+                            }`}
+                          >
+                            <span
+                              className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 ${
+                                activeTab === 'administrasi' &&
+                                administrasiSecondSubmenu === 'surat_keluar'
+                                  ? 'bg-[#D4A74A] text-[#062C21]'
+                                  : 'bg-amber-500/20 text-amber-300'
+                              }`}
+                            >
+                              <Send className="w-3 h-3" />
+                            </span>
+                            <span className="truncate">Buku Surat Keluar</span>
+                          </button>
                         </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              }
+                      )}
+                    </div>
+                  );
+                }
 
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    setActiveTab(item.id);
-                    setKeuanganMenuOpen(false);
-                    setAdministrasiMenuOpen(false);
-                    setMobileMenuOpen(false);
-                  }}
-                  className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer whitespace-nowrap border ${
-                    active
-                      ? 'bg-[#0F533F] text-[#FAF8F2] border-[#2A7860] shadow-xs'
-                      : 'text-[#C6DDD4] hover:bg-white/10 hover:text-[#FAF8F2] border-transparent'
-                  }`}
-                >
-                  <span className="flex items-center gap-2.5 min-w-0">
-                    <span
-                      className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 transition-colors ${
-                        active ? item.iconActiveClass : item.iconIdleClass
-                      }`}
-                    >
-                      <Icon className="w-3.5 h-3.5" />
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    title={item.label}
+                    onClick={() => {
+                      setActiveTab(item.id);
+                      setKeuanganMenuOpen(false);
+                      setAdministrasiMenuOpen(false);
+                      setMobileMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer whitespace-nowrap border relative ${
+                      sidebarCollapsed ? 'lg:justify-center lg:px-2' : ''
+                    } ${
+                      active
+                        ? 'bg-[#0F533F] text-[#FAF8F2] border-[#2A7860] shadow-xs'
+                        : 'text-[#C6DDD4] hover:bg-white/10 hover:text-[#FAF8F2] border-transparent'
+                    }`}
+                  >
+                    {active && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-[#D4A74A]"
+                      />
+                    )}
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 transition-colors ${
+                          active ? 'bg-[#D4A74A] text-[#062C21]' : item.iconIdleClass
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5" />
+                      </span>
+                      {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
                     </span>
-                    <span className="truncate">{item.label}</span>
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+
+                    {typeof item.badgeCount === 'number' && item.badgeCount > 0 && (
+                      <span
+                        className={`font-mono text-[10px] font-bold px-1.5 py-0.5 rounded-md tabular-nums ${
+                          sidebarCollapsed
+                            ? 'lg:absolute lg:top-1 lg:right-1 lg:px-1 lg:py-0'
+                            : ''
+                        } ${
+                          item.id === 'admin'
+                            ? 'bg-amber-400 text-[#062C21]'
+                            : 'bg-rose-500 text-white'
+                        }`}
+                      >
+                        {item.badgeCount > 99 ? '99+' : item.badgeCount}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
         </nav>
 
-        <div className="p-4 border-t border-[#165341] bg-[#04231A]/70 space-y-3">
-          <div className="min-w-0">
-            <p className="text-sm font-semibold text-[#FAF8F2] truncate">{profile?.displayName}</p>
-            <p className="text-xs text-[#A8C6BB] truncate">
-              {profile?.role === 'admin' ? 'Administrator Madrasah' : portalLabel} · {profile?.email}
-            </p>
-          </div>
+        <div
+          className={`p-4 border-t border-[#165341] bg-[#04231A]/70 space-y-3 ${
+            sidebarCollapsed ? 'lg:p-3' : ''
+          }`}
+        >
+          {!sidebarCollapsed && (
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-[#FAF8F2] truncate">{profile?.displayName}</p>
+              <p className="text-xs text-[#A8C6BB] truncate font-mono tabular-nums">
+                {profile?.role === 'admin' ? 'Administrator Madrasah' : portalLabel} ·{' '}
+                {isNisnStudentSession
+                  ? `NISN ${extractNisnFromAuthEmail(profile?.email)}`
+                  : profile?.email}
+              </p>
+            </div>
+          )}
+          {isNisnStudentSession && (
+            <button
+              type="button"
+              onClick={() => {
+                setPwFeedback(null);
+                setOldPwInput('');
+                setNewPwInput('');
+                setChangePwModalOpen(true);
+              }}
+              title="Ubah Password"
+              className={`w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-[#2C6B57] bg-[#0F4938] text-[#F3D88B] text-xs font-medium hover:bg-[#145C46] transition-colors cursor-pointer ${
+                sidebarCollapsed ? 'lg:px-2' : ''
+              }`}
+            >
+              <KeyRound className="w-3.5 h-3.5 shrink-0" />
+              {!sidebarCollapsed && <span>Ubah Password</span>}
+            </button>
+          )}
           <button
             type="button"
             onClick={signOut}
-            className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-[#23614E] bg-[#0A3A2B] text-[#E6F1EC] text-xs font-medium hover:bg-[#104A39] transition-colors cursor-pointer"
+            title="Keluar Akun"
+            className={`w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-lg border border-[#23614E] bg-[#0A3A2B] text-[#E6F1EC] text-xs font-medium hover:bg-[#104A39] transition-colors cursor-pointer ${
+              sidebarCollapsed ? 'lg:px-2' : ''
+            }`}
           >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>Keluar Akun</span>
+            <LogOut className="w-3.5 h-3.5 shrink-0" />
+            {!sidebarCollapsed && <span>Keluar Akun</span>}
           </button>
         </div>
       </aside>
@@ -771,29 +938,24 @@ export function DashboardWorkspace() {
 
           <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
             <PWAInstallButton compact />
+
             {isAdminAccount && (
-              <div className="hidden md:inline-flex items-center gap-1 p-1 bg-[#E9E6DC] rounded-lg border border-[#D8D3C6]">
-                {(
-                  [
-                    ['guru', 'Guru'],
-                    ['siswa', 'Siswa'],
-                    ['orangtua', 'Orang Tua'],
-                    ['admin', 'Admin'],
-                  ] as const
-                ).map(([mode, label]) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    onClick={() => handleModeChange(mode)}
-                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                      previewMode === mode
-                        ? 'bg-[#064E3B] text-[#FAF8F2]'
-                        : 'text-slate-700 hover:text-slate-950'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#D4CFC2] bg-[#FCFBF8]">
+                <Eye className="w-3.5 h-3.5 text-[#064E3B] shrink-0 hidden sm:block" />
+                <label htmlFor="admin-portal-preview" className="text-[11px] font-medium text-slate-500 hidden sm:inline whitespace-nowrap">
+                  Pratinjau:
+                </label>
+                <select
+                  id="admin-portal-preview"
+                  value={previewMode}
+                  onChange={(e) => handleModeChange(e.target.value as PortalPreviewMode)}
+                  className="bg-transparent text-xs font-semibold text-slate-900 focus:outline-none cursor-pointer pr-1"
+                >
+                  <option value="admin">Admin</option>
+                  <option value="guru">Guru</option>
+                  <option value="siswa">Siswa</option>
+                  <option value="orangtua">Orang Tua</option>
+                </select>
               </div>
             )}
 
@@ -805,37 +967,7 @@ export function DashboardWorkspace() {
           </div>
         </header>
 
-        {/* Mobile Role Switcher for Admin */}
-        {isAdminAccount && (
-          <div className="md:hidden px-4 py-2.5 bg-[#FAF9F5] border-b border-[#DDD9CE] flex items-center justify-between gap-2 overflow-x-auto">
-            <span className="text-xs font-medium text-slate-600 whitespace-nowrap">Mode Portal:</span>
-            <div className="inline-flex items-center gap-1 p-1 bg-[#E9E6DC] rounded-lg border border-[#D8D3C6]">
-              {(
-                [
-                  ['guru', 'Guru'],
-                  ['siswa', 'Siswa'],
-                  ['orangtua', 'Orang Tua'],
-                  ['admin', 'Admin'],
-                ] as const
-              ).map(([mode, label]) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => handleModeChange(mode)}
-                  className={`px-2.5 py-1 text-xs font-medium rounded-md whitespace-nowrap cursor-pointer ${
-                    previewMode === mode
-                      ? 'bg-[#064E3B] text-[#FAF8F2]'
-                      : 'text-slate-700'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1200px] w-full mx-auto">
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1240px] w-full mx-auto">
           {loading ? (
             <div className="space-y-4">
               <div className="h-24 w-full bg-[#E5E2D7] rounded-xl animate-pulse" />
@@ -848,13 +980,22 @@ export function DashboardWorkspace() {
             </div>
           ) : (
             <>
-              {activeTab === 'overview' &&
+              {(activeTab === 'overview' || activeTab === 'buku_nilai' || activeTab === 'kedisiplinan') &&
                 (effectiveRole === 'siswa' || effectiveRole === 'orangtua') && (
                   <StudentParentPortalView
                     mode={effectiveRole}
                     students={students}
                     attendance={attendance}
                     announcements={announcements}
+                    grades={grades}
+                    studentViolations={studentViolations}
+                    initialTab={
+                      activeTab === 'buku_nilai'
+                        ? 'grades'
+                        : activeTab === 'kedisiplinan'
+                        ? 'violations'
+                        : 'overview'
+                    }
                   />
                 )}
 
@@ -863,12 +1004,27 @@ export function DashboardWorkspace() {
                   madrasahIdentity={madrasahIdentity}
                   classesCount={classes.length}
                   studentsCount={students.length}
+                  teachers={teachers}
+                  financeTransactions={financeTransactions}
+                  outgoingMails={outgoingMails}
                   attendanceReportLinksCount={attendanceReportLinks.length}
                   announcements={announcements}
                   isAdmin={isAdminAccount}
                   seeding={seeding}
                   onSeed={handleQuickSeed}
                   onNavigate={setActiveTab}
+                  onOpenKeuanganSubmenu={(sub) => {
+                    setActiveTab('keuangan');
+                    setKeuanganSubmenu(sub);
+                    setKeuanganMenuOpen(true);
+                  }}
+                  onOpenSuratKeluar={() => {
+                    setActiveTab('administrasi');
+                    setAdministrasiSubmenu('surat_menyurat');
+                    setAdministrasiSecondSubmenu('surat_keluar');
+                    setSuratKeluarCategory('semua');
+                    setAdministrasiMenuOpen(true);
+                  }}
                 />
               )}
 
@@ -903,13 +1059,37 @@ export function DashboardWorkspace() {
                 />
               )}
 
+              {activeTab === 'ujian_lms' && (
+                <LmsExamView
+                  exams={lmsExams}
+                  submissions={lmsSubmissions}
+                  classes={classes}
+                  students={students}
+                />
+              )}
 
+              {activeTab === 'buku_nilai' && canTeach && (
+                <AcademicGradesManagementView
+                  classes={classes}
+                  students={students}
+                  grades={grades}
+                />
+              )}
+
+              {activeTab === 'kedisiplinan' && canTeach && (
+                <StudentDisciplineManagementView
+                  classes={classes}
+                  students={students}
+                  violations={studentViolations}
+                />
+              )}
 
               {activeTab === 'keuangan' && canTeach && (
                 <FinanceManagementView
                   transactions={financeTransactions}
                   erkamPlans={erkamPlans}
                   physicalProofs={physicalProofs}
+                  physicalProofTypes={physicalProofTypes}
                   teachers={teachers}
                   publicProfiles={publicProfiles}
                   madrasahName={madrasahIdentity?.namaMadrasah}
@@ -931,7 +1111,6 @@ export function DashboardWorkspace() {
                     setAdministrasiSubmenu(sub);
                     if (sub === 'surat_menyurat') {
                       setAdministrasiMenuOpen(true);
-                      setSuratMenyuratOpen(true);
                     }
                   }}
                   activeSecondSubmenu={administrasiSecondSubmenu}
@@ -939,8 +1118,6 @@ export function DashboardWorkspace() {
                     setAdministrasiSecondSubmenu(sub2);
                     if (sub2 === 'surat_keluar') {
                       setAdministrasiMenuOpen(true);
-                      setSuratMenyuratOpen(true);
-                      setSuratKeluarOpen(true);
                     }
                   }}
                   selectedCategory={suratKeluarCategory}
@@ -985,6 +1162,91 @@ export function DashboardWorkspace() {
         onDismiss={dismissToast}
         onOpenCenter={() => setActiveTab('notifikasi')}
       />
+
+      {changePwModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setChangePwModalOpen(false)}
+        >
+          <div
+            className="bg-[#FAF9F5] border border-[#DDD9CE] rounded-2xl max-w-md w-full overflow-hidden shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bg-[#062C21] text-[#FAF8F2] px-6 py-4 flex items-center justify-between border-b border-[#144D3C]">
+              <div className="flex items-center gap-2.5">
+                <KeyRound className="w-5 h-5 text-[#F3D88B]" />
+                <h2 className="font-display text-base font-bold">Ubah Password Siswa</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setChangePwModalOpen(false)}
+                className="p-1.5 rounded-lg text-[#C6DDD4] hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitChangePassword} className="p-6 space-y-4">
+              {pwFeedback && (
+                <div
+                  className={`p-3 rounded-xl border text-xs ${
+                    pwFeedback.type === 'success'
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                      : 'bg-red-50 border-red-200 text-red-800'
+                  }`}
+                >
+                  {pwFeedback.text}
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Password Saat Ini
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={oldPwInput}
+                  onChange={(e) => setOldPwInput(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-sm text-slate-900"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  Password Baru (Minimal 6 karakter)
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  maxLength={32}
+                  value={newPwInput}
+                  onChange={(e) => setNewPwInput(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-sm text-slate-900"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setChangePwModalOpen(false)}
+                  className="px-4 py-2 rounded-lg border border-[#D4CFC2] bg-white text-xs font-medium text-slate-700 cursor-pointer"
+                >
+                  Tutup
+                </button>
+                <button
+                  type="submit"
+                  disabled={changingPw}
+                  className="px-4 py-2 rounded-lg bg-[#064E3B] text-white text-xs font-semibold hover:bg-[#04392B] cursor-pointer disabled:opacity-50"
+                >
+                  {changingPw ? 'Menyimpan...' : 'Simpan Password Baru'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -993,25 +1255,64 @@ function TeacherOverview({
   madrasahIdentity,
   classesCount,
   studentsCount,
+  teachers,
+  financeTransactions,
+  outgoingMails,
   attendanceReportLinksCount,
   announcements,
   isAdmin,
   seeding,
   onSeed,
   onNavigate,
+  onOpenKeuanganSubmenu,
+  onOpenSuratKeluar,
 }: {
   madrasahIdentity: MadrasahIdentity | null;
   classesCount: number;
   studentsCount: number;
+  teachers: TeacherRecord[];
+  financeTransactions: FinanceTransactionRecord[];
+  outgoingMails: OutgoingMailRecord[];
   attendanceReportLinksCount: number;
   announcements: ReturnType<typeof useSchoolData>['announcements'];
   isAdmin: boolean;
   seeding: boolean;
   onSeed: () => void;
   onNavigate: (tab: NavTab) => void;
+  onOpenKeuanganSubmenu: (sub: KeuanganSubmenu) => void;
+  onOpenSuratKeluar: () => void;
 }) {
+  const activeTeachersCount = useMemo(
+    () => teachers.filter((t) => t.isActive).length,
+    [teachers]
+  );
+
+  const bosSummary = useMemo(() => {
+    let masuk = 0;
+    let keluar = 0;
+    for (const tx of financeTransactions) {
+      if (tx.transactionType === 'Masuk') masuk += tx.amount || 0;
+      else if (tx.transactionType === 'Keluar') keluar += tx.amount || 0;
+    }
+    return {
+      masuk,
+      keluar,
+      saldo: masuk - keluar,
+    };
+  }, [financeTransactions]);
+
+  const currentMonthPrefix = useMemo(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  }, []);
+
+  const mailsThisMonthCount = useMemo(
+    () => outgoingMails.filter((m) => (m.letterDate || '').startsWith(currentMonthPrefix)).length,
+    [outgoingMails, currentMonthPrefix]
+  );
+
+  const recentAnnouncements = useMemo(() => announcements.slice(0, 3), [announcements]);
   const absensiUrl = (madrasahIdentity?.absensiReportUrl || '').trim();
-  const hasAnyAttendanceLink = attendanceReportLinksCount > 0 || Boolean(absensiUrl);
 
   return (
     <div className="space-y-6">
@@ -1035,7 +1336,7 @@ function TeacherOverview({
             <p className="text-xs sm:text-sm text-[#C6DDD4] mt-1">
               {madrasahIdentity
                 ? `NSM ${madrasahIdentity.nsm} · NPSN ${madrasahIdentity.npsn} · Kepala Madrasah: ${madrasahIdentity.namaKepalaMadrasah}`
-                : 'Pantau perkembangan data siswa kelas I–VI, pratinjau laporan absensi, dan pengumuman aktif secara terpadu.'}
+                : 'Pantau perkembangan data siswa kelas I–VI, keuangan BOS, agenda surat, dan pengumuman aktif secara terpadu.'}
             </p>
           </div>
         </div>
@@ -1062,7 +1363,14 @@ function TeacherOverview({
       {madrasahIdentity ? (
         <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <p className="text-xs text-slate-600 truncate">
-            Berdiri Tahun <span className="font-mono font-semibold text-slate-900 tabular-nums">{madrasahIdentity.tahunBerdiri}</span> · {madrasahIdentity.alamat}
+            Berdiri Tahun <span className="font-mono font-semibold text-slate-900 tabular-nums">{madrasahIdentity.tahunBerdiri}</span> · {madrasahIdentity.alamat} · Laporan Absensi:{' '}
+            <span className="font-semibold text-[#064E3B]">
+              {attendanceReportLinksCount > 0
+                ? `${attendanceReportLinksCount} Rombel Terhubung`
+                : absensiUrl
+                ? 'Terhubung'
+                : 'Belum Diatur'}
+            </span>
           </p>
           <div className="flex flex-wrap items-center gap-4 shrink-0">
             <button
@@ -1119,87 +1427,232 @@ function TeacherOverview({
         </div>
       )}
 
-      {/* 4-Column KPI Strip */}
+      {/* Harmonized 4-Column Executive KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-gradient-to-br from-emerald-900 via-emerald-950 to-[#04231A] border border-emerald-700/50 rounded-2xl p-5 text-white shadow-md relative overflow-hidden">
-          <div className="absolute top-0 right-0 w-24 h-24 bg-emerald-500/10 rounded-full blur-xl pointer-events-none"></div>
-          <p className="text-xs font-semibold text-emerald-200 uppercase tracking-wider">Total Siswa</p>
-          <p className="font-mono text-2xl sm:text-3xl font-extrabold text-[#F3D88B] tabular-nums mt-2">
-            {studentsCount} <span className="text-sm font-sans font-medium text-emerald-100">Siswa</span>
+        <button
+          type="button"
+          onClick={() => onNavigate('data_siswa')}
+          className="text-left bg-[#FCFBF8] border border-[#DDD9CE] hover:border-[#064E3B]/40 rounded-xl p-5 transition-colors cursor-pointer"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-600">Siswa &amp; Rombel</span>
+            <span className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 text-[#064E3B] flex items-center justify-center shrink-0">
+              <Users className="w-4 h-4" />
+            </span>
+          </div>
+          <p className="font-mono text-2xl font-bold text-slate-900 tabular-nums mt-2.5">
+            {studentsCount} <span className="text-xs font-sans font-medium text-slate-500">Siswa</span>
           </p>
-          <p className="text-xs text-emerald-300/80 mt-1">Peserta didik terdaftar</p>
-        </div>
+          <p className="text-xs text-slate-500 mt-1">{classesCount} Rombongan Belajar (I–VI)</p>
+        </button>
 
-        <div className="bg-gradient-to-br from-teal-800 via-teal-950 to-[#042018] border border-teal-600/50 rounded-2xl p-5 text-white shadow-md relative overflow-hidden">
-          <div className="absolute top-0 right-0 w-24 h-24 bg-teal-500/10 rounded-full blur-xl pointer-events-none"></div>
-          <p className="text-xs font-semibold text-teal-200 uppercase tracking-wider">Rombongan Belajar</p>
-          <p className="font-mono text-2xl sm:text-3xl font-extrabold text-teal-300 tabular-nums mt-2">
-            {classesCount} <span className="text-sm font-sans font-medium text-teal-100">Kelas</span>
+        <button
+          type="button"
+          onClick={() => (isAdmin ? onNavigate('guru') : onNavigate('identitas'))}
+          className="text-left bg-[#FCFBF8] border border-[#DDD9CE] hover:border-[#064E3B]/40 rounded-xl p-5 transition-colors cursor-pointer"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-600">Guru &amp; Tendik Aktif</span>
+            <span className="w-8 h-8 rounded-lg bg-violet-50 border border-violet-200/70 text-violet-700 flex items-center justify-center shrink-0">
+              <GraduationCap className="w-4 h-4" />
+            </span>
+          </div>
+          <p className="font-mono text-2xl font-bold text-slate-900 tabular-nums mt-2.5">
+            {activeTeachersCount} <span className="text-xs font-sans font-medium text-slate-500">Orang</span>
           </p>
-          <p className="text-xs text-teal-300/80 mt-1">Kelas I sampai Kelas VI</p>
-        </div>
+          <p className="text-xs text-slate-500 mt-1">{teachers.length} total tercatat di direktori</p>
+        </button>
 
-        <div className="bg-gradient-to-br from-cyan-800 via-cyan-950 to-[#041E28] border border-cyan-600/50 rounded-2xl p-5 text-white shadow-md relative overflow-hidden">
-          <div className="absolute top-0 right-0 w-24 h-24 bg-cyan-500/10 rounded-full blur-xl pointer-events-none"></div>
-          <p className="text-xs font-semibold text-cyan-200 uppercase tracking-wider">Laporan Absensi</p>
-          <p className="font-display text-xl sm:text-2xl font-extrabold text-cyan-300 mt-2 truncate">
-            {attendanceReportLinksCount > 0
-              ? `${attendanceReportLinksCount} Rombel`
-              : absensiUrl
-              ? 'Terhubung'
-              : 'Belum Diatur'}
+        <button
+          type="button"
+          onClick={() => onOpenKeuanganSubmenu('bos_madrasah')}
+          className="text-left bg-[#FCFBF8] border border-[#DDD9CE] hover:border-[#064E3B]/40 rounded-xl p-5 transition-colors cursor-pointer"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-600">Saldo Kas BOS</span>
+            <span className="w-8 h-8 rounded-lg bg-amber-50 border border-amber-200/70 text-amber-700 flex items-center justify-center shrink-0">
+              <Wallet className="w-4 h-4" />
+            </span>
+          </div>
+          <p
+            className={`font-mono text-xl sm:text-2xl font-bold tabular-nums mt-2.5 truncate ${
+              bosSummary.saldo >= 0 ? 'text-[#064E3B]' : 'text-red-700'
+            }`}
+          >
+            {formatRupiah(bosSummary.saldo)}
           </p>
-          <p className="text-xs text-cyan-300/80 mt-1 truncate">
-            {attendanceReportLinksCount > 0
-              ? 'Link per kelas & rombel'
-              : 'Link laporan eksternal'}
+          <p className="text-xs text-slate-500 mt-1">
+            {financeTransactions.length} transaksi tercatat
           </p>
-        </div>
+        </button>
 
-        <div className="bg-gradient-to-br from-indigo-900 via-blue-950 to-[#091528] border border-indigo-700/50 rounded-2xl p-5 text-white shadow-md relative overflow-hidden">
-          <div className="absolute top-0 right-0 w-24 h-24 bg-indigo-500/10 rounded-full blur-xl pointer-events-none"></div>
-          <p className="text-xs font-semibold text-indigo-200 uppercase tracking-wider">Pengumuman Aktif</p>
-          <p className="font-mono text-2xl sm:text-3xl font-extrabold text-indigo-300 tabular-nums mt-2">
-            {announcements.length}
+        <button
+          type="button"
+          onClick={onOpenSuratKeluar}
+          className="text-left bg-[#FCFBF8] border border-[#DDD9CE] hover:border-[#064E3B]/40 rounded-xl p-5 transition-colors cursor-pointer"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-600">Agenda Surat Keluar</span>
+            <span className="w-8 h-8 rounded-lg bg-sky-50 border border-sky-200/70 text-sky-700 flex items-center justify-center shrink-0">
+              <Mail className="w-4 h-4" />
+            </span>
+          </div>
+          <p className="font-mono text-2xl font-bold text-slate-900 tabular-nums mt-2.5">
+            {outgoingMails.length} <span className="text-xs font-sans font-medium text-slate-500">Surat</span>
           </p>
-          <p className="text-xs text-indigo-300/80 mt-1">Agenda &amp; info kegiatan</p>
-        </div>
+          <p className="text-xs text-slate-500 mt-1">
+            {mailsThisMonthCount} diterbitkan bulan ini
+          </p>
+        </button>
       </div>
 
-      {/* Keuangan & ERKAM Summary Card */}
+      {/* Akses Cepat Akademik: Buku Nilai & Buku Kedisiplinan */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <button
+          type="button"
+          onClick={() => onNavigate('buku_nilai')}
+          className="flex items-center justify-between p-4 bg-[#FCFBF8] border border-[#DDD9CE] hover:border-amber-500/50 rounded-xl transition-all text-left group cursor-pointer"
+        >
+          <div className="flex items-center gap-3.5">
+            <div className="w-10 h-10 rounded-lg bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+              <Award className="w-5 h-5" />
+            </div>
+            <div>
+              <p className="text-sm font-bold text-slate-900 group-hover:text-amber-800 transition-colors">
+                Buku Nilai &amp; Asesmen
+              </p>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Kelola nilai UH, STS/UTS, SAS/UAS, tugas, &amp; input cepat 1 kelas
+              </p>
+            </div>
+          </div>
+          <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-amber-700 group-hover:translate-x-0.5 transition-all shrink-0 ml-2" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('kedisiplinan')}
+          className="flex items-center justify-between p-4 bg-[#FCFBF8] border border-[#DDD9CE] hover:border-rose-500/50 rounded-xl transition-all text-left group cursor-pointer"
+        >
+          <div className="flex items-center gap-3.5">
+            <div className="w-10 h-10 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+              <ShieldAlert className="w-5 h-5" />
+            </div>
+            <div>
+              <p className="text-sm font-bold text-slate-900 group-hover:text-rose-800 transition-colors">
+                Buku Kedisiplinan &amp; BK
+              </p>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Pencatatan pelanggaran tata tertib, akumulasi poin 1 tahun, &amp; sanksi
+              </p>
+            </div>
+          </div>
+          <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-rose-700 group-hover:translate-x-0.5 transition-all shrink-0 ml-2" />
+        </button>
+      </div>
+
+      {/* 2-Column Executive Summary: Keuangan BOS & Pengumuman Terbaru */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-12 bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl overflow-hidden flex flex-col">
+        <div className="lg:col-span-6 bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl overflow-hidden flex flex-col">
           <div className="px-5 py-4 border-b border-[#EAE6DB] bg-[#F5F3EC] flex items-center justify-between">
-            <h2 className="text-base font-semibold text-slate-900">Keuangan &amp; ERKAM Madrasah</h2>
+            <h2 className="text-base font-semibold text-slate-900">Ringkasan Keuangan &amp; BOS</h2>
             <button
               type="button"
               onClick={() => onNavigate('keuangan')}
-              className="text-xs font-semibold text-[#064E3B] hover:text-emerald-950 cursor-pointer"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-[#064E3B] hover:text-emerald-950 cursor-pointer"
             >
-              Kelola Keuangan
+              <span>Kelola Keuangan</span>
+              <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
-          <div className="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="space-y-2 max-w-2xl">
-              <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-[#E4EFE9] text-[#064E3B] text-xs font-semibold">
-                <Wallet className="w-3.5 h-3.5" />
-                <span>Pengelolaan Dana BOS &amp; Bukti Fisik</span>
+          <div className="p-5 flex-1 flex flex-col justify-between gap-4">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="p-3.5 rounded-lg bg-[#FAF8F2] border border-[#EAE6DB]">
+                <p className="text-xs text-slate-500">Total Penerimaan BOS</p>
+                <p className="font-mono text-base font-bold text-[#064E3B] tabular-nums mt-1">
+                  {formatRupiah(bosSummary.masuk)}
+                </p>
               </div>
-              <p className="text-sm text-slate-700 leading-relaxed">
-                Kelola perencanaan anggaran ERKAM, pencatatan BOS Madrasah, cetak kwitansi, serta bukti fisik daftar penerima honor secara transparan dan terstruktur.
-              </p>
+              <div className="p-3.5 rounded-lg bg-[#FAF8F2] border border-[#EAE6DB]">
+                <p className="text-xs text-slate-500">Total Belanja BOS</p>
+                <p className="font-mono text-base font-bold text-amber-700 tabular-nums mt-1">
+                  {formatRupiah(bosSummary.keluar)}
+                </p>
+              </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#EAE6DB]">
               <button
                 type="button"
-                onClick={() => onNavigate('keuangan')}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#064E3B] text-[#FAF8F2] text-xs font-semibold hover:bg-[#04392B] transition-colors cursor-pointer"
+                onClick={() => onOpenKeuanganSubmenu('erkam')}
+                className="px-3 py-1.5 rounded-lg border border-[#D4CFC2] bg-white text-xs font-semibold text-slate-700 hover:bg-[#F5F3EC] cursor-pointer"
               >
-                <Wallet className="w-4 h-4 text-lime-300" />
-                <span>Buka Menu Keuangan Madrasah</span>
+                ERKAM
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenKeuanganSubmenu('bos_madrasah')}
+                className="px-3 py-1.5 rounded-lg border border-[#D4CFC2] bg-white text-xs font-semibold text-slate-700 hover:bg-[#F5F3EC] cursor-pointer"
+              >
+                Buku Kas BOS
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenKeuanganSubmenu('cetak_kwitansi')}
+                className="px-3 py-1.5 rounded-lg border border-[#D4CFC2] bg-white text-xs font-semibold text-slate-700 hover:bg-[#F5F3EC] cursor-pointer"
+              >
+                Cetak Kwitansi
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenKeuanganSubmenu('bukti_fisik')}
+                className="px-3 py-1.5 rounded-lg border border-[#D4CFC2] bg-white text-xs font-semibold text-slate-700 hover:bg-[#F5F3EC] cursor-pointer"
+              >
+                Bukti Fisik
               </button>
             </div>
+          </div>
+        </div>
+
+        <div className="lg:col-span-6 bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl overflow-hidden flex flex-col">
+          <div className="px-5 py-4 border-b border-[#EAE6DB] bg-[#F5F3EC] flex items-center justify-between">
+            <h2 className="text-base font-semibold text-slate-900">
+              Pengumuman &amp; Agenda Terbaru ({announcements.length})
+            </h2>
+            <button
+              type="button"
+              onClick={() => onNavigate('pengumuman')}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-[#064E3B] hover:text-emerald-950 cursor-pointer"
+            >
+              <span>Lihat Semua</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="p-5 flex-1">
+            {recentAnnouncements.length === 0 ? (
+              <div className="h-full flex flex-col items-center justify-center text-center py-4">
+                <p className="text-sm font-medium text-slate-700">Belum ada pengumuman aktif</p>
+                <p className="text-xs text-slate-500 mt-1">
+                  Tambahkan agenda atau informasi kegiatan madrasah untuk siswa dan guru.
+                </p>
+              </div>
+            ) : (
+              <ul className="divide-y divide-[#EAE6DB]">
+                {recentAnnouncements.map((item) => (
+                  <li key={item.id} className="py-2.5 first:pt-0 last:pb-0">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-slate-900 truncate">{item.title}</p>
+                        <p className="text-xs text-slate-500 mt-0.5 line-clamp-1">{item.content}</p>
+                      </div>
+                      <span className="text-[11px] font-mono text-slate-500 whitespace-nowrap shrink-0">
+                        {item.eventDate || item.category}
+                      </span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </div>
       </div>

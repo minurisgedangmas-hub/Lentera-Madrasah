@@ -8,6 +8,7 @@ import {
   Edit3,
   FileSpreadsheet,
   GraduationCap,
+  KeyRound,
   Search,
   Trash2,
   Upload,
@@ -43,6 +44,7 @@ import {
   StudentMutationView,
   StudentPromotionView,
 } from './StudentLifecycleViews';
+import { StudentNisnAccountModal } from './StudentNisnAccountModal';
 
 export type SiswaSubmenu = 'daftar' | 'mutasi' | 'kenaikan' | 'alumni';
 
@@ -114,6 +116,10 @@ export function StudentManagementView({
 
   // Feedback banner
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  // Student NISN Login Account Modal
+  const [nisnModalOpen, setNisnModalOpen] = useState(false);
+  const [nisnModalStudent, setNisnModalStudent] = useState<StudentRecord | null>(null);
 
   useEffect(() => {
     if (!classId && classes.length > 0) {
@@ -590,6 +596,19 @@ export function StudentManagementView({
               >
                 <UserPlus className="w-4 h-4" />
                 <span>Tambah Manual</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setNisnModalStudent(null);
+                  setNisnModalOpen(true);
+                }}
+                disabled={students.length === 0}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0B3A2C] text-[#F3D88B] text-sm font-semibold shadow-md hover:bg-[#104A39] transition-all whitespace-nowrap cursor-pointer border border-[#2C6B57] disabled:opacity-50"
+              >
+                <KeyRound className="w-4 h-4" />
+                <span>Akun Login NISN</span>
               </button>
             </div>
           </div>
@@ -1287,6 +1306,13 @@ export function StudentManagementView({
                           </td>
                           <td className="px-4 py-3 whitespace-nowrap">
                             <p className="font-semibold text-slate-900">{stu.fullName}</p>
+                            <p
+                              className={`text-[11px] font-medium ${
+                                stu.studentUid ? 'text-emerald-700' : 'text-slate-400'
+                              }`}
+                            >
+                              {stu.studentUid ? 'Akun NISN Terhubung' : 'Belum Ada Akun Login'}
+                            </p>
                             {stu.entryType === 'Mutasi Masuk' && stu.previousSchool && (
                               <p className="text-[11px] text-slate-500 truncate max-w-[220px]">
                                 Pindahan dari {stu.previousSchool}
@@ -1340,6 +1366,25 @@ export function StudentManagementView({
                               <div className="inline-flex items-center gap-1">
                                 <button
                                   type="button"
+                                  onClick={() => {
+                                    setNisnModalStudent(stu);
+                                    setNisnModalOpen(true);
+                                  }}
+                                  title={
+                                    stu.studentUid
+                                      ? 'Kelola / Tautkan Ulang Akun Login NISN'
+                                      : 'Buat Akun Login NISN & Password'
+                                  }
+                                  className={`p-1.5 rounded-lg cursor-pointer ${
+                                    stu.studentUid
+                                      ? 'text-emerald-700 hover:bg-emerald-50'
+                                      : 'text-amber-700 hover:bg-amber-50'
+                                  }`}
+                                >
+                                  <KeyRound className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
                                   onClick={() => handleOpenEditForm(stu)}
                                   title="Edit biodata siswa"
                                   className="p-1.5 rounded-lg text-slate-500 hover:text-[#064E3B] hover:bg-emerald-50 cursor-pointer"
@@ -1369,6 +1414,18 @@ export function StudentManagementView({
           </div>
         </div>
       )}
+
+      <StudentNisnAccountModal
+        open={nisnModalOpen}
+        onClose={() => {
+          setNisnModalOpen(false);
+          setNisnModalStudent(null);
+        }}
+        students={students}
+        classes={classes}
+        initialStudent={nisnModalStudent}
+        madrasahName={madrasahName}
+      />
     </div>
   );
 }

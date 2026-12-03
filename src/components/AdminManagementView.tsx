@@ -1,9 +1,22 @@
 import React, { useMemo, useState } from 'react';
-import { CheckCircle2, Clock, Database, Search, Shield, UserCheck, UserPlus, Users } from 'lucide-react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Clock,
+  Database,
+  Search,
+  Shield,
+  Trash2,
+  UserCheck,
+  UserPlus,
+  Users,
+} from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import {
   approveMadrasahRegistration,
   createOrUpdateRoleInvite,
+  deleteRegisteredUser,
+  deleteRoleInvite,
   rejectMadrasahRegistration,
   seedSampleSchoolData,
   updateUserRoleByAdmin,
@@ -51,6 +64,7 @@ export function AdminManagementView({
   const [seeding, setSeeding] = useState(false);
   const [inviting, setInviting] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [errorFeedback, setErrorFeedback] = useState<string | null>(null);
   const [userSearch, setUserSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<'all' | UserRole>('all');
   const [pendingRoleDrafts, setPendingRoleDrafts] = useState<Record<string, 'orangtua' | 'guru' | 'siswa'>>({});
@@ -58,6 +72,10 @@ export function AdminManagementView({
   const [pendingSearchDrafts, setPendingSearchDrafts] = useState<Record<string, string>>({});
   const [approvingUid, setApprovingUid] = useState<string | null>(null);
   const [approvingRegId, setApprovingRegId] = useState<string | null>(null);
+  const [confirmDeleteUserUid, setConfirmDeleteUserUid] = useState<string | null>(null);
+  const [deletingUserUid, setDeletingUserUid] = useState<string | null>(null);
+  const [confirmDeleteInviteId, setConfirmDeleteInviteId] = useState<string | null>(null);
+  const [deletingInviteId, setDeletingInviteId] = useState<string | null>(null);
 
   const pendingMadrasahs = useMemo(
     () => madrasahRegistrations.filter((m) => m.status === 'pending'),
@@ -145,9 +163,14 @@ export function AdminManagementView({
     if (!firebaseUser || !profile) return;
     setSeeding(true);
     setFeedback(null);
+    setErrorFeedback(null);
     try {
       await seedSampleSchoolData(firebaseUser.uid, profile.displayName);
-      setFeedback('Data contoh kelas, siswa, nilai, absensi, dan pengumuman berhasil dimuat ke Firestore.');
+      setFeedback('Data contoh kelas, siswa, absensi, dan pengumuman berhasil dimuat ke Firestore.');
+    } catch (err) {
+      setErrorFeedback(
+        err instanceof Error ? err.message : 'Gagal memuat data contoh MI ke Firestore.'
+      );
     } finally {
       setSeeding(false);
     }
@@ -159,6 +182,7 @@ export function AdminManagementView({
     const cleanEmail = inviteEmail.trim().toLowerCase();
     setInviting(true);
     setFeedback(null);
+    setErrorFeedback(null);
     try {
       await createOrUpdateRoleInvite({
         email: cleanEmail,
@@ -191,26 +215,34 @@ export function AdminManagementView({
           ? `Peran ${inviteRole} dan tautan anak untuk ${existingUser.displayName} langsung diaktifkan.`
           : 'Undangan peran berhasil disimpan. Saat pengguna masuk dengan Google, perannya aktif otomatis.'
       );
+    } catch (err) {
+      setErrorFeedback(err instanceof Error ? err.message : 'Gagal menyimpan undangan peran.');
     } finally {
       setInviting(false);
     }
   };
 
   const handleChangeUserRole = async (user: UserProfile, newRole: UserRole) => {
-    await updateUserRoleByAdmin({
-      user,
-      role: newRole,
-      linkedStudentIds: user.linkedStudentIds || [],
-      classIds: user.classIds || [],
-      assignedSubjects: user.assignedSubjects || [],
-      allStudents: students,
-    });
-    if (newRole === 'orangtua' || newRole === 'siswa') {
-      setEditingLinkedUid(user.uid);
-      setLinkedDraftIds(user.linkedStudentIds || []);
-      setUserStudentSearch('');
+    setFeedback(null);
+    setErrorFeedback(null);
+    try {
+      await updateUserRoleByAdmin({
+        user,
+        role: newRole,
+        linkedStudentIds: user.linkedStudentIds || [],
+        classIds: user.classIds || [],
+        assignedSubjects: user.assignedSubjects || [],
+        allStudents: students,
+      });
+      if (newRole === 'orangtua' || newRole === 'siswa') {
+        setEditingLinkedUid(user.uid);
+        setLinkedDraftIds(user.linkedStudentIds || []);
+        setUserStudentSearch('');
+      }
+      setFeedback(`Peran akun ${user.displayName} diperbarui menjadi ${newRole}.`);
+    } catch (err) {
+      setErrorFeedback(err instanceof Error ? err.message : 'Gagal memperbarui peran akun.');
     }
-    setFeedback(`Peran akun ${user.displayName} diperbarui menjadi ${newRole}.`);
   };
 
   const handleSaveUserSubjects = async (user: UserProfile) => {
@@ -218,21 +250,28 @@ export function AdminManagementView({
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
-    await updateUserRoleByAdmin({
-      user,
-      role: user.role,
-      linkedStudentIds: user.linkedStudentIds || [],
-      classIds: user.classIds || [],
-      assignedSubjects: parsed,
-      allStudents: students,
-    });
-    setEditingSubjectsUid(null);
-    setFeedback(`Mata pelajaran diampu untuk ${user.displayName} diperbarui.`);
+    setFeedback(null);
+    setErrorFeedback(null);
+    try {
+      await updateUserRoleByAdmin({
+        user,
+        role: user.role,
+        linkedStudentIds: user.linkedStudentIds || [],
+        classIds: user.classIds || [],
+        assignedSubjects: parsed,
+        allStudents: students,
+      });
+      setEditingSubjectsUid(null);
+      setFeedback(`Mata pelajaran diampu untuk ${user.displayName} diperbarui.`);
+    } catch (err) {
+      setErrorFeedback(err instanceof Error ? err.message : 'Gagal menyimpan mata pelajaran.');
+    }
   };
 
   const handleSaveLinkedStudents = async (user: UserProfile, targetIds: string[]) => {
     setSavingLinkUid(user.uid);
     setFeedback(null);
+    setErrorFeedback(null);
     try {
       await updateUserRoleByAdmin({
         user,
@@ -246,6 +285,8 @@ export function AdminManagementView({
       setFeedback(
         `Akses ${user.displayName} berhasil ditautkan ke ${targetIds.length} siswa/anak.`
       );
+    } catch (err) {
+      setErrorFeedback(err instanceof Error ? err.message : 'Gagal menyimpan tautan siswa/anak.');
     } finally {
       setSavingLinkUid(null);
     }
@@ -285,6 +326,7 @@ export function AdminManagementView({
       targetRole === 'guru' ? [] : pendingStudentDrafts[user.uid] || [];
     setApprovingUid(user.uid);
     setFeedback(null);
+    setErrorFeedback(null);
     try {
       await updateUserRoleByAdmin({
         user,
@@ -299,8 +341,54 @@ export function AdminManagementView({
           ? `Akun ${user.displayName} (${user.email}) aktif sebagai Orang Tua dan terhubung ke ${targetStudentIds.length} anak.`
           : `Akun ${user.displayName} (${user.email}) berhasil diaktifkan sebagai ${targetRole}.`
       );
+    } catch (err) {
+      setErrorFeedback(err instanceof Error ? err.message : 'Gagal mengaktifkan akun pengguna.');
     } finally {
       setApprovingUid(null);
+    }
+  };
+
+  const isProtectedUser = (u: UserProfile) =>
+    u.uid === firebaseUser?.uid || u.email.trim().toLowerCase() === 'hagoyalitu@gmail.com';
+
+  const handleDeleteUser = async (user: UserProfile) => {
+    setDeletingUserUid(user.uid);
+    setFeedback(null);
+    setErrorFeedback(null);
+    try {
+      await deleteRegisteredUser({
+        user,
+        allStudents: students,
+        actorUid: firebaseUser?.uid,
+        actorEmail: firebaseUser?.email || undefined,
+      });
+      const cleanEmail = user.email.trim().toLowerCase();
+      const hasInvite = invites.some((inv) => inv.email.trim().toLowerCase() === cleanEmail);
+      setConfirmDeleteUserUid(null);
+      setFeedback(
+        hasInvite
+          ? `Akun ${user.displayName} (${user.email}) berhasil dihapus. Catatan: email ini masih terdaftar di Daftar Undangan Peran.`
+          : `Akun ${user.displayName} (${user.email}) berhasil dihapus.`
+      );
+    } catch (err) {
+      setErrorFeedback(err instanceof Error ? err.message : 'Gagal menghapus akun pengguna.');
+    } finally {
+      setDeletingUserUid(null);
+    }
+  };
+
+  const handleDeleteInvite = async (inv: RoleInvite) => {
+    setDeletingInviteId(inv.id);
+    setFeedback(null);
+    setErrorFeedback(null);
+    try {
+      await deleteRoleInvite(inv.id);
+      setConfirmDeleteInviteId(null);
+      setFeedback(`Undangan peran untuk ${inv.email} berhasil dihapus.`);
+    } catch (err) {
+      setErrorFeedback(err instanceof Error ? err.message : 'Gagal menghapus undangan peran.');
+    } finally {
+      setDeletingInviteId(null);
     }
   };
 
@@ -331,6 +419,13 @@ export function AdminManagementView({
         <div className="p-3.5 rounded-lg bg-[#E4EFE9] border border-[#B8D5C6] text-sm text-[#064E3B] flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{feedback}</span>
+        </div>
+      )}
+
+      {errorFeedback && (
+        <div className="p-3.5 rounded-lg bg-red-50 border border-red-200 text-sm text-red-800 flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{errorFeedback}</span>
         </div>
       )}
 
@@ -468,6 +563,7 @@ export function AdminManagementView({
                           type="button"
                           disabled={
                             approvingUid === u.uid ||
+                            deletingUserUid === u.uid ||
                             (draftRole === 'orangtua' && students.length > 0 && draftIds.length === 0)
                           }
                           onClick={() => void handleApprovePendingUser(u)}
@@ -482,6 +578,38 @@ export function AdminManagementView({
                               : `Aktifkan sebagai ${draftRole}`}
                           </span>
                         </button>
+                        {!isProtectedUser(u) && (
+                          confirmDeleteUserUid === u.uid ? (
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={deletingUserUid === u.uid}
+                                onClick={() => void handleDeleteUser(u)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-700 cursor-pointer disabled:opacity-50"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>{deletingUserUid === u.uid ? 'Menghapus...' : 'Yakin Hapus'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={deletingUserUid === u.uid}
+                                onClick={() => setConfirmDeleteUserUid(null)}
+                                className="px-2.5 py-1.5 rounded-lg border border-[#D4CFC2] bg-white text-[#4A5550] text-xs font-medium hover:bg-[#F5F3EC] cursor-pointer"
+                              >
+                                Batal
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteUserUid(u.uid)}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 text-red-700 text-xs font-semibold hover:bg-red-100 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Hapus</span>
+                            </button>
+                          )
+                        )}
                       </div>
                     </div>
 
@@ -703,7 +831,109 @@ export function AdminManagementView({
             </select>
           </div>
         </div>
-        <div className="overflow-x-auto">
+        {/* Mobile view for Pengguna Terdaftar */}
+        <div className="md:hidden divide-y divide-[#EFECE2]">
+          {filteredUsers.length === 0 ? (
+            <div className="py-8 px-4 text-center text-sm text-[#5C6660]">
+              Tidak ada pengguna terdaftar yang sesuai pencarian.
+            </div>
+          ) : (
+            filteredUsers.map((u) => {
+              const linkedStudents = students.filter(
+                (s) =>
+                  (u.linkedStudentIds || []).includes(s.id) ||
+                  (u.role === 'orangtua' && (s.parentUids || []).includes(u.uid)) ||
+                  (u.role === 'siswa' && s.studentUid === u.uid)
+              );
+              const protectedAccount = isProtectedUser(u);
+
+              return (
+                <div key={`mobile-user-${u.uid}`} className="p-4 space-y-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="font-semibold text-sm text-[#111C18] truncate">{u.displayName}</p>
+                      <p className="text-xs text-[#4A5550] break-all">{u.email}</p>
+                      <p className="font-mono text-[10px] text-[#8A928C] truncate mt-0.5">{u.uid}</p>
+                    </div>
+                    <select
+                      value={u.role}
+                      onChange={(e) => void handleChangeUserRole(u, e.target.value as UserRole)}
+                      className="px-2 py-1 rounded-lg border border-[#D4CFC2] bg-white text-xs font-medium text-[#111C18] shrink-0"
+                    >
+                      <option value="pending">Menunggu Verifikasi</option>
+                      <option value="guru">Guru</option>
+                      <option value="siswa">Siswa</option>
+                      <option value="orangtua">Orang Tua</option>
+                      <option value="admin">Admin</option>
+                    </select>
+                  </div>
+
+                  {(u.role === 'guru' || u.role === 'admin') && (
+                    <p className="text-xs text-[#4A5550]">
+                      Mapel:{' '}
+                      <span className="font-medium text-[#111C18]">
+                        {(u.assignedSubjects || []).length > 0
+                          ? (u.assignedSubjects || []).join(', ')
+                          : 'Semua mapel'}
+                      </span>
+                    </p>
+                  )}
+
+                  {(u.role === 'orangtua' || u.role === 'siswa') && (
+                    <div className="text-xs text-[#4A5550]">
+                      Anak Terkait:{' '}
+                      <span className="font-medium text-[#111C18]">
+                        {linkedStudents.length > 0
+                          ? linkedStudents.map((s) => `${s.fullName} (${s.className})`).join(', ')
+                          : 'Belum ditautkan ke anak'}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-end gap-2 pt-1">
+                    {protectedAccount ? (
+                      <span className="text-[11px] font-medium text-[#6B746E] px-2.5 py-1 rounded-md bg-[#F5F3EC] border border-[#E6E2D6]">
+                        {u.uid === firebaseUser?.uid ? 'Akun Aktif' : 'Admin Utama'}
+                      </span>
+                    ) : confirmDeleteUserUid === u.uid ? (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={deletingUserUid === u.uid}
+                          onClick={() => void handleDeleteUser(u)}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-700 cursor-pointer disabled:opacity-50"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>{deletingUserUid === u.uid ? 'Menghapus...' : 'Yakin Hapus'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={deletingUserUid === u.uid}
+                          onClick={() => setConfirmDeleteUserUid(null)}
+                          className="px-2.5 py-1.5 rounded-lg border border-[#D4CFC2] bg-white text-[#4A5550] text-xs font-medium cursor-pointer"
+                        >
+                          Batal
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteUserUid(u.uid)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 text-red-700 text-xs font-semibold hover:bg-red-100 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Hapus Akun</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Desktop table for Pengguna Terdaftar */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-[#EAE6DB] bg-[#F5F3EC]/70 text-xs font-medium text-[#5C6660]">
@@ -711,182 +941,228 @@ export function AdminManagementView({
                 <th className="py-3 px-4">Email</th>
                 <th className="py-3 px-4">Mapel / Anak Terkait</th>
                 <th className="py-3 px-4">Peran Aktif</th>
+                <th className="py-3 px-4 text-right">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#EFECE2] text-sm">
-              {filteredUsers.map((u) => {
-                const linkedStudents = students.filter(
-                  (s) =>
-                    (u.linkedStudentIds || []).includes(s.id) ||
-                    (u.role === 'orangtua' && (s.parentUids || []).includes(u.uid)) ||
-                    (u.role === 'siswa' && s.studentUid === u.uid)
-                );
-                const needsSync =
-                  (u.role === 'orangtua' || u.role === 'siswa') &&
-                  (u.linkedStudentIds || []).some((sid) => {
-                    const st = students.find((s) => s.id === sid);
-                    if (!st) return false;
-                    return u.role === 'orangtua'
-                      ? !(st.parentUids || []).includes(u.uid)
-                      : st.studentUid !== u.uid;
-                  });
+              {filteredUsers.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="py-8 text-center text-[#5C6660]">
+                    Tidak ada pengguna terdaftar yang sesuai pencarian.
+                  </td>
+                </tr>
+              ) : (
+                filteredUsers.map((u) => {
+                  const linkedStudents = students.filter(
+                    (s) =>
+                      (u.linkedStudentIds || []).includes(s.id) ||
+                      (u.role === 'orangtua' && (s.parentUids || []).includes(u.uid)) ||
+                      (u.role === 'siswa' && s.studentUid === u.uid)
+                  );
+                  const needsSync =
+                    (u.role === 'orangtua' || u.role === 'siswa') &&
+                    (u.linkedStudentIds || []).some((sid) => {
+                      const st = students.find((s) => s.id === sid);
+                      if (!st) return false;
+                      return u.role === 'orangtua'
+                        ? !(st.parentUids || []).includes(u.uid)
+                        : st.studentUid !== u.uid;
+                    });
+                  const protectedAccount = isProtectedUser(u);
 
-                return (
-                  <tr key={u.uid} className="hover:bg-[#F5F3EC]/70 align-top">
-                    <td className="py-3 px-4">
-                      <p className="font-medium text-[#111C18]">{u.displayName}</p>
-                      <p className="font-mono text-[11px] text-[#8A928C]">{u.uid}</p>
-                    </td>
-                    <td className="py-3 px-4 text-[#4A5550]">{u.email}</td>
-                    <td className="py-3 px-4">
-                      {u.role === 'guru' || u.role === 'admin' ? (
-                        editingSubjectsUid === u.uid ? (
-                          <div className="flex items-center gap-2">
-                            <input
-                              type="text"
-                              value={subjectsDraft}
-                              onChange={(e) => setSubjectsDraft(e.target.value)}
-                              placeholder="Al-Qur'an Hadis, Matematika"
-                              className="px-2.5 py-1 rounded-lg border border-[#D4CFC2] bg-white text-xs w-44"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => void handleSaveUserSubjects(u)}
-                              className="text-xs font-medium text-[#064E3B] hover:text-[#04392B] cursor-pointer"
-                            >
-                              Simpan
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setEditingSubjectsUid(null)}
-                              className="text-xs text-[#5C6660] cursor-pointer"
-                            >
-                              Batal
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="flex items-center gap-2 text-xs text-[#4A5550]">
-                            <span>
-                              {(u.assignedSubjects || []).length > 0
-                                ? (u.assignedSubjects || []).join(', ')
-                                : 'Semua mapel'}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingSubjectsUid(u.uid);
-                                setSubjectsDraft((u.assignedSubjects || []).join(', '));
-                              }}
-                              className="text-[#064E3B] hover:text-[#04392B] font-medium cursor-pointer"
-                            >
-                              Ubah
-                            </button>
-                          </div>
-                        )
-                      ) : u.role === 'orangtua' || u.role === 'siswa' ? (
-                        editingLinkedUid === u.uid ? (
-                          <div className="space-y-2 min-w-[260px]">
-                            <input
-                              type="text"
-                              value={userStudentSearch}
-                              onChange={(e) => setUserStudentSearch(e.target.value)}
-                              placeholder="Cari nama anak / kelas..."
-                              className="w-full px-2.5 py-1 rounded-lg border border-[#D4CFC2] bg-white text-xs"
-                            />
-                            <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto p-1.5 rounded-lg border border-[#E6E2D6] bg-white">
-                              {filteredUserStudents.map((stu) => {
-                                const checked = linkedDraftIds.includes(stu.id);
-                                return (
-                                  <button
-                                    key={stu.id}
-                                    type="button"
-                                    onClick={() => toggleUserLinkedStudent(stu.id)}
-                                    className={`px-2 py-1 rounded-md border text-[11px] font-medium cursor-pointer ${
-                                      checked
-                                        ? 'bg-[#064E3B] text-white border-[#064E3B]'
-                                        : 'bg-[#F5F3EC] text-[#4A5550] border-[#D4CFC2]'
-                                    }`}
-                                  >
-                                    {stu.fullName} ({stu.className})
-                                  </button>
-                                );
-                              })}
-                            </div>
+                  return (
+                    <tr key={u.uid} className="hover:bg-[#F5F3EC]/70 align-top">
+                      <td className="py-3 px-4">
+                        <p className="font-medium text-[#111C18]">{u.displayName}</p>
+                        <p className="font-mono text-[11px] text-[#8A928C]">{u.uid}</p>
+                      </td>
+                      <td className="py-3 px-4 text-[#4A5550]">{u.email}</td>
+                      <td className="py-3 px-4">
+                        {u.role === 'guru' || u.role === 'admin' ? (
+                          editingSubjectsUid === u.uid ? (
                             <div className="flex items-center gap-2">
+                              <input
+                                type="text"
+                                value={subjectsDraft}
+                                onChange={(e) => setSubjectsDraft(e.target.value)}
+                                placeholder="Al-Qur'an Hadis, Matematika"
+                                className="px-2.5 py-1 rounded-lg border border-[#D4CFC2] bg-white text-xs w-44"
+                              />
                               <button
                                 type="button"
-                                disabled={savingLinkUid === u.uid}
-                                onClick={() => void handleSaveLinkedStudents(u, linkedDraftIds)}
-                                className="px-2.5 py-1 rounded-md bg-[#064E3B] text-white text-xs font-semibold hover:bg-[#04392B] cursor-pointer disabled:opacity-60"
+                                onClick={() => void handleSaveUserSubjects(u)}
+                                className="text-xs font-medium text-[#064E3B] hover:text-[#04392B] cursor-pointer"
                               >
-                                {savingLinkUid === u.uid ? 'Menyimpan...' : 'Simpan Tautan'}
+                                Simpan
                               </button>
                               <button
                                 type="button"
-                                onClick={() => setEditingLinkedUid(null)}
+                                onClick={() => setEditingSubjectsUid(null)}
                                 className="text-xs text-[#5C6660] cursor-pointer"
                               >
                                 Batal
                               </button>
                             </div>
-                          </div>
-                        ) : (
-                          <div className="space-y-1.5 text-xs">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <Users className="w-3.5 h-3.5 text-[#064E3B] shrink-0" />
-                              <span className="text-[#111C18] font-medium">
-                                {linkedStudents.length > 0
-                                  ? linkedStudents.map((s) => `${s.fullName} (${s.className})`).join(', ')
-                                  : 'Belum ditautkan ke anak'}
+                          ) : (
+                            <div className="flex items-center gap-2 text-xs text-[#4A5550]">
+                              <span>
+                                {(u.assignedSubjects || []).length > 0
+                                  ? (u.assignedSubjects || []).join(', ')
+                                  : 'Semua mapel'}
                               </span>
-                            </div>
-                            <div className="flex flex-wrap items-center gap-2">
                               <button
                                 type="button"
                                 onClick={() => {
-                                  setEditingLinkedUid(u.uid);
-                                  setLinkedDraftIds(linkedStudents.map((s) => s.id));
-                                  setUserStudentSearch('');
+                                  setEditingSubjectsUid(u.uid);
+                                  setSubjectsDraft((u.assignedSubjects || []).join(', '));
                                 }}
-                                className="text-[#064E3B] hover:text-[#04392B] font-semibold cursor-pointer"
+                                className="text-[#064E3B] hover:text-[#04392B] font-medium cursor-pointer"
                               >
-                                {linkedStudents.length > 0 ? 'Ubah Anak' : 'Pilih Anak'}
+                                Ubah
                               </button>
-                              {needsSync && (
+                            </div>
+                          )
+                        ) : u.role === 'orangtua' || u.role === 'siswa' ? (
+                          editingLinkedUid === u.uid ? (
+                            <div className="space-y-2 min-w-[260px]">
+                              <input
+                                type="text"
+                                value={userStudentSearch}
+                                onChange={(e) => setUserStudentSearch(e.target.value)}
+                                placeholder="Cari nama anak / kelas..."
+                                className="w-full px-2.5 py-1 rounded-lg border border-[#D4CFC2] bg-white text-xs"
+                              />
+                              <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto p-1.5 rounded-lg border border-[#E6E2D6] bg-white">
+                                {filteredUserStudents.map((stu) => {
+                                  const checked = linkedDraftIds.includes(stu.id);
+                                  return (
+                                    <button
+                                      key={stu.id}
+                                      type="button"
+                                      onClick={() => toggleUserLinkedStudent(stu.id)}
+                                      className={`px-2 py-1 rounded-md border text-[11px] font-medium cursor-pointer ${
+                                        checked
+                                          ? 'bg-[#064E3B] text-white border-[#064E3B]'
+                                          : 'bg-[#F5F3EC] text-[#4A5550] border-[#D4CFC2]'
+                                      }`}
+                                    >
+                                      {stu.fullName} ({stu.className})
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                              <div className="flex items-center gap-2">
                                 <button
                                   type="button"
                                   disabled={savingLinkUid === u.uid}
-                                  onClick={() =>
-                                    void handleSaveLinkedStudents(u, u.linkedStudentIds || [])
-                                  }
-                                  className="px-2 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-950 font-semibold cursor-pointer"
+                                  onClick={() => void handleSaveLinkedStudents(u, linkedDraftIds)}
+                                  className="px-2.5 py-1 rounded-md bg-[#064E3B] text-white text-xs font-semibold hover:bg-[#04392B] cursor-pointer disabled:opacity-60"
                                 >
-                                  {savingLinkUid === u.uid ? '...' : 'Sinkronkan Akses Anak'}
+                                  {savingLinkUid === u.uid ? 'Menyimpan...' : 'Simpan Tautan'}
                                 </button>
-                              )}
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingLinkedUid(null)}
+                                  className="text-xs text-[#5C6660] cursor-pointer"
+                                >
+                                  Batal
+                                </button>
+                              </div>
                             </div>
+                          ) : (
+                            <div className="space-y-1.5 text-xs">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <Users className="w-3.5 h-3.5 text-[#064E3B] shrink-0" />
+                                <span className="text-[#111C18] font-medium">
+                                  {linkedStudents.length > 0
+                                    ? linkedStudents.map((s) => `${s.fullName} (${s.className})`).join(', ')
+                                    : 'Belum ditautkan ke anak'}
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingLinkedUid(u.uid);
+                                    setLinkedDraftIds(linkedStudents.map((s) => s.id));
+                                    setUserStudentSearch('');
+                                  }}
+                                  className="text-[#064E3B] hover:text-[#04392B] font-semibold cursor-pointer"
+                                >
+                                  {linkedStudents.length > 0 ? 'Ubah Anak' : 'Pilih Anak'}
+                                </button>
+                                {needsSync && (
+                                  <button
+                                    type="button"
+                                    disabled={savingLinkUid === u.uid}
+                                    onClick={() =>
+                                      void handleSaveLinkedStudents(u, u.linkedStudentIds || [])
+                                    }
+                                    className="px-2 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-950 font-semibold cursor-pointer"
+                                  >
+                                    {savingLinkUid === u.uid ? '...' : 'Sinkronkan Akses Anak'}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          )
+                        ) : (
+                          <span className="text-xs text-[#8A928C]">-</span>
+                        )}
+                      </td>
+                      <td className="py-3 px-4">
+                        <select
+                          value={u.role}
+                          onChange={(e) => void handleChangeUserRole(u, e.target.value as UserRole)}
+                          className="px-2.5 py-1.5 rounded-lg border border-[#D4CFC2] bg-white text-xs font-medium text-[#111C18]"
+                        >
+                          <option value="pending">Menunggu Verifikasi</option>
+                          <option value="guru">Guru</option>
+                          <option value="siswa">Siswa</option>
+                          <option value="orangtua">Orang Tua</option>
+                          <option value="admin">Admin</option>
+                        </select>
+                      </td>
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        {protectedAccount ? (
+                          <span className="inline-block text-[11px] font-medium text-[#6B746E] px-2.5 py-1 rounded-md bg-[#F5F3EC] border border-[#E6E2D6]">
+                            {u.uid === firebaseUser?.uid ? 'Akun Aktif' : 'Admin Utama'}
+                          </span>
+                        ) : confirmDeleteUserUid === u.uid ? (
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              disabled={deletingUserUid === u.uid}
+                              onClick={() => void handleDeleteUser(u)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-700 cursor-pointer disabled:opacity-50"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>{deletingUserUid === u.uid ? 'Menghapus...' : 'Yakin'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={deletingUserUid === u.uid}
+                              onClick={() => setConfirmDeleteUserUid(null)}
+                              className="px-2 py-1 rounded-lg border border-[#D4CFC2] bg-white text-[#4A5550] text-xs font-medium hover:bg-[#F5F3EC] cursor-pointer"
+                            >
+                              Batal
+                            </button>
                           </div>
-                        )
-                      ) : (
-                        <span className="text-xs text-[#8A928C]">-</span>
-                      )}
-                    </td>
-                    <td className="py-3 px-4">
-                      <select
-                        value={u.role}
-                        onChange={(e) => void handleChangeUserRole(u, e.target.value as UserRole)}
-                        className="px-2.5 py-1.5 rounded-lg border border-[#D4CFC2] bg-white text-xs font-medium text-[#111C18]"
-                      >
-                        <option value="pending">Menunggu Verifikasi</option>
-                        <option value="guru">Guru</option>
-                        <option value="siswa">Siswa</option>
-                        <option value="orangtua">Orang Tua</option>
-                        <option value="admin">Admin</option>
-                      </select>
-                    </td>
-                  </tr>
-                );
-              })}
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteUserUid(u.uid)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-red-200 bg-red-50 text-red-700 text-xs font-semibold hover:bg-red-100 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Hapus</span>
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
         </div>
@@ -898,7 +1174,69 @@ export function AdminManagementView({
           <Shield className="w-4 h-4 text-[#064E3B]" />
           <h2 className="text-base font-semibold text-[#111C18]">Daftar Undangan Peran ({invites.length})</h2>
         </div>
-        <div className="overflow-x-auto">
+
+        {/* Mobile view for Daftar Undangan Peran */}
+        <div className="md:hidden divide-y divide-[#EFECE2]">
+          {invites.length === 0 ? (
+            <div className="py-8 px-4 text-center text-sm text-[#5C6660]">
+              Belum ada undangan peran yang dibuat.
+            </div>
+          ) : (
+            invites.map((inv) => (
+              <div key={`mobile-invite-${inv.id}`} className="p-4 space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-semibold text-sm text-[#111C18] break-all">{inv.email}</p>
+                    <p className="text-xs text-[#4A5550]">
+                      {inv.displayName} · <span className="font-semibold text-[#064E3B]">{inv.role}</span>
+                    </p>
+                  </div>
+                </div>
+                <p className="text-xs text-[#4A5550]">
+                  Terkait:{' '}
+                  {inv.role === 'guru'
+                    ? (inv.assignedSubjects || []).join(', ') || 'Semua mapel'
+                    : `${inv.linkedStudentIds.length} siswa`}
+                </p>
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  {confirmDeleteInviteId === inv.id ? (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={deletingInviteId === inv.id}
+                        onClick={() => void handleDeleteInvite(inv)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-700 cursor-pointer disabled:opacity-50"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>{deletingInviteId === inv.id ? 'Menghapus...' : 'Yakin Hapus'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deletingInviteId === inv.id}
+                        onClick={() => setConfirmDeleteInviteId(null)}
+                        className="px-2.5 py-1.5 rounded-lg border border-[#D4CFC2] bg-white text-[#4A5550] text-xs font-medium cursor-pointer"
+                      >
+                        Batal
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteInviteId(inv.id)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 text-red-700 text-xs font-semibold hover:bg-red-100 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Hapus Undangan</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* Desktop table for Daftar Undangan Peran */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="border-b border-[#EAE6DB] bg-[#F5F3EC]/70 text-xs font-medium text-[#5C6660]">
@@ -906,12 +1244,13 @@ export function AdminManagementView({
                 <th className="py-3 px-4">Nama</th>
                 <th className="py-3 px-4">Peran</th>
                 <th className="py-3 px-4">Mapel / Siswa Terkait</th>
+                <th className="py-3 px-4 text-right">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#EFECE2] text-sm">
               {invites.length === 0 ? (
                 <tr>
-                  <td colSpan={4} className="py-8 text-center text-[#5C6660]">
+                  <td colSpan={5} className="py-8 text-center text-[#5C6660]">
                     Belum ada undangan peran yang dibuat.
                   </td>
                 </tr>
@@ -925,6 +1264,38 @@ export function AdminManagementView({
                       {inv.role === 'guru'
                         ? (inv.assignedSubjects || []).join(', ') || 'Semua mapel'
                         : `${inv.linkedStudentIds.length} siswa`}
+                    </td>
+                    <td className="py-3 px-4 text-right whitespace-nowrap">
+                      {confirmDeleteInviteId === inv.id ? (
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            disabled={deletingInviteId === inv.id}
+                            onClick={() => void handleDeleteInvite(inv)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-700 cursor-pointer disabled:opacity-50"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>{deletingInviteId === inv.id ? 'Menghapus...' : 'Yakin'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={deletingInviteId === inv.id}
+                            onClick={() => setConfirmDeleteInviteId(null)}
+                            className="px-2 py-1 rounded-lg border border-[#D4CFC2] bg-white text-[#4A5550] text-xs font-medium hover:bg-[#F5F3EC] cursor-pointer"
+                          >
+                            Batal
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteInviteId(inv.id)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-red-200 bg-red-50 text-red-700 text-xs font-semibold hover:bg-red-100 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Hapus</span>
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))

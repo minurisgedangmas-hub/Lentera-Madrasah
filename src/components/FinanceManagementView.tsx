@@ -17,6 +17,8 @@ import {
   Save,
   Search,
   Trash2,
+  TrendingUp,
+  Wallet,
   X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
@@ -36,6 +38,7 @@ import {
   FinanceTransactionType,
   MadrasahIdentity,
   PhysicalProofRecord,
+  PhysicalProofTypeRecord,
   PublicProfile,
   TeacherRecord,
 } from '../types/school';
@@ -839,6 +842,7 @@ interface FinanceManagementViewProps {
   transactions: FinanceTransactionRecord[];
   erkamPlans?: ErkamPlanRecord[];
   physicalProofs?: PhysicalProofRecord[];
+  physicalProofTypes?: PhysicalProofTypeRecord[];
   teachers?: TeacherRecord[];
   publicProfiles?: PublicProfile[];
   madrasahName?: string;
@@ -851,6 +855,7 @@ export function FinanceManagementView({
   transactions,
   erkamPlans = [],
   physicalProofs = [],
+  physicalProofTypes = [],
   teachers = [],
   publicProfiles = [],
   madrasahName,
@@ -2332,40 +2337,60 @@ export function FinanceManagementView({
           </div>
         )}
 
-        {/* KPI Strip */}
+        {/* Harmonized KPI Strip */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="bg-emerald-50/90 border border-emerald-200 border-l-4 border-l-emerald-600 rounded-xl p-5">
-            <p className="text-xs font-semibold text-emerald-800">
-              Total Kegiatan ERKAM ({erkamYearFilter})
+          <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl p-5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-600">
+                Total Kegiatan ERKAM ({erkamYearFilter})
+              </span>
+              <span className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 text-[#064E3B] flex items-center justify-center shrink-0">
+                <ClipboardList className="w-4 h-4" />
+              </span>
+            </div>
+            <p className="font-mono text-xl sm:text-2xl font-bold text-slate-900 tabular-nums mt-2">
+              {erkamYearStats.count} <span className="text-xs font-sans font-medium text-slate-500">Kegiatan</span>
             </p>
-            <p className="font-mono text-xl sm:text-2xl font-bold text-emerald-950 tabular-nums mt-1.5">
-              {erkamYearStats.count} Kegiatan
-            </p>
-            <p className="text-xs text-emerald-700 mt-1">Terjadwal untuk tahun {erkamYearFilter}</p>
+            <p className="text-xs text-slate-500 mt-1">Terjadwal untuk tahun {erkamYearFilter}</p>
           </div>
 
-          <div className="bg-sky-50/90 border border-sky-200 border-l-4 border-l-sky-600 rounded-xl p-5">
-            <p className="text-xs font-semibold text-sky-800">Cakupan Bulan</p>
-            <p className="font-mono text-xl sm:text-2xl font-bold text-sky-950 tabular-nums mt-1.5">
+          <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl p-5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-600">Cakupan Bulan</span>
+              <span className="w-8 h-8 rounded-lg bg-sky-50 border border-sky-200/70 text-sky-700 flex items-center justify-center shrink-0">
+                <Calendar className="w-4 h-4" />
+              </span>
+            </div>
+            <p className="font-mono text-xl sm:text-2xl font-bold text-slate-900 tabular-nums mt-2">
               {erkamYearStats.activeMonths} / 12
             </p>
-            <p className="text-xs text-sky-700 mt-1">Bulan Januari – Desember terisi</p>
+            <p className="text-xs text-slate-500 mt-1">Bulan Januari – Desember terisi</p>
           </div>
 
-          <div className="bg-violet-50/90 border border-violet-200 border-l-4 border-l-violet-600 rounded-xl p-5">
-            <p className="text-xs font-semibold text-violet-800">Standar SNP Terisi</p>
-            <p className="font-mono text-xl sm:text-2xl font-bold text-violet-950 tabular-nums mt-1.5">
+          <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl p-5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-600">Standar SNP Terisi</span>
+              <span className="w-8 h-8 rounded-lg bg-violet-50 border border-violet-200/70 text-violet-700 flex items-center justify-center shrink-0">
+                <FileCheck2 className="w-4 h-4" />
+              </span>
+            </div>
+            <p className="font-mono text-xl sm:text-2xl font-bold text-slate-900 tabular-nums mt-2">
               {erkamYearStats.uniqueSnpCount} / 8
             </p>
-            <p className="text-xs text-violet-700 mt-1">Komponen Standar Nasional Pendidikan</p>
+            <p className="text-xs text-slate-500 mt-1">Komponen Standar Nasional Pendidikan</p>
           </div>
 
-          <div className="bg-amber-50/90 border border-amber-200 border-l-4 border-l-amber-600 rounded-xl p-5">
-            <p className="text-xs font-semibold text-amber-800">Realisasi di BOS</p>
-            <p className="font-mono text-xl sm:text-2xl font-bold text-amber-950 tabular-nums mt-1.5">
+          <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl p-5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-600">Realisasi di BOS</span>
+              <span className="w-8 h-8 rounded-lg bg-amber-50 border border-amber-200/70 text-amber-700 flex items-center justify-center shrink-0">
+                <Landmark className="w-4 h-4" />
+              </span>
+            </div>
+            <p className="font-mono text-xl sm:text-2xl font-bold text-[#064E3B] tabular-nums mt-2">
               {formatRupiah(erkamYearStats.realizedTotal)}
             </p>
-            <p className="text-xs text-amber-700 mt-1 font-mono tabular-nums">
+            <p className="text-xs text-slate-500 mt-1 font-mono tabular-nums">
               {erkamYearStats.realizedCount} kegiatan sudah terealisasi
             </p>
           </div>
@@ -3411,6 +3436,7 @@ export function FinanceManagementView({
     return (
       <PhysicalProofView
         proofs={physicalProofs}
+        customProofTypes={physicalProofTypes}
         bosTransactions={bosTransactions}
         teachers={teachers}
         publicProfiles={publicProfiles}
@@ -3529,60 +3555,68 @@ export function FinanceManagementView({
         </div>
       )}
 
-      {/* KPI Strip */}
+      {/* Harmonized KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-emerald-50/90 border border-emerald-200 border-l-4 border-l-emerald-600 rounded-xl p-5">
-          <p className="text-xs font-semibold text-emerald-800">Total Penerimaan BOS</p>
-          <p className="font-mono text-xl sm:text-2xl font-bold text-emerald-950 tabular-nums mt-1.5">
+        <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl p-5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-600">Total Penerimaan BOS</span>
+            <span className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 text-[#064E3B] flex items-center justify-center shrink-0">
+              <Landmark className="w-4 h-4" />
+            </span>
+          </div>
+          <p className="font-mono text-xl sm:text-2xl font-bold text-[#064E3B] tabular-nums mt-2">
             {formatRupiah(viewStats.masuk)}
           </p>
-          <p className="text-xs text-emerald-700 mt-1">Akumulasi dana BOS masuk</p>
+          <p className="text-xs text-slate-500 mt-1">Akumulasi dana BOS masuk</p>
         </div>
 
-        <div className="bg-amber-50/90 border border-amber-200 border-l-4 border-l-amber-600 rounded-xl p-5">
-          <p className="text-xs font-semibold text-amber-800">Total Realisasi Belanja</p>
-          <p className="font-mono text-xl sm:text-2xl font-bold text-amber-950 tabular-nums mt-1.5">
+        <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl p-5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-600">Total Realisasi Belanja</span>
+            <span className="w-8 h-8 rounded-lg bg-amber-50 border border-amber-200/70 text-amber-700 flex items-center justify-center shrink-0">
+              <TrendingUp className="w-4 h-4" />
+            </span>
+          </div>
+          <p className="font-mono text-xl sm:text-2xl font-bold text-amber-700 tabular-nums mt-2">
             {formatRupiah(viewStats.keluar)}
           </p>
-          <p className="text-xs text-amber-700 mt-1">Akumulasi belanja BOS</p>
+          <p className="text-xs text-slate-500 mt-1">Akumulasi belanja BOS</p>
         </div>
 
-        <div
-          className={`rounded-xl p-5 border border-l-4 ${
-            viewStats.saldo < 0
-              ? 'bg-rose-50/90 border-rose-200 border-l-rose-600'
-              : 'bg-sky-50/90 border-sky-200 border-l-sky-600'
-          }`}
-        >
+        <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl p-5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-600">Sisa Saldo BOS</span>
+            <span
+              className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 ${
+                viewStats.saldo < 0
+                  ? 'bg-rose-50 border-rose-200/70 text-rose-700'
+                  : 'bg-sky-50 border-sky-200/70 text-sky-700'
+              }`}
+            >
+              <Wallet className="w-4 h-4" />
+            </span>
+          </div>
           <p
-            className={`text-xs font-semibold ${
-              viewStats.saldo < 0 ? 'text-rose-800' : 'text-sky-800'
-            }`}
-          >
-            Sisa Saldo BOS
-          </p>
-          <p
-            className={`font-mono text-xl sm:text-2xl font-bold tabular-nums mt-1.5 ${
-              viewStats.saldo < 0 ? 'text-rose-950' : 'text-sky-950'
+            className={`font-mono text-xl sm:text-2xl font-bold tabular-nums mt-2 ${
+              viewStats.saldo < 0 ? 'text-rose-700' : 'text-slate-900'
             }`}
           >
             {formatRupiah(viewStats.saldo)}
           </p>
-          <p
-            className={`text-xs mt-1 ${
-              viewStats.saldo < 0 ? 'text-rose-700' : 'text-sky-700'
-            }`}
-          >
-            Penerimaan dikurangi belanja
-          </p>
+          <p className="text-xs text-slate-500 mt-1">Penerimaan dikurangi belanja</p>
         </div>
 
-        <div className="bg-violet-50/90 border border-violet-200 border-l-4 border-l-violet-600 rounded-xl p-5">
-          <p className="text-xs font-semibold text-violet-800">Serapan &amp; Transaksi</p>
-          <p className="font-mono text-xl sm:text-2xl font-bold text-violet-950 tabular-nums mt-1.5">
+        <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl p-5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-600">Serapan &amp; Transaksi</span>
+            <span className="w-8 h-8 rounded-lg bg-violet-50 border border-violet-200/70 text-violet-700 flex items-center justify-center shrink-0">
+              <CheckCircle2 className="w-4 h-4" />
+            </span>
+          </div>
+          <p className="font-mono text-xl sm:text-2xl font-bold text-slate-900 tabular-nums mt-2">
             {viewStats.serapanPct}%
           </p>
-          <p className="text-xs text-violet-700 mt-1 font-mono tabular-nums">
+          <p className="text-xs text-slate-500 mt-1 font-mono tabular-nums">
             {viewStats.count} riwayat transaksi
           </p>
         </div>

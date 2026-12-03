@@ -41,6 +41,7 @@ const BACKUP_COLLECTIONS: Array<{
   { key: 'financeTransactions', label: 'Transaksi BOS Madrasah', immutableOnUpdate: ['id', 'category', 'createdBy', 'createdByName', 'createdAt'] },
   { key: 'erkamPlans', label: 'Perencanaan ERKAM', immutableOnUpdate: ['id', 'createdBy', 'createdByName', 'createdAt'] },
   { key: 'physicalProofs', label: 'Bukti Fisik SPJ', immutableOnUpdate: ['id', 'createdBy', 'createdByName', 'createdAt'] },
+  { key: 'physicalProofTypes', label: 'Jenis Bukti Fisik (Kustom)', immutableOnUpdate: ['id', 'createdBy', 'createdByName', 'createdAt'] },
   { key: 'outgoingMails', label: 'Surat Keluar & SK', immutableOnUpdate: ['id', 'createdBy', 'createdByName', 'createdAt'] },
   { key: 'attendanceReportLinks', label: 'Tautan Laporan Absensi', immutableOnUpdate: ['id', 'createdBy', 'createdAt'] },
   { key: 'publicProfiles', label: 'Profil Publik', immutableOnUpdate: ['uid'] },
@@ -138,6 +139,9 @@ export function BackupRestoreView({ madrasahName }: { madrasahName?: string }) {
         break;
       case 'attendanceReportLinks':
         qRef = query(collection(db, colName), where('isPublic', '==', true));
+        break;
+      case 'physicalProofTypes':
+        qRef = query(collection(db, colName), where('isShared', '==', true));
         break;
       case 'students':
         qRef = query(collection(db, colName), where('teacherUids', 'array-contains', uid));

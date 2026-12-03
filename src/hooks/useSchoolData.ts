@@ -20,15 +20,20 @@ import {
   AttendanceReportLink,
   ErkamPlanRecord,
   FinanceTransactionRecord,
+  GradeRecord,
+  LmsExamRecord,
+  LmsExamSubmissionRecord,
   MadrasahIdentity,
   NotificationRecord,
   OutgoingMailRecord,
   PhysicalProofRecord,
+  PhysicalProofTypeRecord,
   PublicProfile,
   RoleInvite,
   SchoolClass,
   StudentMutationRecord,
   StudentRecord,
+  StudentViolationRecord,
   TeacherRecord,
   UserProfile,
   MadrasahRegistrationRecord,
@@ -142,8 +147,13 @@ export function useSchoolData() {
   const [financeTransactions, setFinanceTransactions] = useState<FinanceTransactionRecord[]>([]);
   const [erkamPlans, setErkamPlans] = useState<ErkamPlanRecord[]>([]);
   const [physicalProofs, setPhysicalProofs] = useState<PhysicalProofRecord[]>([]);
+  const [physicalProofTypes, setPhysicalProofTypes] = useState<PhysicalProofTypeRecord[]>([]);
   const [outgoingMails, setOutgoingMails] = useState<OutgoingMailRecord[]>([]);
   const [madrasahRegistrations, setMadrasahRegistrations] = useState<MadrasahRegistrationRecord[]>([]);
+  const [lmsExams, setLmsExams] = useState<LmsExamRecord[]>([]);
+  const [lmsSubmissions, setLmsSubmissions] = useState<LmsExamSubmissionRecord[]>([]);
+  const [grades, setGrades] = useState<GradeRecord[]>([]);
+  const [studentViolations, setStudentViolations] = useState<StudentViolationRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [latestToast, setLatestToast] = useState<NotificationRecord | null>(null);
 
@@ -167,7 +177,13 @@ export function useSchoolData() {
       setFinanceTransactions([]);
       setErkamPlans([]);
       setPhysicalProofs([]);
+      setPhysicalProofTypes([]);
       setOutgoingMails([]);
+      setMadrasahRegistrations([]);
+      setLmsExams([]);
+      setLmsSubmissions([]);
+      setGrades([]);
+      setStudentViolations([]);
       setLoading(false);
       initialNotifLoadedRef.current = false;
       knownNotifIdsRef.current.clear();
@@ -248,6 +264,49 @@ export function useSchoolData() {
           );
         },
         (err) => handleFirestoreError(err, OperationType.LIST, 'attendance')
+      )
+    );
+
+    // 5b. Grades (Nilai Akademik Siswa)
+    const gradesQuery =
+      role === 'admin'
+        ? collection(db, 'grades')
+        : role === 'guru'
+        ? query(collection(db, 'grades'), where('teacherUid', '==', uid))
+        : role === 'siswa'
+        ? query(collection(db, 'grades'), where('studentUid', '==', uid))
+        : query(collection(db, 'grades'), where('parentUids', 'array-contains', uid));
+
+    unsubs.push(
+      onSnapshot(
+        gradesQuery,
+        (snap) => {
+          const items = snap.docs.map((d) => d.data() as GradeRecord);
+          setGrades(sortByCreatedDesc(items));
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'grades')
+      )
+    );
+
+    // 5c. Student Violations (Buku Kedisiplinan / BK)
+    const vioQuery =
+      role === 'admin'
+        ? collection(db, 'studentViolations')
+        : role === 'guru'
+        ? query(collection(db, 'studentViolations'), where('reportedByUid', '==', uid))
+        : role === 'siswa'
+        ? query(collection(db, 'studentViolations'), where('studentUid', '==', uid))
+        : query(collection(db, 'studentViolations'), where('parentUids', 'array-contains', uid));
+
+    unsubs.push(
+      onSnapshot(
+        vioQuery,
+        (snap) => {
+          const items = snap.docs.map((d) => d.data() as StudentViolationRecord);
+          items.sort((a, b) => b.date.localeCompare(a.date));
+          setStudentViolations(items);
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'studentViolations')
       )
     );
 
@@ -359,6 +418,38 @@ export function useSchoolData() {
       );
     }
 
+    const examQuery =
+      role === 'admin'
+        ? collection(db, 'lmsExams')
+        : role === 'guru'
+        ? query(collection(db, 'lmsExams'), where('createdBy', '==', uid))
+        : query(collection(db, 'lmsExams'), where('isPublished', '==', true));
+    unsubs.push(
+      onSnapshot(
+        examQuery,
+        (snap) => {
+          setLmsExams(sortByCreatedDesc(snap.docs.map((d) => d.data() as LmsExamRecord)));
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'lmsExams')
+      )
+    );
+
+    const subQuery =
+      role === 'admin'
+        ? collection(db, 'lmsSubmissions')
+        : role === 'guru'
+        ? query(collection(db, 'lmsSubmissions'), where('examCreatedBy', '==', uid))
+        : query(collection(db, 'lmsSubmissions'), where('studentUid', '==', uid));
+    unsubs.push(
+      onSnapshot(
+        subQuery,
+        (snap) => {
+          setLmsSubmissions(sortByCreatedDesc(snap.docs.map((d) => d.data() as LmsExamSubmissionRecord)));
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'lmsSubmissions')
+      )
+    );
+
     // 10. Student Mutations (admin sees all, teacher sees mutations they created)
     if (role === 'admin' || role === 'guru') {
       const mutationQuery =
@@ -437,6 +528,19 @@ export function useSchoolData() {
             setPhysicalProofs(items);
           },
           (err) => handleFirestoreError(err, OperationType.LIST, 'physicalProofs')
+        )
+      );
+
+      // 11d. Customizable Physical Proof Types
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'physicalProofTypes'), where('isShared', '==', true)),
+          (snap) => {
+            const items = snap.docs.map((d) => d.data() as PhysicalProofTypeRecord);
+            items.sort((a, b) => (a.orderNo || 0) - (b.orderNo || 0));
+            setPhysicalProofTypes(items);
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'physicalProofTypes')
         )
       );
 
@@ -535,8 +639,13 @@ export function useSchoolData() {
     financeTransactions,
     erkamPlans,
     physicalProofs,
+    physicalProofTypes,
     outgoingMails,
     madrasahRegistrations,
+    lmsExams,
+    lmsSubmissions,
+    grades,
+    studentViolations,
     attendanceReportLinks,
     loading,
     latestToast,

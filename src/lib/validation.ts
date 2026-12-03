@@ -76,6 +76,10 @@ export const LIMITS = {
   PROOF_UNIT_MAX: 30,
   PROOF_ITEM_NOTES_MAX: 200,
   PROOF_PLACE_MAX: 100,
+  PROOF_TYPE_ID_MAX: 60,
+  PROOF_TYPE_LABEL_MAX: 100,
+  PROOF_TYPE_SHORT_LABEL_MAX: 60,
+  PROOF_TYPE_DEFAULT_TITLE_MAX: 160,
 } as const;
 
 export function makeDocId(prefix: string): string {
@@ -234,4 +238,47 @@ export function normalizeWhatsAppUrl(rawValue?: string): string {
   return `https://wa.me/${international}`;
 }
 
+export const NISN_AUTH_DOMAIN = 'siswa.lenteramadrasah.id';
+export const NISN_USERNAME_PATTERN = /^[a-z0-9_-]{4,20}$/;
+
+export function normalizeNisnUsername(rawNisn: string): string {
+  return rawNisn.trim().replace(/[^a-zA-Z0-9_-]/g, '').toLowerCase();
+}
+
+export function isValidNisnUsername(rawNisn: string): boolean {
+  const clean = normalizeNisnUsername(rawNisn);
+  return NISN_USERNAME_PATTERN.test(clean);
+}
+
+export function nisnToAuthEmail(rawNisn: string): string {
+  const clean = normalizeNisnUsername(rawNisn);
+  if (!NISN_USERNAME_PATTERN.test(clean)) {
+    return '';
+  }
+  return `${clean}@${NISN_AUTH_DOMAIN}`;
+}
+
+export function isNisnAuthEmail(rawEmail?: string | null): boolean {
+  const email = (rawEmail || '').trim().toLowerCase();
+  return /^[a-z0-9_-]{4,20}@siswa\.lenteramadrasah\.id$/.test(email);
+}
+
+export function extractNisnFromAuthEmail(rawEmail?: string | null): string {
+  const email = (rawEmail || '').trim().toLowerCase();
+  if (!isNisnAuthEmail(email)) return '';
+  return email.split('@')[0] || '';
+}
+
+export function generateStudentInitialPassword(): string {
+  const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz';
+  const digits = '23456789';
+  let result = '';
+  for (let i = 0; i < 4; i += 1) {
+    result += letters.charAt(Math.floor(Math.random() * letters.length));
+  }
+  for (let i = 0; i < 4; i += 1) {
+    result += digits.charAt(Math.floor(Math.random() * digits.length));
+  }
+  return result;
+}
 

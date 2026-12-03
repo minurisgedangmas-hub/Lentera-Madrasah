@@ -10,11 +10,13 @@ import {
   FileCheck2,
   FileDown,
   Landmark,
+  MoreVertical,
   Plus,
   Printer,
   Search,
   Trash2,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
@@ -29,7 +31,6 @@ import {
   MadrasahIdentity,
   PhysicalProofRecipientItem,
   PhysicalProofRecord,
-  PhysicalProofType,
   PublicProfile,
   TeacherRecord,
 } from '../types/school';
@@ -39,7 +40,6 @@ import {
 } from '../utils/financeExcel';
 import {
   downloadPhysicalProofPdf,
-  PHYSICAL_PROOF_TYPE_LABELS,
   resolveProofDisplayTitle,
   resolveProofSignaturePlace,
 } from '../utils/physicalProofPdf';
@@ -64,116 +64,6 @@ const MONTH_OPTIONS = [
 ] as const;
 
 const UNIT_OPTIONS = ['Bulan', 'Pertemuan', 'Hari', 'Kegiatan', 'Paket', 'Kotak', 'Porsi', 'OB', 'OJ'];
-
-const PROOF_TEMPLATES: Array<{
-  type: PhysicalProofType;
-  shortLabel: string;
-  defaultTitle: string;
-  defaultRole: string;
-  defaultActivity: string;
-  defaultUnit: string;
-  badgeClass: string;
-}> = [
-  {
-    type: 'honor_guru',
-    shortLabel: 'Honor Guru',
-    defaultTitle: 'Daftar Penerima Honorarium Guru',
-    defaultRole: 'Guru Madrasah',
-    defaultActivity: 'Honor Guru dan Pegawai',
-    defaultUnit: 'Bulan',
-    badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100',
-  },
-  {
-    type: 'honor_bendahara',
-    shortLabel: 'Honor Bendahara',
-    defaultTitle: 'Daftar Penerima Honorarium Bendahara BOS',
-    defaultRole: 'Bendahara Madrasah',
-    defaultActivity: 'Honor Guru dan Pegawai',
-    defaultUnit: 'Bulan',
-    badgeClass: 'bg-sky-50 text-sky-800 border-sky-200 hover:bg-sky-100',
-  },
-  {
-    type: 'honor_operator',
-    shortLabel: 'Honor Operator',
-    defaultTitle: 'Daftar Penerima Honorarium Operator Madrasah',
-    defaultRole: 'Operator Madrasah',
-    defaultActivity: 'Honor Guru dan Pegawai',
-    defaultUnit: 'Bulan',
-    badgeClass: 'bg-indigo-50 text-indigo-800 border-indigo-200 hover:bg-indigo-100',
-  },
-  {
-    type: 'honor_kebersihan',
-    shortLabel: 'Petugas Kebersihan',
-    defaultTitle: 'Daftar Penerima Honorarium Petugas Kebersihan',
-    defaultRole: 'Petugas Kebersihan',
-    defaultActivity: 'Honor Guru dan Pegawai',
-    defaultUnit: 'Bulan',
-    badgeClass: 'bg-teal-50 text-teal-800 border-teal-200 hover:bg-teal-100',
-  },
-  {
-    type: 'honor_ekstra',
-    shortLabel: 'Pembina Ekstra',
-    defaultTitle: 'Daftar Penerima Honorarium Pembina Ekstrakurikuler',
-    defaultRole: 'Pembina Ekstrakurikuler',
-    defaultActivity: 'Kegiatan Pramuka / Ekstrakurikuler',
-    defaultUnit: 'Pertemuan',
-    badgeClass: 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100',
-  },
-  {
-    type: 'honor_panitia',
-    shortLabel: 'Panitia / ANBK / Ujian',
-    defaultTitle: 'Daftar Penerima Honorarium Panitia / Proktor / Pengawas',
-    defaultRole: 'Panitia Kegiatan',
-    defaultActivity: 'Kegiatan ANBK / Ujian Madrasah',
-    defaultUnit: 'Kegiatan',
-    badgeClass: 'bg-violet-50 text-violet-800 border-violet-200 hover:bg-violet-100',
-  },
-  {
-    type: 'honor_ppdb',
-    shortLabel: 'Panitia PPDB',
-    defaultTitle: 'Daftar Penerima Honorarium Panitia PPDB',
-    defaultRole: 'Panitia PPDB',
-    defaultActivity: 'Penerimaan Peserta Didik Baru (PPDB)',
-    defaultUnit: 'Kegiatan',
-    badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100',
-  },
-  {
-    type: 'honor_ujian',
-    shortLabel: 'Panitia Ujian / Asesmen',
-    defaultTitle: 'Daftar Penerima Honorarium Panitia & Pengawas Ujian',
-    defaultRole: 'Pengawas / Panitia Ujian',
-    defaultActivity: 'Penyelenggaraan Ujian / Asesmen Madrasah',
-    defaultUnit: 'Hari',
-    badgeClass: 'bg-sky-50 text-sky-800 border-sky-200 hover:bg-sky-100',
-  },
-  {
-    type: 'transport_kegiatan',
-    shortLabel: 'Transport Kegiatan',
-    defaultTitle: 'Daftar Penerima Transport Kegiatan',
-    defaultRole: 'Peserta / Utusan Madrasah',
-    defaultActivity: 'Kegiatan KKM/KKG/MGMP',
-    defaultUnit: 'Hari',
-    badgeClass: 'bg-orange-50 text-orange-800 border-orange-200 hover:bg-orange-100',
-  },
-  {
-    type: 'konsumsi_kegiatan',
-    shortLabel: 'Konsumsi Kegiatan',
-    defaultTitle: 'Daftar Penerima / Pengeluaran Konsumsi Kegiatan',
-    defaultRole: 'Panitia / Peserta Kegiatan',
-    defaultActivity: 'Konsumsi Rapat / Kegiatan Madrasah',
-    defaultUnit: 'Paket',
-    badgeClass: 'bg-cyan-50 text-cyan-800 border-cyan-200 hover:bg-cyan-100',
-  },
-  {
-    type: 'bukti_lainnya',
-    shortLabel: 'Bukti Fisik Lainnya',
-    defaultTitle: 'Daftar Tanda Terima Pembayaran',
-    defaultRole: 'Penerima',
-    defaultActivity: 'Operasional Madrasah',
-    defaultUnit: 'Kegiatan',
-    badgeClass: 'bg-rose-50 text-rose-800 border-rose-200 hover:bg-rose-100',
-  },
-];
 
 function formatRupiah(amount: number): string {
   return new Intl.NumberFormat('id-ID', {
@@ -238,6 +128,7 @@ export function PhysicalProofView({
   onCreateBosExpenseFromProof,
 }: {
   proofs: PhysicalProofRecord[];
+  customProofTypes?: any[];
   bosTransactions: FinanceTransactionRecord[];
   teachers: TeacherRecord[];
   publicProfiles: PublicProfile[];
@@ -254,24 +145,19 @@ export function PhysicalProofView({
 
   // Filters
   const [searchQuery, setSearchQuery] = useState('');
-  const [typeFilter, setTypeFilter] = useState<'Semua' | PhysicalProofType>('Semua');
   const [yearFilter, setYearFilter] = useState<'Semua' | number>('Semua');
 
   // Form state
   const [formOpen, setFormOpen] = useState(false);
   const [editingProof, setEditingProof] = useState<PhysicalProofRecord | null>(null);
-  const [proofType, setProofType] = useState<PhysicalProofType>('honor_guru');
   const [title, setTitle] = useState('Daftar Penerima Honorarium Guru');
-  const [manualTitle, setManualTitle] = useState(false);
   const [budgetYear, setBudgetYear] = useState<number>(currentYear);
   const [budgetMonth, setBudgetMonth] = useState<number>(currentMonth);
   const [periodLabel, setPeriodLabel] = useState(`${getMonthName(currentMonth)} ${currentYear}`);
-  const [manualPeriodLabel, setManualPeriodLabel] = useState(false);
   const [proofDate, setProofDate] = useState(todayIsoDate());
   const [sourceOfFunds, setSourceOfFunds] = useState(
     detectDefaultSourceOfFunds(currentYear, currentMonth)
   );
-  const [manualSourceOfFunds, setManualSourceOfFunds] = useState(false);
   const [accountCode, setAccountCode] = useState('');
   const [receiptNumber, setReceiptNumber] = useState('');
   const [bosTransactionId, setBosTransactionId] = useState('');
@@ -289,6 +175,7 @@ export function PhysicalProofView({
   ]);
 
   const [saving, setSaving] = useState(false);
+  const [openActionMenuId, setOpenActionMenuId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
@@ -300,7 +187,7 @@ export function PhysicalProofView({
   const handleDownloadPdf = async (proof: PhysicalProofRecord) => {
     setDownloadingPdfId(proof.id);
     try {
-      await downloadPhysicalProofPdf(proof, madrasahIdentity);
+      await downloadPhysicalProofPdf(proof, madrasahIdentity, []);
     } finally {
       setDownloadingPdfId(null);
     }
@@ -350,7 +237,6 @@ export function PhysicalProofView({
   const filteredProofs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return proofs.filter((proof) => {
-      if (typeFilter !== 'Semua' && proof.proofType !== typeFilter) return false;
       if (yearFilter !== 'Semua' && proof.budgetYear !== yearFilter) return false;
       if (!q) return true;
       return (
@@ -366,7 +252,7 @@ export function PhysicalProofView({
         )
       );
     });
-  }, [proofs, typeFilter, yearFilter, searchQuery]);
+  }, [proofs, yearFilter, searchQuery]);
 
   const stats = useMemo(() => {
     const totalDocs = proofs.length;
@@ -383,92 +269,7 @@ export function PhysicalProofView({
     return { gross, tax, net };
   }, [recipients]);
 
-  const buildSyncedTitle = (
-    targetType: PhysicalProofType,
-    year: number,
-    month: number,
-    customPeriod?: string
-  ) => {
-    const tpl =
-      PROOF_TEMPLATES.find((item) => item.type === targetType) || PROOF_TEMPLATES[0];
-    const cleanPeriod = (customPeriod || '').trim() || `${getMonthName(month)} ${year}`;
-    return `${tpl.defaultTitle} (${cleanPeriod})`;
-  };
-
-  const applyTemplateToForm = (
-    targetType: PhysicalProofType,
-    resetRows = true,
-    overridePeriod?: { year: number; month: number; label?: string }
-  ) => {
-    const tpl =
-      PROOF_TEMPLATES.find((item) => item.type === targetType) || PROOF_TEMPLATES[0];
-    const targetYr = overridePeriod?.year ?? budgetYear;
-    const targetMo = overridePeriod?.month ?? budgetMonth;
-    const targetLabel =
-      overridePeriod?.label ??
-      (manualPeriodLabel ? periodLabel : `${getMonthName(targetMo)} ${targetYr}`);
-    setProofType(targetType);
-    if (!manualTitle || resetRows) {
-      setTitle(buildSyncedTitle(targetType, targetYr, targetMo, targetLabel));
-    }
-    setActivityName(tpl.defaultActivity);
-
-    if (resetRows) {
-      if (targetType === 'honor_guru' && staffDirectory.length > 0) {
-        setRecipients(
-          staffDirectory.slice(0, LIMITS.PROOF_RECIPIENTS_MAX).map((person) => ({
-            recipientName: person.name,
-            roleTitle: person.role,
-            volume: 1,
-            unitLabel: tpl.defaultUnit,
-            unitRate: 0,
-            grossAmount: 0,
-            taxAmount: 0,
-            netAmount: 0,
-            notes: '',
-          }))
-        );
-      } else if (targetType === 'honor_bendahara') {
-        const bendaharaFromStaff = staffDirectory.find((s) =>
-          /bendahara/i.test(s.role)
-        );
-        const defaultName =
-          bendaharaFromStaff?.name || treasurerName || readSavedBendaharaName() || '';
-        setRecipients([
-          {
-            recipientName: defaultName,
-            roleTitle: 'Bendahara BOS Madrasah',
-            volume: 1,
-            unitLabel: tpl.defaultUnit,
-            unitRate: 0,
-            grossAmount: 0,
-            taxAmount: 0,
-            netAmount: 0,
-            notes: '',
-          },
-        ]);
-      } else if (targetType === 'honor_operator') {
-        const opFromStaff = staffDirectory.find((s) => /operator|emis/i.test(s.role));
-        setRecipients([
-          {
-            recipientName: opFromStaff?.name || '',
-            roleTitle: 'Operator Madrasah',
-            volume: 1,
-            unitLabel: tpl.defaultUnit,
-            unitRate: 0,
-            grossAmount: 0,
-            taxAmount: 0,
-            netAmount: 0,
-            notes: '',
-          },
-        ]);
-      } else {
-        setRecipients([createEmptyRecipient(tpl.defaultRole, tpl.defaultUnit)]);
-      }
-    }
-  };
-
-  const handleOpenAdd = (initialType: PhysicalProofType = 'honor_guru') => {
+  const handleOpenAdd = () => {
     setFeedback(null);
     setEditingProof(null);
     const now = new Date();
@@ -478,53 +279,47 @@ export function PhysicalProofView({
     setBudgetYear(yr);
     setBudgetMonth(mo);
     setPeriodLabel(nextPeriod);
-    setManualPeriodLabel(false);
-    setManualTitle(false);
     setProofDate(todayIsoDate());
     setSourceOfFunds(detectDefaultSourceOfFunds(yr, mo));
-    setManualSourceOfFunds(false);
     setAccountCode('');
     setReceiptNumber('');
     setBosTransactionId('');
+    setTitle(`Daftar Penerima Honorarium Guru (${nextPeriod})`);
+    setActivityName('Honor Guru dan Pegawai');
     setHeadmasterName(madrasahIdentity?.namaKepalaMadrasah || '');
     setTreasurerName(readSavedBendaharaName() || '');
     setSignaturePlace(resolveProofSignaturePlace('', madrasahIdentity));
     setNotes('');
-    applyTemplateToForm(initialType, true, { year: yr, month: mo, label: nextPeriod });
+
+    if (staffDirectory.length > 0) {
+      setRecipients(
+        staffDirectory.slice(0, LIMITS.PROOF_RECIPIENTS_MAX).map((person) => ({
+          recipientName: person.name,
+          roleTitle: person.role,
+          volume: 1,
+          unitLabel: 'Bulan',
+          unitRate: 0,
+          grossAmount: 0,
+          taxAmount: 0,
+          netAmount: 0,
+          notes: '',
+        }))
+      );
+    } else {
+      setRecipients([createEmptyRecipient('Guru Madrasah', 'Bulan')]);
+    }
     setFormOpen(true);
   };
 
   const handleOpenEdit = (proof: PhysicalProofRecord) => {
     setFeedback(null);
     setEditingProof(proof);
-    setProofType(proof.proofType);
-    const syncedTitle = resolveProofDisplayTitle(proof);
-    setTitle(syncedTitle);
-    const isTemplatePattern = PROOF_TEMPLATES.some(
-      (tpl) =>
-        syncedTitle.trim() === tpl.defaultTitle ||
-        syncedTitle.trim().startsWith(`${tpl.defaultTitle} (`)
-    );
-    setManualTitle(!isTemplatePattern);
+    setTitle(proof.title);
     setBudgetYear(proof.budgetYear);
     setBudgetMonth(proof.budgetMonth);
     setPeriodLabel(proof.periodLabel);
-    const isDefaultPeriod =
-      !proof.periodLabel.trim() ||
-      proof.periodLabel.trim().toLowerCase() ===
-        `${getMonthName(proof.budgetMonth)} ${proof.budgetYear}`.toLowerCase();
-    setManualPeriodLabel(!isDefaultPeriod);
     setProofDate(proof.proofDate);
     setSourceOfFunds(proof.sourceOfFunds);
-    const isDefaultSource =
-      !proof.sourceOfFunds.trim() ||
-      proof.sourceOfFunds.trim().toLowerCase() ===
-        detectDefaultSourceOfFunds(
-          proof.budgetYear,
-          proof.budgetMonth,
-          proof.accountCode || ''
-        ).toLowerCase();
-    setManualSourceOfFunds(!isDefaultSource);
     setAccountCode(proof.accountCode || '');
     setReceiptNumber(proof.receiptNumber || '');
     setBosTransactionId(proof.bosTransactionId || '');
@@ -546,16 +341,8 @@ export function PhysicalProofView({
   const handlePeriodSync = (nextYear: number, nextMonth: number) => {
     setBudgetYear(nextYear);
     setBudgetMonth(nextMonth);
-    const nextPeriod = !manualPeriodLabel ? `${getMonthName(nextMonth)} ${nextYear}` : periodLabel;
-    if (!manualPeriodLabel) {
-      setPeriodLabel(nextPeriod);
-    }
-    if (!manualTitle) {
-      setTitle(buildSyncedTitle(proofType, nextYear, nextMonth, nextPeriod));
-    }
-    if (!manualSourceOfFunds) {
-      setSourceOfFunds(detectDefaultSourceOfFunds(nextYear, nextMonth, accountCode));
-    }
+    const nextPeriod = `${getMonthName(nextMonth)} ${nextYear}`;
+    setPeriodLabel(nextPeriod);
   };
 
   const handleSelectBosTx = (txId: string) => {
@@ -577,18 +364,13 @@ export function PhysicalProofView({
     setProofDate(effDate);
     setBudgetYear(yr);
     setBudgetMonth(mo);
-    setManualPeriodLabel(false);
     setPeriodLabel(nextPeriod);
-    if (!manualTitle) {
-      setTitle(buildSyncedTitle(proofType, yr, mo, nextPeriod));
-    }
     setAccountCode(tx.accountCode || '');
     setReceiptNumber(tx.receiptNumber || '');
     setActivityName(tx.title || activityName);
     setSourceOfFunds(
       detectDefaultSourceOfFunds(yr, mo, `${tx.accountCode || ''} ${tx.title || ''}`)
     );
-    setManualSourceOfFunds(false);
   };
 
   const handleUpdateRecipient = (
@@ -627,15 +409,14 @@ export function PhysicalProofView({
 
   const handleAddRecipientRow = () => {
     if (recipients.length >= LIMITS.PROOF_RECIPIENTS_MAX) return;
-    const tpl = PROOF_TEMPLATES.find((t) => t.type === proofType);
     const lastRow = recipients[recipients.length - 1];
     setRecipients((prev) => [
       ...prev,
       {
         recipientName: '',
-        roleTitle: lastRow?.roleTitle || tpl?.defaultRole || 'Guru Madrasah',
+        roleTitle: lastRow?.roleTitle || 'Guru Madrasah',
         volume: lastRow?.volume ?? 1,
-        unitLabel: lastRow?.unitLabel || tpl?.defaultUnit || 'Bulan',
+        unitLabel: lastRow?.unitLabel || 'Bulan',
         unitRate: lastRow?.unitRate ?? 0,
         grossAmount: Math.round((lastRow?.volume ?? 1) * (lastRow?.unitRate ?? 0)),
         taxAmount: lastRow?.taxAmount ?? 0,
@@ -661,9 +442,8 @@ export function PhysicalProofView({
     const existingNames = new Set(
       recipients.map((r) => r.recipientName.trim().toLowerCase()).filter(Boolean)
     );
-    const tpl = PROOF_TEMPLATES.find((t) => t.type === proofType);
     const defaultVol = recipients[0]?.volume ?? 1;
-    const defaultUnit = recipients[0]?.unitLabel || tpl?.defaultUnit || 'Bulan';
+    const defaultUnit = recipients[0]?.unitLabel || 'Bulan';
     const defaultRate = recipients[0]?.unitRate ?? 0;
     const defaultTax = recipients[0]?.taxAmount ?? 0;
 
@@ -688,7 +468,7 @@ export function PhysicalProofView({
     const nonBlankExisting = recipients.filter((r) => r.recipientName.trim().length > 0);
     const combined = [...nonBlankExisting, ...toAdd].slice(0, LIMITS.PROOF_RECIPIENTS_MAX);
     setRecipients(
-      combined.length > 0 ? combined : [createEmptyRecipient(tpl?.defaultRole, defaultUnit)]
+      combined.length > 0 ? combined : [createEmptyRecipient('Guru Madrasah', defaultUnit)]
     );
   };
 
@@ -721,17 +501,11 @@ export function PhysicalProofView({
     e.preventDefault();
     if (!firebaseUser || !profile) return;
 
-    const rawCleanTitle = title.trim();
-    if (rawCleanTitle.length < 2) {
+    const cleanTitle = title.trim();
+    if (cleanTitle.length < 2) {
       setFeedback({ type: 'error', text: 'Judul bukti fisik minimal 2 karakter.' });
       return;
     }
-    const cleanTitle = resolveProofDisplayTitle({
-      title: rawCleanTitle,
-      budgetYear,
-      budgetMonth,
-      periodLabel,
-    });
 
     const validRecipients = recipients.filter((r) => r.recipientName.trim().length >= 1);
     if (validRecipients.length === 0) {
@@ -746,7 +520,8 @@ export function PhysicalProofView({
     setFeedback(null);
     try {
       const payload = {
-        proofType,
+        proofType: 'honor_guru',
+        proofTypeLabel: 'Daftar Penerima',
         title: cleanTitle,
         periodLabel: periodLabel.trim(),
         proofDate,
@@ -861,7 +636,7 @@ export function PhysicalProofView({
             Bukti Fisik &amp; Daftar Penerima Honor
           </h1>
           <p className="text-xs sm:text-sm text-[#C6DDD4] mt-1 max-w-2xl">
-            Buat dan cetak bukti fisik daftar penerima honor guru, bendahara, operator, petugas kebersihan, pembina ekstra, panitia kegiatan, transport kegiatan, hingga konsumsi kegiatan dalam format PDF resmi &amp; Excel.
+            Buat dan cetak bukti fisik daftar penerima honor guru, bendahara, operator, petugas kebersihan, pembina ekstra, dan kegiatan lainnya dalam format PDF resmi &amp; Excel.
           </p>
         </div>
 
@@ -872,7 +647,7 @@ export function PhysicalProofView({
               onClick={() =>
                 exportPhysicalProofsSummaryToExcel({
                   proofs: filteredProofs,
-                  typeLabels: PHYSICAL_PROOF_TYPE_LABELS,
+                  typeLabels: {},
                   madrasahName: madrasahIdentity?.namaMadrasah,
                 })
               }
@@ -884,7 +659,7 @@ export function PhysicalProofView({
           )}
           <button
             type="button"
-            onClick={() => handleOpenAdd('honor_guru')}
+            onClick={handleOpenAdd}
             className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#D4A74A] text-[#062C21] text-sm font-semibold hover:bg-[#DFB763] transition-colors cursor-pointer"
           >
             <Plus className="w-4 h-4" />
@@ -910,63 +685,58 @@ export function PhysicalProofView({
         </div>
       )}
 
-      {/* Color-Coded KPI Strip */}
+      {/* Harmonized Institutional KPI Strip */}
       <div className="no-print grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-emerald-50/90 border border-emerald-200 border-l-4 border-l-emerald-600 rounded-xl p-5">
-          <p className="text-xs font-semibold text-emerald-800">Total Dokumen Bukti Fisik</p>
-          <p className="font-mono text-xl sm:text-2xl font-bold text-emerald-950 tabular-nums mt-1.5">
-            {stats.totalDocs} Dokumen
+        <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl p-5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-600">Total Dokumen Bukti Fisik</span>
+            <span className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 text-[#064E3B] flex items-center justify-center shrink-0">
+              <FileCheck2 className="w-4 h-4" />
+            </span>
+          </div>
+          <p className="font-mono text-xl sm:text-2xl font-bold text-slate-900 tabular-nums mt-2">
+            {stats.totalDocs} <span className="text-xs font-sans font-medium text-slate-500">Dokumen</span>
           </p>
-          <p className="text-xs text-emerald-700 mt-1">Tersimpan &amp; siap cetak</p>
+          <p className="text-xs text-slate-500 mt-1">Tersimpan &amp; siap cetak</p>
         </div>
 
-        <div className="bg-sky-50/90 border border-sky-200 border-l-4 border-l-sky-600 rounded-xl p-5">
-          <p className="text-xs font-semibold text-sky-800">Total Baris Penerima</p>
-          <p className="font-mono text-xl sm:text-2xl font-bold text-sky-950 tabular-nums mt-1.5">
-            {stats.totalRecipients} Orang
+        <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl p-5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-600">Total Baris Penerima</span>
+            <span className="w-8 h-8 rounded-lg bg-sky-50 border border-sky-200/70 text-sky-700 flex items-center justify-center shrink-0">
+              <Users className="w-4 h-4" />
+            </span>
+          </div>
+          <p className="font-mono text-xl sm:text-2xl font-bold text-slate-900 tabular-nums mt-2">
+            {stats.totalRecipients} <span className="text-xs font-sans font-medium text-slate-500">Orang</span>
           </p>
-          <p className="text-xs text-sky-700 mt-1">Guru, bendahara, operator &amp; staf</p>
+          <p className="text-xs text-slate-500 mt-1">Guru, bendahara, operator &amp; staf</p>
         </div>
 
-        <div className="bg-amber-50/90 border border-amber-200 border-l-4 border-l-amber-600 rounded-xl p-5">
-          <p className="text-xs font-semibold text-amber-800">Total Nominal Bersih</p>
-          <p className="font-mono text-xl sm:text-2xl font-bold text-amber-950 tabular-nums mt-1.5">
+        <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl p-5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-600">Total Nominal Bersih</span>
+            <span className="w-8 h-8 rounded-lg bg-amber-50 border border-amber-200/70 text-amber-700 flex items-center justify-center shrink-0">
+              <Wallet className="w-4 h-4" />
+            </span>
+          </div>
+          <p className="font-mono text-xl sm:text-2xl font-bold text-[#064E3B] tabular-nums mt-2">
             {formatRupiah(stats.totalNet)}
           </p>
-          <p className="text-xs text-amber-700 mt-1">Akumulasi bersih disalurkan</p>
+          <p className="text-xs text-slate-500 mt-1">Akumulasi bersih disalurkan</p>
         </div>
 
-        <div className="bg-violet-50/90 border border-violet-200 border-l-4 border-l-violet-600 rounded-xl p-5">
-          <p className="text-xs font-semibold text-violet-800">Terhubung Kode / BOS</p>
-          <p className="font-mono text-xl sm:text-2xl font-bold text-violet-950 tabular-nums mt-1.5">
+        <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl p-5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-600">Terhubung Kode / BOS</span>
+            <span className="w-8 h-8 rounded-lg bg-violet-50 border border-violet-200/70 text-violet-700 flex items-center justify-center shrink-0">
+              <Landmark className="w-4 h-4" />
+            </span>
+          </div>
+          <p className="font-mono text-xl sm:text-2xl font-bold text-slate-900 tabular-nums mt-2">
             {stats.linkedBos} / {stats.totalDocs}
           </p>
-          <p className="text-xs text-violet-700 mt-1">Memiliki nomor bukti / BOS</p>
-        </div>
-      </div>
-
-      {/* Quick Template Strip */}
-      <div className="no-print bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl p-4 space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs font-semibold text-slate-700">
-            Buat Cepat Berdasarkan Jenis Bukti Fisik:
-          </p>
-          <span className="text-[11px] text-slate-500">
-            Klik salah satu jenis untuk langsung membuka formulir
-          </span>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {PROOF_TEMPLATES.map((tpl) => (
-            <button
-              key={tpl.type}
-              type="button"
-              onClick={() => handleOpenAdd(tpl.type)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${tpl.badgeClass}`}
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>{tpl.shortLabel}</span>
-            </button>
-          ))}
+          <p className="text-xs text-slate-500 mt-1">Memiliki nomor bukti / BOS</p>
         </div>
       </div>
 
@@ -1028,28 +798,8 @@ export function PhysicalProofView({
             )}
 
             {/* Metadata Grid */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Jenis Bukti Fisik <span className="text-red-600">*</span>
-                </label>
-                <select
-                  value={proofType}
-                  onChange={(e) => {
-                    const nextType = e.target.value as PhysicalProofType;
-                    applyTemplateToForm(nextType, !editingProof && recipients.every((r) => !r.recipientName.trim()));
-                  }}
-                  className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-sm text-slate-900"
-                >
-                  {PROOF_TEMPLATES.map((tpl) => (
-                    <option key={tpl.type} value={tpl.type}>
-                      {PHYSICAL_PROOF_TYPE_LABELS[tpl.type]}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="sm:col-span-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div className="sm:col-span-2 lg:col-span-3">
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                   Judul Dokumen Bukti Fisik <span className="text-red-600">*</span>
                 </label>
@@ -1059,10 +809,7 @@ export function PhysicalProofView({
                   minLength={2}
                   maxLength={LIMITS.PROOF_TITLE_MAX}
                   value={title}
-                  onChange={(e) => {
-                    setManualTitle(true);
-                    setTitle(e.target.value);
-                  }}
+                  onChange={(e) => setTitle(e.target.value)}
                   placeholder="Contoh: Daftar Penerima Honorarium Guru Bulan Januari 2026"
                   className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-sm text-slate-900"
                 />
@@ -1123,14 +870,7 @@ export function PhysicalProofView({
                   type="text"
                   maxLength={LIMITS.PROOF_PERIOD_MAX}
                   value={periodLabel}
-                  onChange={(e) => {
-                    const nextVal = e.target.value;
-                    setManualPeriodLabel(true);
-                    setPeriodLabel(nextVal);
-                    if (!manualTitle) {
-                      setTitle(buildSyncedTitle(proofType, budgetYear, budgetMonth, nextVal));
-                    }
-                  }}
+                  onChange={(e) => setPeriodLabel(e.target.value)}
                   placeholder="Contoh: Januari 2026 / Triwulan I"
                   className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-sm text-slate-900"
                 />
@@ -1144,16 +884,13 @@ export function PhysicalProofView({
                   type="text"
                   maxLength={LIMITS.PROOF_SOURCE_MAX}
                   value={sourceOfFunds}
-                  onChange={(e) => {
-                    setManualSourceOfFunds(true);
-                    setSourceOfFunds(e.target.value);
-                  }}
+                  onChange={(e) => setSourceOfFunds(e.target.value)}
                   placeholder="BOS Tahap 1 Tahun 2026"
                   className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-sm text-slate-900"
                 />
               </div>
 
-              <div className="sm:col-span-2">
+              <div className="sm:col-span-2 lg:col-span-1">
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                   Uraian Kegiatan / Keterangan SPJ
                 </label>
@@ -1162,7 +899,7 @@ export function PhysicalProofView({
                   maxLength={LIMITS.PROOF_ACTIVITY_MAX}
                   value={activityName}
                   onChange={(e) => setActivityName(e.target.value)}
-                  placeholder="Contoh: Pembayaran Honorarium Guru & Tendik Non-ASN"
+                  placeholder="Contoh: Pembayaran Honorarium Guru"
                   className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-sm text-slate-900"
                 />
               </div>
@@ -1237,7 +974,7 @@ export function PhysicalProofView({
                 />
               </div>
 
-              <div>
+              <div className="sm:col-span-2 lg:col-span-2">
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                   Catatan Tambahan (Opsional)
                 </label>
@@ -1535,7 +1272,7 @@ export function PhysicalProofView({
             <div className="print-proof-sheet bg-white border border-slate-900 text-slate-950 p-6 sm:p-8 min-w-[780px] max-w-[1040px] mx-auto shadow-sm print:shadow-none print:border-none print:p-2">
               <div className="text-center border-b-2 border-slate-900 pb-3 mb-4">
                 <h3 className="text-sm sm:text-base font-bold uppercase tracking-wide">
-                  {resolveProofDisplayTitle(previewProof)}
+                  {resolveProofDisplayTitle(previewProof, [])}
                 </h3>
                 <p className="text-xs sm:text-sm font-bold uppercase mt-0.5">
                   {madrasahIdentity?.namaMadrasah || 'MI Nurul Islam Gedangmas'}
@@ -1547,14 +1284,7 @@ export function PhysicalProofView({
 
               <div className="grid grid-cols-2 gap-x-8 gap-y-1 text-xs mb-4">
                 <div className="flex gap-2">
-                  <span className="w-32 shrink-0">Jenis Bukti Fisik</span>
-                  <span>:</span>
-                  <span className="font-semibold">
-                    {PHYSICAL_PROOF_TYPE_LABELS[previewProof.proofType]}
-                  </span>
-                </div>
-                <div className="flex gap-2">
-                  <span className="w-28 shrink-0">Tahun / Periode</span>
+                  <span className="w-32 shrink-0">Tahun / Periode</span>
                   <span>:</span>
                   <span className="font-semibold">
                     {previewProof.budgetYear}
@@ -1562,24 +1292,24 @@ export function PhysicalProofView({
                   </span>
                 </div>
                 <div className="flex gap-2">
-                  <span className="w-32 shrink-0">Uraian Kegiatan</span>
+                  <span className="w-28 shrink-0">Uraian Kegiatan</span>
                   <span>:</span>
                   <span className="font-semibold">{previewProof.activityName || '-'}</span>
                 </div>
                 <div className="flex gap-2">
-                  <span className="w-28 shrink-0">Nomor Kode</span>
+                  <span className="w-32 shrink-0">Nomor Kode</span>
                   <span>:</span>
                   <span className="font-mono font-semibold break-all">
                     {previewProof.accountCode || '-'}
                   </span>
                 </div>
                 <div className="flex gap-2">
-                  <span className="w-32 shrink-0">Sumber Dana</span>
+                  <span className="w-28 shrink-0">Sumber Dana</span>
                   <span>:</span>
                   <span className="font-semibold">{previewProof.sourceOfFunds || '-'}</span>
                 </div>
                 <div className="flex gap-2">
-                  <span className="w-28 shrink-0">Nomor Bukti</span>
+                  <span className="w-32 shrink-0">Nomor Bukti</span>
                   <span>:</span>
                   <span className="font-mono font-semibold">
                     {previewProof.receiptNumber || '-'}
@@ -1709,19 +1439,6 @@ export function PhysicalProofView({
             </div>
 
             <select
-              value={typeFilter}
-              onChange={(e) => setTypeFilter(e.target.value as 'Semua' | PhysicalProofType)}
-              className="px-3 py-1.5 rounded-lg border border-[#D4CFC2] bg-white text-xs font-medium text-slate-800"
-            >
-              <option value="Semua">Semua Jenis Bukti</option>
-              {PROOF_TEMPLATES.map((tpl) => (
-                <option key={tpl.type} value={tpl.type}>
-                  {PHYSICAL_PROOF_TYPE_LABELS[tpl.type]}
-                </option>
-              ))}
-            </select>
-
-            <select
               value={yearFilter === 'Semua' ? 'Semua' : String(yearFilter)}
               onChange={(e) =>
                 setYearFilter(e.target.value === 'Semua' ? 'Semua' : Number(e.target.value))
@@ -1743,7 +1460,7 @@ export function PhysicalProofView({
             <thead>
               <tr className="border-b border-[#EAE6DB] bg-[#FAF8F2] text-xs font-semibold text-slate-600 uppercase tracking-wider">
                 <th className="py-3 px-4">Tanggal &amp; Periode</th>
-                <th className="py-3 px-4">Judul &amp; Jenis Bukti Fisik</th>
+                <th className="py-3 px-4">Judul Dokumen</th>
                 <th className="py-3 px-4">Kode / Bukti &amp; Sumber</th>
                 <th className="py-3 px-4 text-center">Penerima</th>
                 <th className="py-3 px-4 text-right">Total Bersih</th>
@@ -1754,7 +1471,7 @@ export function PhysicalProofView({
               {filteredProofs.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-10 px-4 text-center text-slate-500">
-                    Belum ada dokumen bukti fisik. Klik tombol <strong>Buat Bukti Fisik</strong> atau pilih kategori cepat di atas.
+                    Belum ada dokumen bukti fisik. Klik tombol <strong>Buat Bukti Fisik</strong> untuk mulai membuat dokumen baru.
                   </td>
                 </tr>
               ) : (
@@ -1776,10 +1493,7 @@ export function PhysicalProofView({
                       </td>
                       <td className="py-3 px-4 max-w-xs">
                         <p className="font-semibold text-slate-900">
-                          {resolveProofDisplayTitle(proof)}
-                        </p>
-                        <p className="text-[11px] font-semibold text-[#064E3B] mt-0.5">
-                          {PHYSICAL_PROOF_TYPE_LABELS[proof.proofType]}
+                          {resolveProofDisplayTitle(proof, [])}
                         </p>
                         <p className="text-[11px] text-slate-500 truncate mt-0.5">
                           {previewNames}
@@ -1814,27 +1528,27 @@ export function PhysicalProofView({
                               type="button"
                               disabled={deletingId === proof.id}
                               onClick={() => void handleDelete(proof)}
-                              className="px-2 py-1 rounded bg-red-600 text-white text-xs cursor-pointer disabled:opacity-50"
+                              className="px-2.5 py-1.5 rounded-lg bg-red-600 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
                             >
-                              {deletingId === proof.id ? '...' : 'Hapus'}
+                              {deletingId === proof.id ? '...' : 'Yakin Hapus'}
                             </button>
                             <button
                               type="button"
                               onClick={() => setConfirmDeleteId(null)}
-                              className="px-2 py-1 rounded border border-slate-300 bg-white text-xs cursor-pointer"
+                              className="px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs cursor-pointer"
                             >
                               Batal
                             </button>
                           </div>
                         ) : (
-                          <div className="inline-flex items-center gap-1">
+                          <div className="inline-flex items-center justify-end gap-1.5 relative">
                             <button
                               type="button"
                               onClick={() => setPreviewProof(proof)}
                               title="Pratinjau & Cetak Dokumen"
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#E4EFE9] text-[#064E3B] text-xs font-semibold hover:bg-[#D2E6DC] cursor-pointer"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#064E3B] text-[#FAF8F2] text-xs font-semibold hover:bg-[#04392B] cursor-pointer"
                             >
-                              <Eye className="w-3.5 h-3.5" />
+                              <Eye className="w-3.5 h-3.5 text-[#F3D88B]" />
                               <span>Pratinjau</span>
                             </button>
                             <button
@@ -1842,36 +1556,65 @@ export function PhysicalProofView({
                               disabled={downloadingPdfId === proof.id}
                               onClick={() => void handleDownloadPdf(proof)}
                               title="Unduh PDF Resmi (A4)"
-                              className="p-1.5 rounded-lg text-slate-600 hover:text-[#064E3B] hover:bg-emerald-50 cursor-pointer disabled:opacity-50"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#D4CFC2] bg-white text-slate-700 text-xs font-semibold hover:bg-[#F5F3EC] cursor-pointer disabled:opacity-50"
                             >
-                              <FileDown className="w-4 h-4" />
+                              <FileDown className="w-3.5 h-3.5 text-[#064E3B]" />
+                              <span>{downloadingPdfId === proof.id ? '...' : 'PDF'}</span>
                             </button>
-                            {!proof.bosTransactionId && (
+
+                            <div className="relative">
                               <button
                                 type="button"
-                                onClick={() => onCreateBosExpenseFromProof(proof)}
-                                title="Catat ke Pengeluaran BOS Madrasah"
-                                className="px-2 py-1 rounded-md border border-[#D4CFC2] bg-white text-[11px] font-semibold text-slate-700 hover:bg-[#F5F3EC] cursor-pointer"
+                                onClick={() =>
+                                  setOpenActionMenuId((prev) => (prev === proof.id ? null : proof.id))
+                                }
+                                aria-label="Aksi lainnya"
+                                title="Aksi lainnya"
+                                className="p-1.5 rounded-lg border border-[#D4CFC2] bg-white text-slate-600 hover:bg-[#F5F3EC] hover:text-slate-900 cursor-pointer"
                               >
-                                Catat BOS
+                                <MoreVertical className="w-4 h-4" />
                               </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => handleOpenEdit(proof)}
-                              title="Edit Bukti Fisik"
-                              className="p-1.5 rounded-lg text-slate-500 hover:text-[#064E3B] hover:bg-emerald-50 cursor-pointer"
-                            >
-                              <Edit3 className="w-4 h-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(proof.id)}
-                              title="Hapus Bukti Fisik"
-                              className="p-1.5 rounded-lg text-slate-400 hover:text-red-700 hover:bg-red-50 cursor-pointer"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
+
+                              {openActionMenuId === proof.id && (
+                                <div className="absolute right-0 top-full mt-1 z-30 w-48 rounded-xl border border-[#DDD9CE] bg-white shadow-lg py-1 text-left">
+                                  {!proof.bosTransactionId && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setOpenActionMenuId(null);
+                                        onCreateBosExpenseFromProof(proof);
+                                      }}
+                                      className="w-full flex items-center gap-2 px-3 py-2 text-xs font-medium text-[#064E3B] hover:bg-emerald-50 cursor-pointer"
+                                    >
+                                      <Landmark className="w-3.5 h-3.5" />
+                                      <span>Catat ke BOS Madrasah</span>
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setOpenActionMenuId(null);
+                                      handleOpenEdit(proof);
+                                    }}
+                                    className="w-full flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-[#F5F3EC] cursor-pointer"
+                                  >
+                                    <Edit3 className="w-3.5 h-3.5 text-slate-500" />
+                                    <span>Edit Bukti Fisik</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setOpenActionMenuId(null);
+                                      setConfirmDeleteId(proof.id);
+                                    }}
+                                    className="w-full flex items-center gap-2 px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50 cursor-pointer border-t border-[#F0EDE4]"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                    <span>Hapus Dokumen</span>
+                                  </button>
+                                </div>
+                              )}
+                            </div>
                           </div>
                         )}
                       </td>

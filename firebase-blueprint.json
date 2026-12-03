@@ -17,7 +17,7 @@
           "format": "email",
           "minLength": 3,
           "maxLength": 160,
-          "description": "Verified Google account email"
+          "description": "Verified Google account email or provisioned NISN student login email (@siswa.lenteramadrasah.id)"
         },
         "displayName": {
           "type": "string",
@@ -1133,19 +1133,15 @@
         },
         "proofType": {
           "type": "string",
-          "enum": [
-            "honor_guru",
-            "honor_bendahara",
-            "honor_operator",
-            "honor_kebersihan",
-            "honor_ekstra",
-            "honor_panitia",
-            "honor_ppdb",
-            "honor_ujian",
-            "transport_kegiatan",
-            "konsumsi_kegiatan",
-            "bukti_lainnya"
-          ]
+          "minLength": 1,
+          "maxLength": 60,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Built-in or custom physical proof type key"
+        },
+        "proofTypeLabel": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Optional snapshot of custom or edited physical proof type display label"
         },
         "title": {
           "type": "string",
@@ -1264,6 +1260,100 @@
         "headmasterName",
         "treasurerName",
         "notes",
+        "createdBy",
+        "createdByName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PhysicalProofTypeConfig": {
+      "title": "PhysicalProofTypeConfig",
+      "description": "Customizable physical proof type template (built-in override or user-defined type) for Bukti Fisik SPJ BOS.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "shortLabel": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "defaultTitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160
+        },
+        "defaultRole": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "defaultActivity": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "defaultUnit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "colorKey": {
+          "type": "string",
+          "enum": ["emerald", "sky", "indigo", "teal", "amber", "violet", "orange", "cyan", "rose"]
+        },
+        "isCustom": {
+          "type": "boolean"
+        },
+        "isHidden": {
+          "type": "boolean"
+        },
+        "isShared": {
+          "type": "boolean"
+        },
+        "orderNo": {
+          "type": "integer"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "shortLabel",
+        "defaultTitle",
+        "defaultRole",
+        "defaultActivity",
+        "defaultUnit",
+        "colorKey",
+        "isCustom",
+        "isHidden",
+        "isShared",
+        "orderNo",
         "createdBy",
         "createdByName",
         "createdAt",
@@ -1496,6 +1586,254 @@
         }
       },
       "required": ["id", "namaMadrasah", "adminEmail", "status", "createdAt", "updatedAt"]
+    },
+    "LmsExam": {
+      "title": "LmsExam",
+      "description": "Computer-based LMS exam created by a teacher or admin for Madrasah students.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "classId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "className": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "durationMinutes": {
+          "type": "integer"
+        },
+        "startTime": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "endTime": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "passingScore": {
+          "type": "integer"
+        },
+        "questions": {
+          "type": "array",
+          "description": "Bounded list (1..100) of LMS questions supporting PG, PG Kompleks, Menjodohkan, Salah/Benar, and Isian Singkat"
+        },
+        "randomizeQuestions": {
+          "type": "boolean"
+        },
+        "randomizeOptions": {
+          "type": "boolean"
+        },
+        "isPublished": {
+          "type": "boolean"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "title", "subject", "classId", "className", "durationMinutes", "startTime", "endTime", "passingScore", "questions", "isPublished", "createdBy", "createdByName", "createdAt", "updatedAt"]
+    },
+    "LmsExamSubmission": {
+      "title": "LmsExamSubmission",
+      "description": "Completed student exam attempt and graded score for an LMS exam.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "examId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "examTitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "examCreatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "studentUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "answers": {
+          "type": "object",
+          "description": "Map of questionId to student answer (number for PG/Salah-Benar, array of numbers for PG Kompleks, array of strings for Menjodohkan, string for Isian Singkat)"
+        },
+        "score": {
+          "type": "number"
+        },
+        "maxScore": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Selesai", "Sedang Dikerjakan"]
+        },
+        "tabSwitches": {
+          "type": "integer"
+        },
+        "submittedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "examId", "examTitle", "examCreatedBy", "studentId", "studentName", "studentUid", "answers", "score", "maxScore", "status", "submittedAt", "createdAt", "updatedAt"]
+    },
+    "StudentViolation": {
+      "title": "StudentViolation",
+      "description": "Student disciplinary infraction and conduct log (Buku Kedisiplinan / BK) recorded by teachers or admins.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "studentUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "parentUids": {
+          "type": "array"
+        },
+        "classId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "className": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "date": {
+          "type": "string",
+          "format": "date"
+        },
+        "academicYear": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 20
+        },
+        "category": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 500
+        },
+        "points": {
+          "type": "integer"
+        },
+        "sanction": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Dalam Pembinaan", "Selesai", "Surat Peringatan"]
+        },
+        "reportedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reportedByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "studentId", "studentName", "studentUid", "parentUids", "classId", "className", "date", "academicYear", "category", "description", "points", "sanction", "status", "reportedByUid", "reportedByName", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1563,6 +1901,10 @@
       "schema": { "$ref": "#/entities/PhysicalProof" },
       "description": "Madrasah BOS physical proof documents (Bukti Fisik / Daftar Penerima Honor)."
     },
+    "/physicalProofTypes/{typeId}": {
+      "schema": { "$ref": "#/entities/PhysicalProofTypeConfig" },
+      "description": "Customizable built-in and custom physical proof type definitions."
+    },
     "/outgoingMails/{mailId}": {
       "schema": { "$ref": "#/entities/OutgoingMail" },
       "description": "Madrasah administrative outgoing letters (Surat Keterangan, Undangan, Pemberitahuan, Surat Mutasi, Surat Lainnya)"
@@ -1570,6 +1912,18 @@
     "/madrasahRegistrations/{regId}": {
       "schema": { "$ref": "#/entities/MadrasahRegistration" },
       "description": "Public applicant registrations for a madrasah requiring Super Admin approval"
+    },
+    "/lmsExams/{examId}": {
+      "schema": { "$ref": "#/entities/LmsExam" },
+      "description": "LMS CBT exams managed by teachers and admins"
+    },
+    "/lmsSubmissions/{subId}": {
+      "schema": { "$ref": "#/entities/LmsExamSubmission" },
+      "description": "Student LMS exam submissions and grades"
+    },
+    "/studentViolations/{violationId}": {
+      "schema": { "$ref": "#/entities/StudentViolation" },
+      "description": "Student disciplinary infractions, conduct points, and sanctions (Buku Catatan Kedisiplinan / BK)"
     }
   }
 }
