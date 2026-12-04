@@ -17,7 +17,7 @@
           "format": "email",
           "minLength": 3,
           "maxLength": 160,
-          "description": "Verified Google account email or provisioned NISN student login email (@siswa.lenteramadrasah.id)"
+          "description": "Verified Google account email, provisioned NISN student email (@siswa.lenteramadrasah.id), or provisioned NIK teacher email (@guru.lenteramadrasah.id)"
         },
         "displayName": {
           "type": "string",
@@ -401,6 +401,10 @@
           "minLength": 1,
           "maxLength": 100
         },
+        "teacherUids": {
+          "type": "array",
+          "description": "Bounded list of assigned/homeroom teacher UIDs for this class (max 20)"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -476,6 +480,10 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 100
+        },
+        "teacherUids": {
+          "type": "array",
+          "description": "Bounded list of assigned/homeroom teacher UIDs for this class (max 20)"
         },
         "createdAt": {
           "type": "string",
@@ -848,6 +856,16 @@
         "nuptkNpkPegId": {
           "type": "string",
           "maxLength": 50
+        },
+        "nik": {
+          "type": "string",
+          "maxLength": 30,
+          "description": "Optional NIK (Nomor Induk Kependudukan / Nomor Induk Kepegawaian) used for NIK teacher login"
+        },
+        "teacherUid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Optional provisioned Firebase Auth UID for this teacher account"
         },
         "tmt": {
           "type": "string",
@@ -1389,6 +1407,10 @@
         "isPublic": {
           "type": "boolean"
         },
+        "teacherUids": {
+          "type": "array",
+          "description": "Bounded list of assigned/homeroom teacher UIDs for this rombel (max 20)"
+        },
         "createdBy": {
           "type": "string",
           "minLength": 1,
@@ -1655,6 +1677,10 @@
           "minLength": 1,
           "maxLength": 100
         },
+        "teacherUids": {
+          "type": "array",
+          "description": "Bounded list of assigned/homeroom teacher UIDs for the exam's target class (max 20)"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -1710,6 +1736,14 @@
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "classId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "teacherUids": {
+          "type": "array",
+          "description": "Bounded list of assigned/homeroom teacher UIDs for the student's class (max 20)"
         },
         "answers": {
           "type": "object",
@@ -1824,6 +1858,10 @@
           "minLength": 1,
           "maxLength": 100
         },
+        "teacherUids": {
+          "type": "array",
+          "description": "Bounded list of assigned/homeroom teacher UIDs for this class (max 20)"
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -1834,6 +1872,149 @@
         }
       },
       "required": ["id", "studentId", "studentName", "studentUid", "parentUids", "classId", "className", "date", "academicYear", "category", "description", "points", "sanction", "status", "reportedByUid", "reportedByName", "createdAt", "updatedAt"]
+    },
+    "TeachingJournal": {
+      "title": "TeachingJournal",
+      "description": "Teacher daily instructional journal entries scoped by assigned class",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "semester": {
+          "type": "string",
+          "enum": ["Ganjil 2026/2027", "Genap 2026/2027"]
+        },
+        "classId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "className": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "lessonHours": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "topic": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 200
+        },
+        "activities": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 1200
+        },
+        "method": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "presentCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "absentCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "absentNotes": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "reflection": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Terlaksana", "Perlu Tindak Lanjut", "Penugasan Mandiri"]
+        },
+        "teacherUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "teacherName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "teacherUids": {
+          "type": "array",
+          "description": "Bounded list of assigned/homeroom teacher UIDs for this class (max 20)"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "date", "semester", "classId", "className", "subject", "lessonHours", "topic", "activities", "method", "presentCount", "absentCount", "absentNotes", "reflection", "status", "teacherUid", "teacherName", "createdAt", "updatedAt"]
+    },
+    "LmsMedia": {
+      "title": "LmsMedia",
+      "description": "Compressed embedded question illustration uploaded from Excel templates or exam editor",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dataUrl": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 140000,
+          "pattern": "^data:image/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$"
+        },
+        "mimeType": {
+          "type": "string",
+          "enum": ["image/png", "image/jpeg", "image/webp", "image/gif"]
+        },
+        "isPublicExamAsset": {
+          "type": "boolean"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "dataUrl", "mimeType", "isPublicExamAsset", "createdBy", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1924,6 +2105,14 @@
     "/studentViolations/{violationId}": {
       "schema": { "$ref": "#/entities/StudentViolation" },
       "description": "Student disciplinary infractions, conduct points, and sanctions (Buku Catatan Kedisiplinan / BK)"
+    },
+    "/teachingJournals/{journalId}": {
+      "schema": { "$ref": "#/entities/TeachingJournal" },
+      "description": "Teacher daily instructional journals scoped by assigned class"
+    },
+    "/lmsMedia/{mediaId}": {
+      "schema": { "$ref": "#/entities/LmsMedia" },
+      "description": "Embedded illustration assets extracted from Excel question imports"
     }
   }
 }
