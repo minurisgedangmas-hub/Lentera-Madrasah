@@ -5,6 +5,7 @@ import {
   Download,
   Edit3,
   FileSpreadsheet,
+  KeyRound,
   Search,
   Trash2,
   Upload,
@@ -36,8 +37,9 @@ import {
   TeacherExcelParseResult,
 } from '../utils/teacherExcel';
 import { HomeroomTeacherSettingsView } from './HomeroomTeacherSettingsView';
+import { TeacherNikAccountsView } from './TeacherNikAccountsView';
 
-export type GuruSubmenu = 'direktori' | 'wali_kelas';
+export type GuruSubmenu = 'direktori' | 'akun_nik' | 'wali_kelas';
 
 interface TeacherDirectoryViewProps {
   teachers: TeacherRecord[];
@@ -73,12 +75,14 @@ export function TeacherDirectoryView({
   const [birthPlace, setBirthPlace] = useState('');
   const [birthDate, setBirthDate] = useState('');
   const [gender, setGender] = useState<TeacherGender>('Laki-laki');
+  const [nik, setNik] = useState('');
   const [nuptkNpkPegId, setNuptkNpkPegId] = useState('');
   const [tmt, setTmt] = useState('');
   const [position, setPosition] = useState('');
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
   const [savingManual, setSavingManual] = useState(false);
+  const [selectedTeacherForNik, setSelectedTeacherForNik] = useState<TeacherRecord | null>(null);
 
   // Excel Upload & Preview State
   const [parsingFile, setParsingFile] = useState(false);
@@ -123,6 +127,7 @@ export function TeacherDirectoryView({
     setBirthPlace('');
     setBirthDate('');
     setGender('Laki-laki');
+    setNik('');
     setNuptkNpkPegId('');
     setTmt('');
     setPosition('');
@@ -144,6 +149,7 @@ export function TeacherDirectoryView({
     setBirthPlace(teacher.birthPlace);
     setBirthDate(teacher.birthDate);
     setGender(teacher.gender);
+    setNik(teacher.nik || '');
     setNuptkNpkPegId(teacher.nuptkNpkPegId);
     setTmt(teacher.tmt);
     setPosition(teacher.position);
@@ -176,11 +182,13 @@ export function TeacherDirectoryView({
         birthPlace: birthPlace.trim(),
         birthDate: birthDate.trim(),
         gender,
+        nik: nik.trim(),
         nuptkNpkPegId: nuptkNpkPegId.trim(),
         tmt: tmt.trim(),
         position: cleanPosition,
         phone: phone.trim(),
         address: address.trim(),
+        ...(editingTeacher?.teacherUid ? { teacherUid: editingTeacher.teacherUid } : {}),
         isActive: true,
       };
 
@@ -313,6 +321,18 @@ export function TeacherDirectoryView({
         </button>
         <button
           type="button"
+          onClick={() => onChangeSubmenu('akun_nik')}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+            activeSubmenu === 'akun_nik'
+              ? 'bg-[#064E3B] text-white shadow-xs'
+              : 'text-slate-700 hover:bg-emerald-50 hover:text-emerald-900'
+          }`}
+        >
+          <KeyRound className={`w-4 h-4 ${activeSubmenu === 'akun_nik' ? 'text-[#F3D88B]' : 'text-[#064E3B]'}`} />
+          <span>Akun Guru (NIK)</span>
+        </button>
+        <button
+          type="button"
           onClick={() => onChangeSubmenu('wali_kelas')}
           className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
             activeSubmenu === 'wali_kelas'
@@ -325,7 +345,16 @@ export function TeacherDirectoryView({
         </button>
       </div>
 
-      {activeSubmenu === 'wali_kelas' ? (
+      {activeSubmenu === 'akun_nik' ? (
+        <TeacherNikAccountsView
+          teachers={teachers}
+          classes={classes}
+          allUsers={allUsers}
+          madrasahName={madrasahName}
+          initialTeacher={selectedTeacherForNik}
+          onClearInitialTeacher={() => setSelectedTeacherForNik(null)}
+        />
+      ) : activeSubmenu === 'wali_kelas' ? (
         <HomeroomTeacherSettingsView
           teachers={teachers}
           classes={classes}
@@ -357,6 +386,14 @@ export function TeacherDirectoryView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => onChangeSubmenu('akun_nik')}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-emerald-400/40 bg-emerald-800/80 text-[#F3D88B] text-sm font-semibold hover:bg-emerald-800 transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <KeyRound className="w-4 h-4" />
+            <span>Buat Akun Guru (NIK)</span>
+          </button>
           <button
             type="button"
             onClick={downloadTeacherExcelTemplate}
@@ -695,6 +732,20 @@ export function TeacherDirectoryView({
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                NIK (Untuk Login Guru)
+              </label>
+              <input
+                type="text"
+                maxLength={LIMITS.NIK_MAX}
+                value={nik}
+                onChange={(e) => setNik(e.target.value)}
+                placeholder="Contoh: 3275011205900001"
+                className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white font-mono text-sm text-slate-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-700"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                 NUPTK / NPK / Peg. Id
               </label>
               <input
@@ -881,8 +932,16 @@ export function TeacherDirectoryView({
                     <td className="px-4 py-3 font-mono text-xs text-slate-500 tabular-nums whitespace-nowrap">
                       {t.orderNo || index + 1}
                     </td>
-                    <td className="px-4 py-3 font-semibold text-slate-900 whitespace-nowrap">
-                      {t.fullName}
+                    <td className="px-4 py-3 whitespace-nowrap">
+                      <p className="font-semibold text-slate-900">{t.fullName}</p>
+                      {(t.nik || t.teacherUid) && (
+                        <p className="text-[11px] font-mono text-slate-500 mt-0.5">
+                          {t.nik ? `NIK: ${t.nik}` : ''}
+                          {t.teacherUid ? (
+                            <span className="ml-1.5 text-emerald-700 font-semibold">· Akun Aktif</span>
+                          ) : null}
+                        </p>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-slate-700 whitespace-nowrap">
                       <span>{t.birthPlace || '-'}</span>
@@ -931,6 +990,17 @@ export function TeacherDirectoryView({
                         </div>
                       ) : (
                         <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedTeacherForNik(t);
+                              onChangeSubmenu('akun_nik');
+                            }}
+                            title="Buat / kelola akun login NIK guru"
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-amber-700 hover:bg-amber-50 cursor-pointer"
+                          >
+                            <KeyRound className="w-4 h-4" />
+                          </button>
                           <button
                             type="button"
                             onClick={() => handleOpenEditForm(t)}

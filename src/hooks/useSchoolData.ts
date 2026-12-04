@@ -3,7 +3,9 @@ import {
   collection,
   deleteDoc,
   doc,
+  type DocumentData,
   onSnapshot,
+  type Query,
   query,
   where,
 } from 'firebase/firestore';
@@ -35,6 +37,7 @@ import {
   StudentRecord,
   StudentViolationRecord,
   TeacherRecord,
+  TeachingJournalRecord,
   UserProfile,
   MadrasahRegistrationRecord,
 } from '../types/school';
@@ -44,6 +47,40 @@ function sortByCreatedDesc<T extends { createdAt?: { toMillis?: () => number } }
     const ta = a.createdAt?.toMillis ? a.createdAt.toMillis() : 0;
     const tb = b.createdAt?.toMillis ? b.createdAt.toMillis() : 0;
     return tb - ta;
+  });
+}
+
+function attachMergedSnapshots<T extends { id: string }>(
+  queries: Array<Query<DocumentData>>,
+  onMerged: (items: T[]) => void,
+  opTarget: string,
+  sortFn?: (items: T[]) => T[],
+  unsubs?: Array<() => void>
+) {
+  const buckets = queries.map(() => new Map<string, T>());
+  const emit = () => {
+    const merged = new Map<string, T>();
+    for (const bucket of buckets) {
+      bucket.forEach((val, key) => merged.set(key, val));
+    }
+    const list = Array.from(merged.values());
+    onMerged(sortFn ? sortFn(list) : list);
+  };
+  queries.forEach((q, idx) => {
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const nextBucket = new Map<string, T>();
+        snap.docs.forEach((d) => {
+          const data = d.data() as T;
+          nextBucket.set(data.id || d.id, data);
+        });
+        buckets[idx] = nextBucket;
+        emit();
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, opTarget)
+    );
+    if (unsubs) unsubs.push(unsub);
   });
 }
 
@@ -154,6 +191,7 @@ export function useSchoolData() {
   const [lmsSubmissions, setLmsSubmissions] = useState<LmsExamSubmissionRecord[]>([]);
   const [grades, setGrades] = useState<GradeRecord[]>([]);
   const [studentViolations, setStudentViolations] = useState<StudentViolationRecord[]>([]);
+  const [teachingJournals, setTeachingJournals] = useState<TeachingJournalRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [latestToast, setLatestToast] = useState<NotificationRecord | null>(null);
 
@@ -184,6 +222,7 @@ export function useSchoolData() {
       setLmsSubmissions([]);
       setGrades([]);
       setStudentViolations([]);
+      setTeachingJournals([]);
       setLoading(false);
       initialNotifLoadedRef.current = false;
       knownNotifIdsRef.current.clear();
@@ -244,71 +283,141 @@ export function useSchoolData() {
     );
 
     // 4. Attendance
-    const attQuery =
-      role === 'admin'
-        ? collection(db, 'attendance')
-        : role === 'guru'
-        ? query(collection(db, 'attendance'), where('teacherUid', '==', uid))
-        : role === 'siswa'
-        ? query(collection(db, 'attendance'), where('studentUid', '==', uid))
-        : query(collection(db, 'attendance'), where('parentUids', 'array-contains', uid));
+    if (role === 'guru') {
+      attachMergedSnapshots<AttendanceRecord>(
+        [
+          query(collection(db, 'attendance'), where('teacherUid', '==', uid)),
+          query(collection(db, 'attendance'), where('teacherUids', 'array-contains', uid)),
+        ],
+        setAttendance,
+        'attendance',
+        (items) => [...items].sort((a, b) => b.date.localeCompare(a.date)),
+        unsubs
+      );
+    } else {
+      const attQuery =
+        role === 'admin'
+          ? collection(db, 'attendance')
+          : role === 'siswa'
+          ? query(collection(db, 'attendance'), where('studentUid', '==', uid))
+          : query(collection(db, 'attendance'), where('parentUids', 'array-contains', uid));
 
-    unsubs.push(
-      onSnapshot(
-        attQuery,
-        (snap) => {
-          setAttendance(
-            [...snap.docs.map((d) => d.data() as AttendanceRecord)].sort((a, b) =>
-              b.date.localeCompare(a.date)
-            )
-          );
-        },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'attendance')
-      )
-    );
+      unsubs.push(
+        onSnapshot(
+          attQuery,
+          (snap) => {
+            setAttendance(
+              [...snap.docs.map((d) => d.data() as AttendanceRecord)].sort((a, b) =>
+                b.date.localeCompare(a.date)
+              )
+            );
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'attendance')
+        )
+      );
+    }
 
     // 5b. Grades (Nilai Akademik Siswa)
-    const gradesQuery =
-      role === 'admin'
-        ? collection(db, 'grades')
-        : role === 'guru'
-        ? query(collection(db, 'grades'), where('teacherUid', '==', uid))
-        : role === 'siswa'
-        ? query(collection(db, 'grades'), where('studentUid', '==', uid))
-        : query(collection(db, 'grades'), where('parentUids', 'array-contains', uid));
+    if (role === 'guru') {
+      attachMergedSnapshots<GradeRecord>(
+        [
+          query(collection(db, 'grades'), where('teacherUid', '==', uid)),
+          query(collection(db, 'grades'), where('teacherUids', 'array-contains', uid)),
+        ],
+        setGrades,
+        'grades',
+        sortByCreatedDesc,
+        unsubs
+      );
+    } else {
+      const gradesQuery =
+        role === 'admin'
+          ? collection(db, 'grades')
+          : role === 'siswa'
+          ? query(collection(db, 'grades'), where('studentUid', '==', uid))
+          : query(collection(db, 'grades'), where('parentUids', 'array-contains', uid));
 
-    unsubs.push(
-      onSnapshot(
-        gradesQuery,
-        (snap) => {
-          const items = snap.docs.map((d) => d.data() as GradeRecord);
-          setGrades(sortByCreatedDesc(items));
-        },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'grades')
-      )
-    );
+      unsubs.push(
+        onSnapshot(
+          gradesQuery,
+          (snap) => {
+            const items = snap.docs.map((d) => d.data() as GradeRecord);
+            setGrades(sortByCreatedDesc(items));
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'grades')
+        )
+      );
+    }
 
     // 5c. Student Violations (Buku Kedisiplinan / BK)
-    const vioQuery =
-      role === 'admin'
-        ? collection(db, 'studentViolations')
-        : role === 'guru'
-        ? query(collection(db, 'studentViolations'), where('reportedByUid', '==', uid))
-        : role === 'siswa'
-        ? query(collection(db, 'studentViolations'), where('studentUid', '==', uid))
-        : query(collection(db, 'studentViolations'), where('parentUids', 'array-contains', uid));
+    if (role === 'guru') {
+      attachMergedSnapshots<StudentViolationRecord>(
+        [
+          query(collection(db, 'studentViolations'), where('reportedByUid', '==', uid)),
+          query(collection(db, 'studentViolations'), where('teacherUids', 'array-contains', uid)),
+        ],
+        setStudentViolations,
+        'studentViolations',
+        (items) => [...items].sort((a, b) => b.date.localeCompare(a.date)),
+        unsubs
+      );
+    } else {
+      const vioQuery =
+        role === 'admin'
+          ? collection(db, 'studentViolations')
+          : role === 'siswa'
+          ? query(collection(db, 'studentViolations'), where('studentUid', '==', uid))
+          : query(collection(db, 'studentViolations'), where('parentUids', 'array-contains', uid));
 
-    unsubs.push(
-      onSnapshot(
-        vioQuery,
-        (snap) => {
-          const items = snap.docs.map((d) => d.data() as StudentViolationRecord);
-          items.sort((a, b) => b.date.localeCompare(a.date));
-          setStudentViolations(items);
-        },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'studentViolations')
-      )
-    );
+      unsubs.push(
+        onSnapshot(
+          vioQuery,
+          (snap) => {
+            const items = snap.docs.map((d) => d.data() as StudentViolationRecord);
+            items.sort((a, b) => b.date.localeCompare(a.date));
+            setStudentViolations(items);
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'studentViolations')
+        )
+      );
+    }
+
+    // 5d. Teaching Journals (Jurnal Mengajar - Admin & Guru only)
+    const sortJournalsDesc = (items: TeachingJournalRecord[]) =>
+      [...items].sort((a, b) => {
+        const dateDiff = b.date.localeCompare(a.date);
+        if (dateDiff !== 0) return dateDiff;
+        const ta = a.createdAt?.toMillis ? a.createdAt.toMillis() : 0;
+        const tb = b.createdAt?.toMillis ? b.createdAt.toMillis() : 0;
+        return tb - ta;
+      });
+
+    if (role === 'guru') {
+      attachMergedSnapshots<TeachingJournalRecord>(
+        [
+          query(collection(db, 'teachingJournals'), where('teacherUid', '==', uid)),
+          query(collection(db, 'teachingJournals'), where('teacherUids', 'array-contains', uid)),
+        ],
+        setTeachingJournals,
+        'teachingJournals',
+        sortJournalsDesc,
+        unsubs
+      );
+    } else if (role === 'admin') {
+      unsubs.push(
+        onSnapshot(
+          collection(db, 'teachingJournals'),
+          (snap) => {
+            setTeachingJournals(
+              sortJournalsDesc(snap.docs.map((d) => d.data() as TeachingJournalRecord))
+            );
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'teachingJournals')
+        )
+      );
+    } else {
+      setTeachingJournals([]);
+    }
 
     // 6. Announcements
     const annQuery =
@@ -418,48 +527,63 @@ export function useSchoolData() {
       );
     }
 
-    const examQuery =
-      role === 'admin'
-        ? collection(db, 'lmsExams')
-        : role === 'guru'
-        ? query(collection(db, 'lmsExams'), where('createdBy', '==', uid))
-        : query(collection(db, 'lmsExams'), where('isPublished', '==', true));
-    unsubs.push(
-      onSnapshot(
-        examQuery,
-        (snap) => {
-          setLmsExams(sortByCreatedDesc(snap.docs.map((d) => d.data() as LmsExamRecord)));
-        },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'lmsExams')
-      )
-    );
+    if (role === 'guru') {
+      attachMergedSnapshots<LmsExamRecord>(
+        [
+          query(collection(db, 'lmsExams'), where('createdBy', '==', uid)),
+          query(collection(db, 'lmsExams'), where('teacherUids', 'array-contains', uid)),
+        ],
+        setLmsExams,
+        'lmsExams',
+        sortByCreatedDesc,
+        unsubs
+      );
 
-    const subQuery =
-      role === 'admin'
-        ? collection(db, 'lmsSubmissions')
-        : role === 'guru'
-        ? query(collection(db, 'lmsSubmissions'), where('examCreatedBy', '==', uid))
-        : query(collection(db, 'lmsSubmissions'), where('studentUid', '==', uid));
-    unsubs.push(
-      onSnapshot(
-        subQuery,
-        (snap) => {
-          setLmsSubmissions(sortByCreatedDesc(snap.docs.map((d) => d.data() as LmsExamSubmissionRecord)));
-        },
-        (err) => handleFirestoreError(err, OperationType.LIST, 'lmsSubmissions')
-      )
-    );
-
-    // 10. Student Mutations (admin sees all, teacher sees mutations they created)
-    if (role === 'admin' || role === 'guru') {
-      const mutationQuery =
+      attachMergedSnapshots<LmsExamSubmissionRecord>(
+        [
+          query(collection(db, 'lmsSubmissions'), where('examCreatedBy', '==', uid)),
+          query(collection(db, 'lmsSubmissions'), where('teacherUids', 'array-contains', uid)),
+        ],
+        setLmsSubmissions,
+        'lmsSubmissions',
+        sortByCreatedDesc,
+        unsubs
+      );
+    } else {
+      const examQuery =
         role === 'admin'
-          ? collection(db, 'studentMutations')
-          : query(collection(db, 'studentMutations'), where('createdBy', '==', uid));
-
+          ? collection(db, 'lmsExams')
+          : query(collection(db, 'lmsExams'), where('isPublished', '==', true));
       unsubs.push(
         onSnapshot(
-          mutationQuery,
+          examQuery,
+          (snap) => {
+            setLmsExams(sortByCreatedDesc(snap.docs.map((d) => d.data() as LmsExamRecord)));
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'lmsExams')
+        )
+      );
+
+      const subQuery =
+        role === 'admin'
+          ? collection(db, 'lmsSubmissions')
+          : query(collection(db, 'lmsSubmissions'), where('studentUid', '==', uid));
+      unsubs.push(
+        onSnapshot(
+          subQuery,
+          (snap) => {
+            setLmsSubmissions(sortByCreatedDesc(snap.docs.map((d) => d.data() as LmsExamSubmissionRecord)));
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'lmsSubmissions')
+        )
+      );
+    }
+
+    // 10. Student Mutations (Admin only)
+    if (role === 'admin') {
+      unsubs.push(
+        onSnapshot(
+          collection(db, 'studentMutations'),
           (snap) => {
             const items = snap.docs.map((d) => d.data() as StudentMutationRecord);
             items.sort((a, b) => b.mutationDate.localeCompare(a.mutationDate));
@@ -469,15 +593,10 @@ export function useSchoolData() {
         )
       );
 
-      // 11. Finance Transactions (Keuangan Madrasah)
-      const financeQuery =
-        role === 'admin'
-          ? collection(db, 'financeTransactions')
-          : query(collection(db, 'financeTransactions'), where('createdBy', '==', uid));
-
+      // 11. Finance Transactions (Keuangan Madrasah - Admin only)
       unsubs.push(
         onSnapshot(
-          financeQuery,
+          collection(db, 'financeTransactions'),
           (snap) => {
             const items = sortByCreatedDesc(
               snap.docs.map((d) => d.data() as FinanceTransactionRecord)
@@ -489,15 +608,10 @@ export function useSchoolData() {
         )
       );
 
-      // 11b. ERKAM Annual/Monthly Plans (Keuangan Madrasah)
-      const erkamQuery =
-        role === 'admin'
-          ? collection(db, 'erkamPlans')
-          : query(collection(db, 'erkamPlans'), where('createdBy', '==', uid));
-
+      // 11b. ERKAM Annual/Monthly Plans (Keuangan Madrasah - Admin only)
       unsubs.push(
         onSnapshot(
-          erkamQuery,
+          collection(db, 'erkamPlans'),
           (snap) => {
             const items = snap.docs.map((d) => d.data() as ErkamPlanRecord);
             items.sort((a, b) => {
@@ -511,15 +625,10 @@ export function useSchoolData() {
         )
       );
 
-      // 11c. Bukti Fisik (Daftar Penerima Honor & Pengeluaran BOS)
-      const proofQuery =
-        role === 'admin'
-          ? collection(db, 'physicalProofs')
-          : query(collection(db, 'physicalProofs'), where('createdBy', '==', uid));
-
+      // 11c. Bukti Fisik (Admin only)
       unsubs.push(
         onSnapshot(
-          proofQuery,
+          collection(db, 'physicalProofs'),
           (snap) => {
             const items = sortByCreatedDesc(
               snap.docs.map((d) => d.data() as PhysicalProofRecord)
@@ -531,7 +640,7 @@ export function useSchoolData() {
         )
       );
 
-      // 11d. Customizable Physical Proof Types
+      // 11d. Customizable Physical Proof Types (Admin only)
       unsubs.push(
         onSnapshot(
           query(collection(db, 'physicalProofTypes'), where('isShared', '==', true)),
@@ -544,15 +653,10 @@ export function useSchoolData() {
         )
       );
 
-      // 12. Outgoing Mails (Administrasi Surat Menyurat / Surat Keluar)
-      const mailQuery =
-        role === 'admin'
-          ? collection(db, 'outgoingMails')
-          : query(collection(db, 'outgoingMails'), where('createdBy', '==', uid));
-
+      // 12. Outgoing Mails (Administrasi Surat Menyurat - Admin only)
       unsubs.push(
         onSnapshot(
-          mailQuery,
+          collection(db, 'outgoingMails'),
           (snap) => {
             const items = sortByCreatedDesc(
               snap.docs.map((d) => d.data() as OutgoingMailRecord)
@@ -646,6 +750,7 @@ export function useSchoolData() {
     lmsSubmissions,
     grades,
     studentViolations,
+    teachingJournals,
     attendanceReportLinks,
     loading,
     latestToast,

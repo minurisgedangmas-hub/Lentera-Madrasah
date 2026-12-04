@@ -168,6 +168,7 @@ export function HomeroomTeacherSettingsView({
         teachers.some(
           (t) =>
             t.id === c.homeroomTeacherUid ||
+            t.teacherUid === c.homeroomTeacherUid ||
             t.fullName.trim().toLowerCase() === c.homeroomTeacherName.trim().toLowerCase()
         )
     ).length;
@@ -183,12 +184,21 @@ export function HomeroomTeacherSettingsView({
     return teachers.find(
       (t) =>
         t.id === cls.homeroomTeacherUid ||
+        t.teacherUid === cls.homeroomTeacherUid ||
         t.fullName.trim().toLowerCase() === cls.homeroomTeacherName.trim().toLowerCase()
     );
   };
 
   const findLinkedUserByNameOrUid = (candidate: CandidateOption): UserProfile | undefined => {
     if (candidate.userProfile) return candidate.userProfile;
+    if (candidate.teacherRecord?.teacherUid) {
+      const byUid = allUsers.find(
+        (u) =>
+          (u.role === 'guru' || u.role === 'admin') &&
+          u.uid === candidate.teacherRecord!.teacherUid
+      );
+      if (byUid) return byUid;
+    }
     const normalizedName = candidate.name.trim().toLowerCase();
     return allUsers.find(
       (u) =>
@@ -212,16 +222,24 @@ export function HomeroomTeacherSettingsView({
     setFeedback(null);
     try {
       const linkedUser = findLinkedUserByNameOrUid(chosen);
+      const oldHomeroomUser = allUsers.find(
+        (u) =>
+          (u.role === 'guru' || u.role === 'admin') &&
+          (u.uid === cls.homeroomTeacherUid ||
+            u.displayName.trim().toLowerCase() === cls.homeroomTeacherName.trim().toLowerCase())
+      );
       const classStudents = students.filter((s) => s.classId === cls.id);
 
       await assignHomeroomTeacher({
         schoolClass: cls,
-        homeroomTeacherUid: chosen.uid,
+        homeroomTeacherUid: linkedUser?.uid || chosen.uid,
         homeroomTeacherName: chosen.name,
         teacherRecord: chosen.teacherRecord,
         syncTeacherPosition: syncPosition && Boolean(chosen.teacherRecord),
         linkedUser,
+        oldHomeroomUser,
         classStudents,
+        allClasses: classes,
       });
 
       setFeedback({
@@ -264,6 +282,7 @@ export function HomeroomTeacherSettingsView({
         syncTeacherPosition: syncPosition && Boolean(matchedTeacher),
         linkedUser,
         classStudents,
+        allClasses: classes,
       });
 
       setSelectedMap((prev) => ({ ...prev, [cls.id]: '' }));

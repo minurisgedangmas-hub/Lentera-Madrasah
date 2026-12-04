@@ -26,6 +26,7 @@ import {
   AttendanceReportLink,
   GradeLevel,
   SchoolClass,
+  StudentRecord,
 } from '../types/school';
 
 export const ATTENDANCE_CLASS_LEVELS: AttendanceClassLevel[] = [
@@ -45,6 +46,130 @@ const GRADE_TO_CLASS_LEVEL: Partial<Record<GradeLevel, AttendanceClassLevel>> = 
   V: 'Kelas 5',
   VI: 'Kelas 6',
 };
+
+const DIGIT_TO_CLASS_LEVEL: Record<string, AttendanceClassLevel> = {
+  '1': 'Kelas 1',
+  '2': 'Kelas 2',
+  '3': 'Kelas 3',
+  '4': 'Kelas 4',
+  '5': 'Kelas 5',
+  '6': 'Kelas 6',
+};
+
+const ROMAN_TO_CLASS_LEVEL: Array<[RegExp, AttendanceClassLevel]> = [
+  [/^(?:kelas\s*)?(VI)(?:\b|[\s\-_.]|$)/i, 'Kelas 6'],
+  [/^(?:kelas\s*)?(IV)(?:\b|[\s\-_.]|$)/i, 'Kelas 4'],
+  [/^(?:kelas\s*)?(V)(?:\b|[\s\-_.]|$)/i, 'Kelas 5'],
+  [/^(?:kelas\s*)?(III)(?:\b|[\s\-_.]|$)/i, 'Kelas 3'],
+  [/^(?:kelas\s*)?(II)(?:\b|[\s\-_.]|$)/i, 'Kelas 2'],
+  [/^(?:kelas\s*)?(I)(?:\b|[\s\-_.]|$)/i, 'Kelas 1'],
+];
+
+export function formatCurrentMonthIndonesian(): string {
+  try {
+    const label = new Date().toLocaleDateString('id-ID', {
+      month: 'long',
+      year: 'numeric',
+    });
+    return label.charAt(0).toUpperCase() + label.slice(1);
+  } catch {
+    return 'Bulan Berjalan';
+  }
+}
+
+export function extractRombelSuffix(className: string): string {
+  const cleaned = className.trim();
+  if (!cleaned) return '';
+  const stripped = cleaned
+    .replace(/^(?:kelas\s*)?(?:VI|IV|V|III|II|I|[1-6])[\s\-_.]*/i, '')
+    .trim();
+  return stripped || cleaned;
+}
+
+export function resolveStudentClassAndRombel(
+  student: StudentRecord | null,
+  classes: SchoolClass[] = []
+): { classLevel: AttendanceClassLevel | null; rombel: string; rawClassName: string } {
+  if (!student) {
+    return { classLevel: null, rombel: '', rawClassName: '' };
+  }
+  const matchedClass = classes.find((c) => c.id === student.classId);
+  const rawClassName = (matchedClass?.name || student.className || '').trim();
+  let classLevel: AttendanceClassLevel | null = matchedClass
+    ? GRADE_TO_CLASS_LEVEL[matchedClass.gradeLevel] || null
+    : null;
+
+  if (!classLevel && rawClassName) {
+    const digitMatch = rawClassName.match(/^(?:kelas\s*)?([1-6])(?:\b|[\s\-_.]|[a-zA-Z]|$)/i);
+    if (digitMatch?.[1]) {
+      classLevel = DIGIT_TO_CLASS_LEVEL[digitMatch[1]] || null;
+    } else {
+      for (const [regex, lvl] of ROMAN_TO_CLASS_LEVEL) {
+        if (regex.test(rawClassName)) {
+          classLevel = lvl;
+          break;
+        }
+      }
+    }
+  }
+
+  return {
+    classLevel,
+    rombel: extractRombelSuffix(rawClassName),
+    rawClassName,
+  };
+}
+
+export function matchAttendanceLinkForStudent(
+  student: StudentRecord | null,
+  classes: SchoolClass[],
+  links: AttendanceReportLink[]
+): {
+  matchedLink: AttendanceReportLink | null;
+  classLevel: AttendanceClassLevel | null;
+  rombel: string;
+  sameLevelLinks: AttendanceReportLink[];
+} {
+  const { classLevel, rombel, rawClassName } = resolveStudentClassAndRombel(student, classes);
+  if (!student || links.length === 0) {
+    return { matchedLink: null, classLevel, rombel, sameLevelLinks: [] };
+  }
+
+  const normalize = (val: string) => val.trim().toLowerCase().replace(/\s+/g, '');
+  const normRombel = normalize(rombel);
+  const normRaw = normalize(rawClassName);
+
+  const sameLevelLinks = classLevel
+    ? links.filter((l) => l.classLevel === classLevel)
+    : [];
+
+  let matchedLink: AttendanceReportLink | null = null;
+  if (classLevel) {
+    matchedLink =
+      sameLevelLinks.find((l) => {
+        const lNorm = normalize(l.rombel);
+        const lSuffix = normalize(extractRombelSuffix(l.rombel));
+        return (
+          (normRombel && (lNorm === normRombel || lSuffix === normRombel)) ||
+          (normRaw && lNorm === normRaw)
+        );
+      }) || null;
+
+    if (!matchedLink && sameLevelLinks.length === 1) {
+      matchedLink = sameLevelLinks[0];
+    }
+  }
+
+  if (!matchedLink && normRaw) {
+    matchedLink =
+      links.find((l) => {
+        const lNorm = normalize(l.rombel);
+        return lNorm === normRaw || `${normalize(l.classLevel)}${lNorm}` === normRaw;
+      }) || null;
+  }
+
+  return { matchedLink, classLevel, rombel, sameLevelLinks };
+}
 
 function getHostname(url: string): string {
   try {
@@ -186,18 +311,33 @@ export function AttendanceClassRombelPicker({
   links,
   loading = false,
   requireClassClickFirst = false,
+  preferredLinkId,
   onClose,
 }: {
   links: AttendanceReportLink[];
   loading?: boolean;
   requireClassClickFirst?: boolean;
+  preferredLinkId?: string;
   onClose?: () => void;
 }) {
   const [selectedClass, setSelectedClass] = useState<AttendanceClassLevel | null>(() => {
+    if (preferredLinkId) {
+      const pref = links.find((l) => l.id === preferredLinkId);
+      if (pref) return pref.classLevel;
+    }
     if (requireClassClickFirst) return null;
     return links[0]?.classLevel || 'Kelas 1';
   });
-  const [selectedLinkId, setSelectedLinkId] = useState<string>('');
+  const [selectedLinkId, setSelectedLinkId] = useState<string>(preferredLinkId || '');
+
+  useEffect(() => {
+    if (!preferredLinkId) return;
+    const pref = links.find((l) => l.id === preferredLinkId);
+    if (pref) {
+      setSelectedClass(pref.classLevel);
+      setSelectedLinkId(pref.id);
+    }
+  }, [preferredLinkId, links]);
 
   const linksByClass = useMemo(() => {
     const map = new Map<AttendanceClassLevel, AttendanceReportLink[]>();
@@ -366,6 +506,8 @@ interface AbsensiPreviewViewProps {
   madrasahName?: string;
   canEdit: boolean;
   isAdmin?: boolean;
+  isScopedTeacherAccount?: boolean;
+  classTeacherUidsMap?: Record<string, string[]>;
 }
 
 export function AbsensiPreviewView({
@@ -375,29 +517,78 @@ export function AbsensiPreviewView({
   madrasahName,
   canEdit,
   isAdmin = false,
+  isScopedTeacherAccount = false,
+  classTeacherUidsMap = {},
 }: AbsensiPreviewViewProps) {
   const { firebaseUser, profile } = useAuth();
   const [editingId, setEditingId] = useState<string | null>(null);
   const [formOpen, setFormOpen] = useState(false);
+
+  const allowedClassLevels = useMemo(() => {
+    if (!isScopedTeacherAccount) return ATTENDANCE_CLASS_LEVELS;
+    const levels = classes
+      .map((c) => GRADE_TO_CLASS_LEVEL[c.gradeLevel])
+      .filter((lvl): lvl is AttendanceClassLevel => Boolean(lvl));
+    return Array.from(new Set(levels));
+  }, [isScopedTeacherAccount, classes]);
+
   const [classLevel, setClassLevel] = useState<AttendanceClassLevel>('Kelas 1');
   const [rombel, setRombel] = useState('');
   const [reportUrl, setReportUrl] = useState('');
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [previewLinkId, setPreviewLinkId] = useState<string>('');
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!isScopedTeacherAccount) return;
+    if (allowedClassLevels.length > 0 && !allowedClassLevels.includes(classLevel)) {
+      setClassLevel(allowedClassLevels[0]);
+    }
+  }, [isScopedTeacherAccount, allowedClassLevels, classLevel]);
+
+  const currentMonthLabel = useMemo(() => formatCurrentMonthIndonesian(), []);
 
   const registeredRombelsForClass = useMemo(() => {
     const names = classes
       .filter((c) => GRADE_TO_CLASS_LEVEL[c.gradeLevel] === classLevel)
-      .map((c) => c.name.trim())
+      .map((c) => extractRombelSuffix(c.name))
       .filter(Boolean);
     return Array.from(new Set(names));
   }, [classes, classLevel]);
 
+  const quickRombelChoices = useMemo(() => {
+    if (isScopedTeacherAccount) {
+      return registeredRombelsForClass;
+    }
+    return Array.from(new Set([...registeredRombelsForClass, 'A', 'B', 'C']));
+  }, [isScopedTeacherAccount, registeredRombelsForClass]);
+
+  const classCoverage = useMemo(() => {
+    return classes.map((c) => {
+      const lvl = GRADE_TO_CLASS_LEVEL[c.gradeLevel] || 'Kelas 1';
+      const cleanRombel = extractRombelSuffix(c.name);
+      const matched = links.find(
+        (l) =>
+          l.classLevel === lvl &&
+          (l.rombel.trim().toLowerCase() === cleanRombel.toLowerCase() ||
+            l.rombel.trim().toLowerCase() === c.name.trim().toLowerCase())
+      );
+      return { schoolClass: c, classLevel: lvl, rombel: cleanRombel, matched };
+    });
+  }, [classes, links]);
+
   const resetForm = () => {
     setEditingId(null);
-    setClassLevel('Kelas 1');
-    setRombel('');
+    const defaultLvl =
+      isScopedTeacherAccount && allowedClassLevels.length > 0 ? allowedClassLevels[0] : 'Kelas 1';
+    setClassLevel(defaultLvl);
+    if (isScopedTeacherAccount) {
+      const firstMatch = classes.find((c) => GRADE_TO_CLASS_LEVEL[c.gradeLevel] === defaultLvl);
+      setRombel(firstMatch ? extractRombelSuffix(firstMatch.name) : '');
+    } else {
+      setRombel('');
+    }
     setReportUrl('');
   };
 
@@ -406,6 +597,36 @@ export function AbsensiPreviewView({
     setClassLevel(item.classLevel);
     setRombel(item.rombel);
     setReportUrl(item.reportUrl);
+    setFeedback(null);
+    setFormOpen(true);
+  };
+
+  const handleQuickFillFromClass = (
+    lvl: AttendanceClassLevel,
+    rombelName: string,
+    existing?: AttendanceReportLink
+  ) => {
+    if (existing) {
+      const uid = firebaseUser?.uid || '';
+      const canModify =
+        isAdmin ||
+        existing.createdBy === uid ||
+        (existing.teacherUids || []).includes(uid);
+      if (canModify) {
+        handleStartEdit(existing);
+      } else {
+        setPreviewLinkId(existing.id);
+        setFeedback({
+          type: 'error',
+          text: `Link untuk ${lvl} · Rombel ${existing.rombel} sudah dikelola oleh ${existing.updatedByName}. Pratinjau dibuka di bawah.`,
+        });
+      }
+      return;
+    }
+    setEditingId(null);
+    setClassLevel(lvl);
+    setRombel(rombelName);
+    setReportUrl('');
     setFeedback(null);
     setFormOpen(true);
   };
@@ -441,20 +662,68 @@ export function AbsensiPreviewView({
             l.rombel.trim().toLowerCase() === cleanRombel.toLowerCase()
         );
 
+    const matchedClass = classes.find((c) => {
+      const lvl = GRADE_TO_CLASS_LEVEL[c.gradeLevel];
+      if (lvl !== classLevel) return false;
+      const suffix = extractRombelSuffix(c.name).trim().toLowerCase();
+      return (
+        suffix === cleanRombel.toLowerCase() ||
+        c.name.trim().toLowerCase() === cleanRombel.toLowerCase()
+      );
+    });
+
+    if (isScopedTeacherAccount && !matchedClass) {
+      setFeedback({
+        type: 'error',
+        text:
+          classes.length === 0
+            ? 'Anda belum memiliki kelas diampu. Hubungi Administrator Madrasah.'
+            : `Anda hanya dapat mengelola tautan absensi untuk kelas yang Anda ampu (${classes
+                .map((c) => c.name)
+                .join(', ')}).`,
+      });
+      return;
+    }
+
+    const uid = firebaseUser.uid;
+    const canModifyExisting =
+      !matchedExisting ||
+      isAdmin ||
+      matchedExisting.createdBy === uid ||
+      (matchedExisting.teacherUids || []).includes(uid);
+
+    if (!canModifyExisting && matchedExisting) {
+      setFeedback({
+        type: 'error',
+        text: `Link untuk ${classLevel} · Rombel ${cleanRombel} sudah dibuat oleh ${matchedExisting.updatedByName}. Hubungi Admin atau gunakan nama rombel berbeda.`,
+      });
+      return;
+    }
+
     setSaving(true);
     setFeedback(null);
     try {
-      await saveAttendanceReportLink({
+      const targetTeacherUids = matchedClass
+        ? classTeacherUidsMap[matchedClass.id] ||
+          (matchedClass.homeroomTeacherUid && matchedClass.homeroomTeacherUid !== 'unassigned'
+            ? [matchedClass.homeroomTeacherUid]
+            : undefined)
+        : undefined;
+      const savedId = await saveAttendanceReportLink({
         existingId: matchedExisting?.id,
         classLevel,
         rombel: cleanRombel,
         reportUrl: cleanUrl,
         actorUid: firebaseUser.uid,
         actorName: profile.displayName,
+        teacherUids: targetTeacherUids,
       });
+      if (savedId) {
+        setPreviewLinkId(savedId);
+      }
       setFeedback({
         type: 'success',
-        text: `Link laporan absensi ${classLevel} · Rombel ${cleanRombel} berhasil disimpan.`,
+        text: `Link pantau absensi (${currentMonthLabel}) untuk ${classLevel} · Rombel ${cleanRombel} berhasil disimpan dan langsung tampil di akun siswa.`,
       });
       resetForm();
       setFormOpen(false);
@@ -500,11 +769,15 @@ export function AbsensiPreviewView({
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-[#064E3B] text-xs font-semibold mb-1.5">
+            <CalendarCheck className="w-3.5 h-3.5" />
+            <span>Periode Bulan Berjalan: {currentMonthLabel}</span>
+          </div>
           <h1 className="font-display text-2xl font-bold text-[#111C18]">
-            Laporan Absensi Per Kelas &amp; Rombel
+            Pantau Absensi Siswa Per Kelas (1 Bulan Berjalan)
           </h1>
           <p className="text-sm text-[#4A5550] mt-1">
-            Tempel tautan laporan absensi dari aplikasi eksternal {madrasahName || 'madrasah'} yang dipisahkan per kelas (1–6) dan rombel.
+            Tempel tautan pantauan absensi bulanan {madrasahName || 'madrasah'} untuk tiap kelas &amp; rombel. Link otomatis tampil di akun masing-masing siswa.
           </p>
         </div>
 
@@ -519,10 +792,50 @@ export function AbsensiPreviewView({
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#064E3B] text-[#FAF8F2] text-sm font-medium hover:bg-[#04392B] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Plus className="w-4 h-4" />
-            <span>Tambah Link Kelas &amp; Rombel</span>
+            <span>Tempel Link Kelas</span>
           </button>
         )}
       </div>
+
+      {/* Ringkasan Kelas Terdaftar untuk Pengisian Cepat */}
+      {canEdit && classCoverage.length > 0 && (
+        <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl p-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-semibold text-[#111C18]">
+              Status Tautan Kelas Terdaftar ({classCoverage.filter((x) => Boolean(x.matched)).length}/{classCoverage.length} Rombel Terhubung)
+            </p>
+            <span className="text-[11px] text-[#5C6660]">
+              Klik kelas di bawah untuk menempel atau memperbarui link bulan {currentMonthLabel}
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {classCoverage.map((item) => (
+              <button
+                key={item.schoolClass.id}
+                type="button"
+                onClick={() =>
+                  handleQuickFillFromClass(item.classLevel, item.rombel, item.matched)
+                }
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
+                  item.matched
+                    ? 'bg-[#E4EFE9] border-[#B8D5C6] text-[#064E3B] hover:bg-[#D5E7DD]'
+                    : 'bg-amber-50 border-amber-200 text-amber-900 hover:bg-amber-100'
+                }`}
+              >
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    item.matched ? 'bg-[#064E3B]' : 'bg-amber-500'
+                  }`}
+                />
+                <span>Kelas {item.schoolClass.name}</span>
+                <span className="text-[10px] opacity-80">
+                  ({item.matched ? 'Terhubung' : 'Belum Diisi'})
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {feedback && (
         <div
@@ -555,11 +868,11 @@ export function AbsensiPreviewView({
               <div>
                 <h2 className="text-sm font-semibold text-[#111C18]">
                   {editingId
-                    ? 'Edit Link Laporan Absensi Kelas & Rombel'
-                    : 'Tempel Link Laporan Absensi Per Kelas & Rombel'}
+                    ? `Edit Link Pantau Absensi (${currentMonthLabel})`
+                    : `Tempel Link Pantau Absensi Per Kelas (${currentMonthLabel})`}
                 </h2>
                 <p className="text-xs text-[#5C6660]">
-                  Tautan ini akan muncul pada pilihan kelas di menu Lihat Laporan Absensi halaman depan.
+                  Tautan ini akan langsung tampil di akun siswa sesuai kelas &amp; rombelnya serta dapat dipratinjau di dashboard.
                 </p>
               </div>
             </div>
@@ -589,7 +902,7 @@ export function AbsensiPreviewView({
                   onChange={(e) => setClassLevel(e.target.value as AttendanceClassLevel)}
                   className="w-full px-3.5 py-2.5 rounded-lg border border-[#D4CFC2] bg-white text-sm text-[#111C18] focus:outline-none focus:ring-2 focus:ring-[#064E3B]/25 focus:border-[#064E3B]"
                 >
-                  {ATTENDANCE_CLASS_LEVELS.map((lvl) => (
+                  {allowedClassLevels.map((lvl) => (
                     <option key={lvl} value={lvl}>
                       {lvl}
                     </option>
@@ -610,23 +923,25 @@ export function AbsensiPreviewView({
                   placeholder="Contoh: A, B, C, atau 1A"
                   className="w-full px-3.5 py-2.5 rounded-lg border border-[#D4CFC2] bg-white text-sm text-[#111C18] focus:outline-none focus:ring-2 focus:ring-[#064E3B]/25 focus:border-[#064E3B]"
                 />
-                <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] text-[#5C6660]">Pilih cepat:</span>
-                  {Array.from(new Set([...registeredRombelsForClass, 'A', 'B', 'C'])).map((r) => (
-                    <button
-                      key={r}
-                      type="button"
-                      onClick={() => setRombel(r)}
-                      className={`px-2.5 py-0.5 rounded-md text-[11px] font-medium border cursor-pointer transition-colors ${
-                        rombel.trim() === r
-                          ? 'bg-[#064E3B] text-[#FAF8F2] border-[#064E3B]'
-                          : 'bg-white text-[#4A5550] border-[#D4CFC2] hover:bg-[#F5F3EC]'
-                      }`}
-                    >
-                      {r}
-                    </button>
-                  ))}
-                </div>
+                {quickRombelChoices.length > 0 && (
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] text-[#5C6660]">Pilih cepat:</span>
+                    {quickRombelChoices.map((r) => (
+                      <button
+                        key={r}
+                        type="button"
+                        onClick={() => setRombel(r)}
+                        className={`px-2.5 py-0.5 rounded-md text-[11px] font-medium border cursor-pointer transition-colors ${
+                          rombel.trim() === r
+                            ? 'bg-[#064E3B] text-[#FAF8F2] border-[#064E3B]'
+                            : 'bg-white text-[#4A5550] border-[#D4CFC2] hover:bg-[#F5F3EC]'
+                        }`}
+                      >
+                        {r}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -676,8 +991,12 @@ export function AbsensiPreviewView({
 
           <div className="divide-y divide-[#EFECE2]">
             {links.map((item) => {
+              const uid = firebaseUser?.uid || '';
               const canModifyItem =
-                canEdit && (isAdmin || item.createdBy === firebaseUser?.uid);
+                canEdit &&
+                (isAdmin ||
+                  item.createdBy === uid ||
+                  (item.teacherUids || []).includes(uid));
               return (
                 <div
                   key={item.id}
@@ -698,6 +1017,15 @@ export function AbsensiPreviewView({
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewLinkId(item.id)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#B8D5C6] bg-[#E4EFE9] text-xs font-semibold text-[#064E3B] hover:bg-[#D5E7DD] cursor-pointer"
+                    >
+                      <CalendarCheck className="w-3.5 h-3.5" />
+                      <span>Pratinjau</span>
+                    </button>
+
                     <a
                       href={item.reportUrl}
                       target="_blank"
@@ -740,7 +1068,7 @@ export function AbsensiPreviewView({
 
       {/* Interactive Per-Class & Per-Rombel Preview */}
       {links.length > 0 ? (
-        <AttendanceClassRombelPicker links={links} />
+        <AttendanceClassRombelPicker links={links} preferredLinkId={previewLinkId} />
       ) : fallbackAbsensiReportUrl ? (
         <AttendanceReportIframeBox
           reportUrl={fallbackAbsensiReportUrl}

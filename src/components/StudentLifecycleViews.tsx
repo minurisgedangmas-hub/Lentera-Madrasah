@@ -55,10 +55,12 @@ export function StudentMutationView({
   students,
   classes,
   mutations,
+  classTeacherUidsMap = {},
 }: {
   students: StudentRecord[];
   classes: SchoolClass[];
   mutations: StudentMutationRecord[];
+  classTeacherUidsMap?: Record<string, string[]>;
 }) {
   const { firebaseUser } = useAuth();
   const [mutationTab, setMutationTab] = useState<'masuk' | 'keluar'>('masuk');
@@ -170,6 +172,7 @@ export function StudentMutationView({
         letterNumber: inLetterNumber.trim(),
         reason: inReason.trim(),
         actorUid: firebaseUser.uid,
+        teacherUids: classTeacherUidsMap[targetClass.id],
       });
       setInNisn('');
       setInFullName('');
@@ -810,9 +813,11 @@ export function StudentMutationView({
 export function StudentPromotionView({
   students,
   classes,
+  classTeacherUidsMap = {},
 }: {
   students: StudentRecord[];
   classes: SchoolClass[];
+  classTeacherUidsMap?: Record<string, string[]>;
 }) {
   const sortedClasses = useMemo(() => {
     return [...classes].sort((a, b) => {
@@ -912,6 +917,7 @@ export function StudentPromotionView({
           students: selectedStudents,
           mode: 'promote',
           targetClass,
+          targetClassTeacherUids: classTeacherUidsMap[targetClass.id],
         });
         setFeedback({
           type: 'success',
@@ -1183,11 +1189,13 @@ export function StudentAlumniView({
   classes,
   madrasahName,
   isAdmin,
+  classTeacherUidsMap = {},
 }: {
   students: StudentRecord[];
   classes: SchoolClass[];
   madrasahName?: string;
   isAdmin: boolean;
+  classTeacherUidsMap?: Record<string, string[]>;
 }) {
   const { firebaseUser } = useAuth();
   const [searchQuery, setSearchQuery] = useState('');
@@ -1314,6 +1322,7 @@ export function StudentAlumniView({
           address: address.trim(),
           studentUid: editingAlumni.studentUid || '',
           parentUids: editingAlumni.parentUids || [],
+          teacherUids: classTeacherUidsMap[targetClass.id],
           graduationYear: graduationYear.trim(),
           nextSchool: nextSchool.trim(),
           certificateNumber: certificateNumber.trim(),
@@ -1325,6 +1334,7 @@ export function StudentAlumniView({
           fullName: fullName.trim(),
           schoolClass: targetClass,
           teacherUid: firebaseUser.uid,
+          teacherUids: classTeacherUidsMap[targetClass.id],
           status: 'Alumni',
           gender,
           phone: phone.trim(),

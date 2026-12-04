@@ -69,8 +69,13 @@ import {
   MAX_LMS_QUESTIONS,
   normalizeLmsQuestion,
   parseLmsQuestionsFile,
-  resolveQuestionImageUrl,
 } from '../utils/lmsQuestionExcel';
+import {
+  LMS_ILLUSTRATED_TEMPLATE_PACKS,
+  LMS_PRESET_IMAGES,
+  LmsIllustratedTemplatePack,
+} from '../utils/lmsQuestionMedia';
+import { LmsQuestionImage } from './LmsQuestionImage';
 
 type DraftQuestion = {
   id: string;
@@ -241,11 +246,15 @@ export function LmsExamView({
   submissions = [],
   classes = [],
   students = [],
+  isScopedTeacherAccount = false,
+  classTeacherUidsMap = {},
 }: {
   exams: LmsExamRecord[];
   submissions: LmsExamSubmissionRecord[];
   classes: SchoolClass[];
   students: StudentRecord[];
+  isScopedTeacherAccount?: boolean;
+  classTeacherUidsMap?: Record<string, string[]>;
 }) {
   const { firebaseUser, profile, effectiveRole } = useAuth();
   const isTeacherMode = effectiveRole === 'admin' || effectiveRole === 'guru';
@@ -279,12 +288,16 @@ export function LmsExamView({
     createEmptyDraftQuestion('pg', 1),
   ]);
 
-  // Question Upload State (Teacher)
+  // Question Upload & Illustration Gallery State (Teacher)
   const [uploadPanelOpen, setUploadPanelOpen] = useState(false);
   const [uploadParsing, setUploadParsing] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadResult, setUploadResult] = useState<LmsQuestionUploadResult | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [templateModalOpen, setTemplateModalOpen] = useState(false);
+  const [galleryTargetQuestionIdx, setGalleryTargetQuestionIdx] = useState<number | null>(null);
+  const [copiedPresetId, setCopiedPresetId] = useState<string | null>(null);
+  const [downloadingTemplate, setDownloadingTemplate] = useState(false);
 
   // Student Exam Flow State
   const [activeExam, setActiveExam] = useState<LmsExamRecord | null>(null);
@@ -313,6 +326,8 @@ export function LmsExamView({
     setConfirmResetSubId(null);
     setConfirmSubmitOpen(false);
     setUploadPanelOpen(false);
+    setTemplateModalOpen(false);
+    setGalleryTargetQuestionIdx(null);
     setUploadResult(null);
     setUploadError(null);
     setFeedback(null);
@@ -521,7 +536,7 @@ export function LmsExamView({
     setEditingExamId(null);
     setTitle('');
     setSubject("Al-Qur'an Hadis");
-    setClassId('');
+    setClassId(isScopedTeacherAccount ? classes[0]?.id || '' : '');
     setDurationMinutes(45);
     setPassingScore(75);
     setIsPublished(true);
@@ -540,7 +555,7 @@ export function LmsExamView({
     setEditingExamId(exam.id);
     setTitle(exam.title);
     setSubject(exam.subject);
-    setClassId(exam.classId || '');
+    setClassId(exam.classId || (isScopedTeacherAccount ? classes[0]?.id || '' : ''));
     setDurationMinutes(exam.durationMinutes);
     setPassingScore(exam.passingScore);
     setIsPublished(exam.isPublished);
@@ -606,6 +621,21 @@ export function LmsExamView({
     }
   };
 
+  const handleDownloadExcelTemplate = async () => {
+    setDownloadingTemplate(true);
+    setErrorFeedback(null);
+    setUploadError(null);
+    try {
+      await downloadLmsQuestionTemplate();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal menyiapkan template Excel bergambar.';
+      setErrorFeedback(msg);
+      setUploadError(msg);
+    } finally {
+      setDownloadingTemplate(false);
+    }
+  };
+
   const applyUploadedQuestions = (mode: 'append' | 'replace') => {
     if (!uploadResult || uploadResult.validQuestions.length === 0) return;
 
@@ -623,6 +653,7 @@ export function LmsExamView({
       const isInitialBlankOnly =
         questions.length === 1 &&
         !questions[0].questionText.trim() &&
+        !questions[0].imageUrl?.trim() &&
         questions[0].options.every((o) => !o.trim());
 
       const base = isInitialBlankOnly ? [] : questions;
@@ -631,10 +662,63 @@ export function LmsExamView({
       setQuestions(combined);
       setFeedback(`Berhasil menambahkan ${addedCount} soal baru.`);
     }
-
     setUploadPanelOpen(false);
     setUploadResult(null);
     setUploadError(null);
+  };
+
+  const applyIllustratedTemplatePack = (
+    pack: LmsIllustratedTemplatePack,
+    mode: 'append' | 'replace'
+  ) => {
+    const packDrafts: DraftQuestion[] = pack.questions.map((q, idx) =>
+      lmsQuestionToDraft({
+        ...q,
+        id: `q_tpl_${Date.now()}_${idx + 1}`,
+      })
+    );
+
+    if (mode === 'replace') {
+      setQuestions(packDrafts.slice(0, MAX_LMS_QUESTIONS));
+      if (!title.trim()) {
+        setTitle(`Latihan ${pack.subject} Bergambar`);
+      }
+      setFeedback(`Berhasil memuat ${packDrafts.length} soal bergambar dari "${pack.title}".`);
+    } else {
+      const existingNonEmpty =
+        questions.length === 1 &&
+        !questions[0].questionText.trim() &&
+        !questions[0].imageUrl?.trim() &&
+        questions[0].options.every((o) => !o.trim())
+          ? []
+          : questions;
+      const merged = [...existingNonEmpty, ...packDrafts].slice(0, MAX_LMS_QUESTIONS);
+      setQuestions(merged);
+      setFeedback(`Berhasil menambahkan ${packDrafts.length} soal bergambar dari "${pack.title}".`);
+    }
+    setTemplateModalOpen(false);
+  };
+
+  const handleSelectGalleryImage = (presetId: string) => {
+    if (galleryTargetQuestionIdx === null) return;
+    setQuestions((prev) =>
+      prev.map((item, idx) =>
+        idx === galleryTargetQuestionIdx ? { ...item, imageUrl: presetId } : item
+      )
+    );
+    setGalleryTargetQuestionIdx(null);
+  };
+
+  const handleCopyPresetCode = async (presetId: string) => {
+    try {
+      await navigator.clipboard.writeText(presetId);
+      setCopiedPresetId(presetId);
+      window.setTimeout(() => {
+        setCopiedPresetId((cur) => (cur === presetId ? null : cur));
+      }, 2000);
+    } catch {
+      // Clipboard fallback ignored cleanly
+    }
   };
 
   const handleSaveExam = async (e: React.FormEvent) => {
@@ -755,7 +839,21 @@ export function LmsExamView({
     }
 
     const targetClass = classes.find((c) => c.id === classId);
+    if (isScopedTeacherAccount && !targetClass) {
+      setErrorFeedback(
+        classes.length === 0
+          ? 'Akun Anda belum ditetapkan ke kelas manapun. Hubungi Administrator Madrasah terlebih dahulu.'
+          : 'Pilih salah satu kelas yang Anda ampu sebagai target ujian.'
+      );
+      return;
+    }
     const resolvedClassName = targetClass ? `Kelas ${targetClass.name}` : 'Semua Kelas MI';
+    const targetTeacherUids = targetClass
+      ? classTeacherUidsMap[targetClass.id] ||
+        (targetClass.homeroomTeacherUid && targetClass.homeroomTeacherUid !== 'unassigned'
+          ? [targetClass.homeroomTeacherUid]
+          : undefined)
+      : undefined;
 
     setSubmitting(true);
     try {
@@ -771,6 +869,8 @@ export function LmsExamView({
           randomizeQuestions,
           randomizeOptions,
           isPublished,
+          actorUid: firebaseUser.uid,
+          teacherUids: targetTeacherUids,
         });
         setFeedback(`Ujian "${title}" berhasil diperbarui.`);
       } else {
@@ -787,6 +887,7 @@ export function LmsExamView({
           randomizeQuestions,
           randomizeOptions,
           isPublished,
+          teacherUids: targetTeacherUids,
           actorUid: firebaseUser.uid,
           actorName: profile?.displayName || 'Guru Madrasah',
         });
@@ -952,12 +1053,13 @@ export function LmsExamView({
               <div className="flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
-                  onClick={downloadLmsQuestionTemplate}
-                  className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-[#D4CFC2] bg-white text-xs font-semibold text-[#111C18] hover:bg-[#F5F3EC] transition-colors cursor-pointer"
-                  title="Unduh format template Excel untuk upload banyak soal"
+                  disabled={downloadingTemplate}
+                  onClick={handleDownloadExcelTemplate}
+                  className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-lg border border-[#D4CFC2] bg-white text-xs font-semibold text-[#111C18] hover:bg-[#F5F3EC] disabled:opacity-60 transition-colors cursor-pointer"
+                  title="Unduh template Excel (.xlsx) yang sudah berisi contoh gambar tertempel langsung di sel"
                 >
                   <Download className="w-4 h-4 text-[#064E3B]" />
-                  <span>Download Template Excel</span>
+                  <span>{downloadingTemplate ? 'Menyiapkan Excel...' : 'Download Template Excel'}</span>
                 </button>
                 <button
                   type="button"
@@ -1366,7 +1468,15 @@ export function LmsExamView({
                   {editingExamId ? 'Edit Ujian LMS' : 'Buat Ujian LMS Baru'}
                 </h2>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTemplateModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-amber-300 bg-amber-50 text-xs font-semibold text-amber-950 hover:bg-amber-100 cursor-pointer"
+                >
+                  <ImageIcon className="w-3.5 h-3.5 text-amber-700" />
+                  <span>Template Soal Bergambar</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setUploadPanelOpen(true)}
@@ -1435,7 +1545,10 @@ export function LmsExamView({
                   onChange={(e) => setClassId(e.target.value)}
                   className="w-full px-3 py-2 rounded-lg border border-[#D4CFC2] bg-white text-sm text-[#111C18] focus:outline-none focus:border-[#064E3B]"
                 >
-                  <option value="">Semua Kelas MI</option>
+                  {!isScopedTeacherAccount && <option value="">Semua Kelas MI</option>}
+                  {isScopedTeacherAccount && classes.length === 0 && (
+                    <option value="">Belum ada kelas diampu</option>
+                  )}
                   {classes.map((c) => (
                     <option key={c.id} value={c.id}>
                       Kelas {c.name}
@@ -1676,52 +1789,78 @@ export function LmsExamView({
                     />
                   </div>
 
-                  {/* Optional Image URL */}
-                  <div className="p-3 rounded-lg border border-[#EAE6DB] bg-[#FAF8F2] space-y-2">
-                    <div className="flex items-center justify-between">
+                  {/* Optional Image URL & Built-in Gallery Picker */}
+                  <div className="p-3.5 rounded-lg border border-[#EAE6DB] bg-[#FAF8F2] space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <label className="text-xs font-semibold text-[#4A5550] flex items-center gap-1.5">
                         <ImageIcon className="w-3.5 h-3.5 text-[#064E3B]" />
-                        <span>Link Gambar / Diagram (Opsional)</span>
+                        <span>Gambar / Ilustrasi Soal (Opsional)</span>
                       </label>
-                      {q.imageUrl && (
+                      <div className="flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => {
-                            setQuestions((prev) =>
-                              prev.map((item, idx) => (idx === qIdx ? { ...item, imageUrl: '' } : item))
-                            );
-                          }}
-                          className="text-[11px] text-red-700 hover:underline cursor-pointer"
+                          onClick={() => setGalleryTargetQuestionIdx(qIdx)}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[#064E3B]/30 bg-emerald-50 text-[11px] font-semibold text-[#064E3B] hover:bg-emerald-100 cursor-pointer"
                         >
-                          Hapus Gambar
+                          <ImageIcon className="w-3 h-3" />
+                          <span>Pilih dari Galeri Ilustrasi</span>
                         </button>
-                      )}
+                        {q.imageUrl && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setQuestions((prev) =>
+                                prev.map((item, idx) => (idx === qIdx ? { ...item, imageUrl: '' } : item))
+                              );
+                            }}
+                            className="text-[11px] text-red-700 hover:underline cursor-pointer"
+                          >
+                            Hapus Gambar
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    <input
-                      type="url"
-                      maxLength={500}
-                      value={q.imageUrl || ''}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setQuestions((prev) =>
-                          prev.map((item, idx) => (idx === qIdx ? { ...item, imageUrl: val } : item))
-                        );
-                      }}
-                      placeholder="Tautan Google Drive (publik) atau URL gambar (https://...)"
-                      className="w-full px-3 py-1.5 rounded-md border border-[#D4CFC2] bg-white text-xs font-mono text-[#111C18] focus:outline-none focus:border-[#064E3B]"
-                    />
+                    {q.imageUrl &&
+                    (q.imageUrl.startsWith('data:image/') ||
+                      q.imageUrl.toLowerCase().startsWith('lmsmedia:')) ? (
+                      <div className="px-3 py-2 rounded-md border border-emerald-200 bg-emerald-50/70 text-[11px] font-medium text-[#064E3B] flex items-center justify-between gap-2">
+                        <span>
+                          {q.imageUrl.startsWith('data:image/')
+                            ? 'Gambar ditempel langsung dari file Excel (siap disimpan ke ujian).'
+                            : 'Gambar soal tersimpan aman di Bank Media Ujian.'}
+                        </span>
+                      </div>
+                    ) : (
+                      <input
+                        type="text"
+                        maxLength={500}
+                        value={q.imageUrl || ''}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setQuestions((prev) =>
+                            prev.map((item, idx) => (idx === qIdx ? { ...item, imageUrl: val } : item))
+                          );
+                        }}
+                        placeholder="Pilih dari Galeri Ilustrasi atau tempel kode preset:wudhu / tautan Google Drive / URL HTTPS"
+                        className="w-full px-3 py-1.5 rounded-md border border-[#D4CFC2] bg-white text-xs font-mono text-[#111C18] focus:outline-none focus:border-[#064E3B]"
+                      />
+                    )}
                     {q.imageUrl && (
                       <div className="pt-1 flex items-center gap-3">
-                        <img
-                          src={resolveQuestionImageUrl(q.imageUrl)}
-                          alt={`Preview Soal ${qIdx + 1}`}
-                          className="w-20 h-14 object-cover rounded border border-[#D4CFC2] bg-white"
-                          onError={(e) => {
-                            (e.target as HTMLElement).style.display = 'none';
-                          }}
-                        />
+                        <button
+                          type="button"
+                          onClick={() => setLightboxImageUrl(q.imageUrl!)}
+                          className="relative group shrink-0 cursor-pointer"
+                          title="Klik untuk memperbesar pratinjau"
+                        >
+                          <LmsQuestionImage
+                            imageUrl={q.imageUrl}
+                            alt={`Preview Soal ${qIdx + 1}`}
+                            className="w-24 h-16 object-cover rounded border border-[#D4CFC2] bg-white"
+                          />
+                        </button>
                         <p className="text-[11px] text-[#5C6660]">
-                          Preview gambar berhasil dimuat. Siswa dapat memperbesar gambar saat ujian berlangsung.
+                          Ilustrasi soal terpasang. Klik gambar untuk memperbesar atau ganti kapan saja.
                         </p>
                       </div>
                     )}
@@ -2129,7 +2268,9 @@ export function LmsExamView({
                 <p className="text-xs font-semibold text-[#111C18]">
                   Pilih file soal dari komputer Anda
                 </p>
-                <p className="text-[11px] text-[#5C6660]">Format .xlsx, .xls, .csv, .json (maks. 2 MB)</p>
+                <p className="text-[11px] text-[#5C6660]">
+                  Format .xlsx (mendukung gambar tertempel langsung di dalam Excel), .xls, .csv, .json (maks. 8 MB)
+                </p>
               </div>
 
               <input
@@ -2150,18 +2291,19 @@ export function LmsExamView({
                 </label>
                 <button
                   type="button"
-                  onClick={downloadLmsQuestionTemplate}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#D4CFC2] bg-white text-xs font-medium text-[#111C18] hover:bg-[#F5F3EC] cursor-pointer"
+                  disabled={downloadingTemplate}
+                  onClick={handleDownloadExcelTemplate}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#D4CFC2] bg-white text-xs font-medium text-[#111C18] hover:bg-[#F5F3EC] disabled:opacity-60 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5 text-[#064E3B]" />
-                  <span>Download Format Excel</span>
+                  <span>{downloadingTemplate ? 'Menyiapkan Excel...' : 'Download Format Excel'}</span>
                 </button>
               </div>
             </div>
 
             {uploadParsing && (
               <p className="text-xs text-center text-[#5C6660] animate-pulse">
-                Sedang memproses dan memvalidasi butir soal...
+                Sedang memproses butir soal &amp; mengekstrak gambar dari Excel...
               </p>
             )}
 
@@ -2214,6 +2356,27 @@ export function LmsExamView({
                   </div>
                 </div>
 
+                {uploadResult.validQuestions.some((q) => Boolean(q.imageUrl)) && (
+                  <div className="p-2.5 rounded-lg border border-emerald-200 bg-emerald-50 text-xs text-[#064E3B] space-y-2">
+                    <p className="font-semibold">
+                      {uploadResult.validQuestions.filter((q) => Boolean(q.imageUrl)).length} soal memiliki gambar tertempel / terlampir yang berhasil diekstrak:
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {uploadResult.validQuestions
+                        .filter((q) => Boolean(q.imageUrl))
+                        .slice(0, 8)
+                        .map((q, idx) => (
+                          <LmsQuestionImage
+                            key={idx}
+                            imageUrl={q.imageUrl}
+                            alt={`Ekstrak Gambar ${idx + 1}`}
+                            className="w-12 h-9 rounded object-cover border border-emerald-300 bg-white"
+                          />
+                        ))}
+                    </div>
+                  </div>
+                )}
+
                 {uploadResult.invalidCount > 0 && (
                   <p className="text-[11px] text-amber-800">
                     Perhatian: Ditemukan {uploadResult.invalidCount} baris tidak valid yang akan dilewati.
@@ -2238,6 +2401,208 @@ export function LmsExamView({
                 </div>
               </div>
             )}
+
+            {/* Info & optional code reference for Excel */}
+            <div className="pt-3 border-t border-[#EAE6DB] space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-[#111C18]">
+                  Cara Menyertakan Gambar di Excel: langsung tempel gambar di kolom D atau klik kode bawaan
+                </p>
+                <span className="text-[11px] text-[#5C6660]">Klik kode untuk menyalin (opsional)</span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {LMS_PRESET_IMAGES.map((img) => (
+                  <button
+                    key={img.id}
+                    type="button"
+                    onClick={() => handleCopyPresetCode(img.id)}
+                    className="flex items-center gap-2 p-2 rounded-lg border border-[#EAE6DB] bg-[#FAF8F2] hover:border-[#064E3B]/40 text-left cursor-pointer"
+                  >
+                    <img
+                      src={img.src}
+                      alt={img.title}
+                      className="w-10 h-8 rounded object-cover border border-[#DDD9CE] shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <p className="font-mono text-[11px] font-bold text-[#064E3B] truncate">
+                        {copiedPresetId === img.id ? 'Tersalin!' : img.id}
+                      </p>
+                      <p className="text-[10px] text-[#5C6660] truncate">{img.title}</p>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Illustrated Question Template Packs */}
+      {templateModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+          onClick={() => setTemplateModalOpen(false)}
+        >
+          <div
+            className="bg-white rounded-2xl max-w-3xl w-full p-6 space-y-5 border border-[#DDD9CE] shadow-2xl max-h-[90vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-[#EAE6DB]">
+              <div>
+                <h3 className="font-display text-lg font-bold text-[#111C18]">
+                  Template Paket Soal Bergambar Siap Pakai
+                </h3>
+                <p className="text-xs text-[#5C6660] mt-0.5">
+                  Pilih paket soal lengkap dengan ilustrasi menarik agar siswa lebih antusias mengerjakan ujian. Anda tetap dapat mengedit teks, poin, atau gambar setelah dimuat.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTemplateModalOpen(false)}
+                className="p-1 text-[#8A928C] hover:text-[#111C18] cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-4">
+              {LMS_ILLUSTRATED_TEMPLATE_PACKS.map((pack) => {
+                const previewAsset =
+                  LMS_PRESET_IMAGES.find((img) => img.id === pack.previewImageId) ||
+                  LMS_PRESET_IMAGES[0];
+                return (
+                  <div
+                    key={pack.id}
+                    className="rounded-xl border border-[#DDD9CE] bg-[#FAF8F2] p-4 flex flex-col sm:flex-row gap-4 items-start"
+                  >
+                    <img
+                      src={previewAsset.src}
+                      alt={pack.title}
+                      className="w-full sm:w-40 h-28 object-cover rounded-lg border border-[#D4CFC2] bg-white shrink-0"
+                    />
+                    <div className="flex-1 min-w-0 space-y-2">
+                      <div>
+                        <p className="text-[11px] font-semibold text-[#064E3B]">
+                          {pack.subject} · {pack.questions.length} Butir Soal Bergambar
+                        </p>
+                        <h4 className="font-display text-base font-bold text-[#111C18]">
+                          {pack.title}
+                        </h4>
+                        <p className="text-xs text-[#5C6660] mt-1 leading-relaxed">
+                          {pack.description}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => applyIllustratedTemplatePack(pack, 'append')}
+                          className="px-3.5 py-1.5 rounded-lg border border-[#064E3B] bg-white text-xs font-semibold text-[#064E3B] hover:bg-emerald-50 cursor-pointer"
+                        >
+                          Tambahkan ke Daftar Soal
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => applyIllustratedTemplatePack(pack, 'replace')}
+                          className="px-3.5 py-1.5 rounded-lg bg-[#064E3B] text-white text-xs font-semibold hover:bg-[#04392B] cursor-pointer"
+                        >
+                          Gunakan sebagai Soal Utama
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Built-in Question Illustration Gallery Picker */}
+      {galleryTargetQuestionIdx !== null && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+          onClick={() => setGalleryTargetQuestionIdx(null)}
+        >
+          <div
+            className="bg-white rounded-2xl max-w-3xl w-full p-6 space-y-5 border border-[#DDD9CE] shadow-2xl max-h-[90vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-[#EAE6DB]">
+              <div>
+                <h3 className="font-display text-lg font-bold text-[#111C18]">
+                  Galeri Ilustrasi Soal Nomor {galleryTargetQuestionIdx + 1}
+                </h3>
+                <p className="text-xs text-[#5C6660] mt-0.5">
+                  Klik salah satu ilustrasi edukatif di bawah untuk langsung menampilkannya pada soal.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setGalleryTargetQuestionIdx(null)}
+                className="p-1 text-[#8A928C] hover:text-[#111C18] cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {LMS_PRESET_IMAGES.map((img) => {
+                const isSelected =
+                  questions[galleryTargetQuestionIdx]?.imageUrl?.trim().toLowerCase() ===
+                  img.id.toLowerCase();
+                return (
+                  <button
+                    key={img.id}
+                    type="button"
+                    onClick={() => handleSelectGalleryImage(img.id)}
+                    className={`text-left rounded-xl border overflow-hidden transition-all cursor-pointer flex flex-col ${
+                      isSelected
+                        ? 'border-[#064E3B] ring-2 ring-[#064E3B]/30 bg-emerald-50/40'
+                        : 'border-[#DDD9CE] bg-[#FAF8F2] hover:border-[#064E3B]/50'
+                    }`}
+                  >
+                    <div className="aspect-[4/3] w-full bg-white border-b border-[#EAE6DB] overflow-hidden">
+                      <img
+                        src={img.src}
+                        alt={img.title}
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                    <div className="p-3 space-y-1 flex-1">
+                      <p className="text-[11px] font-semibold text-[#064E3B]">{img.subject}</p>
+                      <p className="text-xs font-bold text-[#111C18]">{img.title}</p>
+                      <p className="text-[11px] text-[#5C6660] line-clamp-2">{img.description}</p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Lightbox Modal for Teacher Question Editor */}
+      {screen === 'create' && lightboxImageUrl && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
+          onClick={() => setLightboxImageUrl(null)}
+        >
+          <div
+            className="relative max-w-3xl w-full bg-white rounded-xl p-2 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setLightboxImageUrl(null)}
+              className="absolute top-3 right-3 p-2 rounded-full bg-black/70 text-white hover:bg-black cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+            <LmsQuestionImage
+              imageUrl={lightboxImageUrl}
+              alt="Pratinjau Gambar Soal"
+              className="max-h-[85vh] w-auto mx-auto object-contain rounded"
+            />
           </div>
         </div>
       )}
@@ -2478,8 +2843,8 @@ function StudentExamRoom({
             >
               <X className="w-5 h-5" />
             </button>
-            <img
-              src={resolveQuestionImageUrl(lightboxImageUrl)}
+            <LmsQuestionImage
+              imageUrl={lightboxImageUrl}
               alt="Gambar Soal Diperbesar"
               className="max-h-[85vh] w-auto mx-auto object-contain rounded"
             />
@@ -2598,8 +2963,8 @@ function StudentExamRoom({
           {question.imageUrl && (
             <div className="rounded-xl border border-[#D4CFC2] bg-white p-2 max-w-lg">
               <div className="relative group cursor-pointer" onClick={() => onOpenLightbox(question.imageUrl!)}>
-                <img
-                  src={resolveQuestionImageUrl(question.imageUrl)}
+                <LmsQuestionImage
+                  imageUrl={question.imageUrl}
                   alt="Ilustrasi Soal"
                   className="rounded max-h-64 w-auto mx-auto object-contain"
                 />
@@ -3059,6 +3424,16 @@ function StudentResultReview({
                   <p className="text-sm font-medium text-[#111C18] leading-relaxed">
                     {q.questionText}
                   </p>
+
+                  {q.imageUrl && (
+                    <div className="rounded-lg border border-[#EAE6DB] bg-[#FAF8F2] p-2 max-w-sm">
+                      <LmsQuestionImage
+                        imageUrl={q.imageUrl}
+                        alt={`Ilustrasi Soal ${idx + 1}`}
+                        className="rounded max-h-48 w-auto mx-auto object-contain"
+                      />
+                    </div>
+                  )}
 
                   {/* PG Review */}
                   {q.questionType === 'pg' && (

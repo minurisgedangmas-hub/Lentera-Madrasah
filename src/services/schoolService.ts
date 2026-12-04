@@ -19,15 +19,19 @@ import {
   handleFirestoreError,
   OperationType,
   provisionStudentAuthAccount,
+  provisionTeacherAuthAccount,
 } from '../lib/firebase';
 import {
   clampString,
   DATE_PATTERN,
   generateStudentInitialPassword,
+  generateTeacherInitialPassword,
   LIMITS,
   makeDocId,
+  nikToAuthEmail,
   nisnToAuthEmail,
   normalizeEmailKey,
+  normalizeNikUsername,
   normalizeNisnUsername,
   sanitizeIdToken,
   TIME_PATTERN,
@@ -80,6 +84,7 @@ import {
   LmsExamSubmissionRecord,
   LmsQuestion,
   LmsQuestionType,
+  TeachingJournalStatus,
 } from '../types/school';
 import {
   gradeLmsQuestion,
@@ -93,6 +98,267 @@ import {
   normalizeClassKey,
   type ParsedStudentInput,
 } from '../utils/studentExcel';
+
+const GRADE_LEVEL_TO_ATTENDANCE_LEVEL: Record<string, AttendanceClassLevel> = {
+  I: 'Kelas 1',
+  II: 'Kelas 2',
+  III: 'Kelas 3',
+  IV: 'Kelas 4',
+  V: 'Kelas 5',
+  VI: 'Kelas 6',
+};
+
+function mergeTeacherUids(
+  ...sources: Array<Array<string | undefined | null> | string | undefined | null>
+): string[] {
+  const result = new Set<string>();
+  for (const src of sources) {
+    if (!src) continue;
+    if (Array.isArray(src)) {
+      for (const raw of src) {
+        const clean = (raw || '').trim();
+        if (clean && clean !== 'unassigned') {
+          result.add(clean);
+        }
+      }
+    } else {
+      const clean = src.trim();
+      if (clean && clean !== 'unassigned') {
+        result.add(clean);
+      }
+    }
+  }
+  return Array.from(result).slice(0, LIMITS.TEACHER_UIDS_MAX);
+}
+
+function classMatchesAttendanceLink(cls: SchoolClass, link: AttendanceReportLink): boolean {
+  const expectedLevel = GRADE_LEVEL_TO_ATTENDANCE_LEVEL[cls.gradeLevel];
+  if (expectedLevel && link.classLevel !== expectedLevel) {
+    return false;
+  }
+  const clsNorm = normalizeClassKey(cls.name);
+  const rombelNorm = normalizeClassKey(link.rombel);
+  const combinedNorm = normalizeClassKey(`${cls.gradeLevel} ${link.rombel}`);
+  return (
+    (clsNorm && rombelNorm && clsNorm === rombelNorm) ||
+    (clsNorm && combinedNorm && clsNorm === combinedNorm) ||
+    link.rombel.trim().toLowerCase() === cls.name.trim().toLowerCase()
+  );
+}
+
+async function syncTeacherUidAcrossClassCollections(input: {
+  teacherUid: string;
+  addClassIds: string[];
+  removeClassIds: string[];
+  classes: SchoolClass[];
+}) {
+  const safeUid = sanitizeIdToken(input.teacherUid, '');
+  if (!safeUid) return;
+  const addSet = new Set(input.addClassIds.filter(Boolean));
+  const removeSet = new Set(input.removeClassIds.filter((id) => Boolean(id) && !addSet.has(id)));
+  if (addSet.size === 0 && removeSet.size === 0) return;
+
+  const classMap = new Map(input.classes.map((c) => [c.id, c]));
+  const affectedClassIds = Array.from(new Set([...addSet, ...removeSet]));
+
+  const commitDocPatches = async (
+    patches: Array<{ ref: ReturnType<typeof doc>; data: Record<string, unknown> }>,
+    label: string
+  ) => {
+    if (patches.length === 0) return;
+    const CHUNK = 350;
+    try {
+      for (let i = 0; i < patches.length; i += CHUNK) {
+        const batch = writeBatch(db);
+        for (const p of patches.slice(i, i + CHUNK)) {
+          batch.update(p.ref, p.data);
+        }
+        await batch.commit();
+      }
+    } catch (err) {
+      console.warn(`Sync teacherUids (${label}) skipped:`, err);
+    }
+  };
+
+  const nextTeacherUidsFor = (existing: unknown, mode: 'add' | 'remove'): string[] => {
+    const base = Array.isArray(existing)
+      ? existing.filter((v): v is string => typeof v === 'string' && v.trim().length > 0 && v !== 'unassigned')
+      : [];
+    if (mode === 'add') {
+      return Array.from(new Set([...base, safeUid])).slice(0, LIMITS.TEACHER_UIDS_MAX);
+    }
+    return base.filter((u) => u !== safeUid).slice(0, LIMITS.TEACHER_UIDS_MAX);
+  };
+
+  const studentIdsByClass = new Map<string, string[]>();
+
+  for (const cid of affectedClassIds) {
+    const mode: 'add' | 'remove' = addSet.has(cid) ? 'add' : 'remove';
+
+    // 1. Students
+    try {
+      const stuSnap = await getDocs(query(collection(db, 'students'), where('classId', '==', cid)));
+      const sIds: string[] = [];
+      const stuPatches = stuSnap.docs.map((d) => {
+        sIds.push(d.id);
+        return {
+          ref: d.ref,
+          data: {
+            teacherUids: nextTeacherUidsFor(d.data().teacherUids, mode),
+            updatedAt: serverTimestamp(),
+          },
+        };
+      });
+      studentIdsByClass.set(cid, sIds);
+      await commitDocPatches(stuPatches, `students:${cid}`);
+    } catch (err) {
+      console.warn(`Sync students teacherUids for ${cid} skipped:`, err);
+    }
+
+    // 2. LMS Exams
+    try {
+      const examSnap = await getDocs(query(collection(db, 'lmsExams'), where('classId', '==', cid)));
+      const examPatches = examSnap.docs.map((d) => ({
+        ref: d.ref,
+        data: {
+          teacherUids: nextTeacherUidsFor(d.data().teacherUids, mode),
+          updatedAt: serverTimestamp(),
+        },
+      }));
+      await commitDocPatches(examPatches, `lmsExams:${cid}`);
+    } catch (err) {
+      console.warn(`Sync lmsExams teacherUids for ${cid} skipped:`, err);
+    }
+
+    // 3. LMS Submissions (by classId + legacy backfill by studentId)
+    try {
+      const subDocsMap = new Map<string, { ref: ReturnType<typeof doc>; data: Record<string, unknown> }>();
+      const byClassSnap = await getDocs(query(collection(db, 'lmsSubmissions'), where('classId', '==', cid)));
+      byClassSnap.docs.forEach((d) => subDocsMap.set(d.id, { ref: d.ref, data: d.data() }));
+
+      const classStuIds = studentIdsByClass.get(cid) || [];
+      for (let i = 0; i < classStuIds.length; i += 10) {
+        const stuChunk = classStuIds.slice(i, i + 10);
+        if (stuChunk.length === 0) continue;
+        const byStuSnap = await getDocs(
+          query(collection(db, 'lmsSubmissions'), where('studentId', 'in', stuChunk))
+        );
+        byStuSnap.docs.forEach((d) => subDocsMap.set(d.id, { ref: d.ref, data: d.data() }));
+      }
+
+      const subPatches = Array.from(subDocsMap.values()).map(({ ref, data }) => ({
+        ref,
+        data: {
+          classId: clampString(String(data.classId || cid), 128),
+          teacherUids: nextTeacherUidsFor(data.teacherUids, mode),
+          updatedAt: serverTimestamp(),
+        },
+      }));
+      await commitDocPatches(subPatches, `lmsSubmissions:${cid}`);
+    } catch (err) {
+      console.warn(`Sync lmsSubmissions teacherUids for ${cid} skipped:`, err);
+    }
+
+    // 4. Grades
+    try {
+      const grdSnap = await getDocs(query(collection(db, 'grades'), where('classId', '==', cid)));
+      const grdPatches = grdSnap.docs.map((d) => ({
+        ref: d.ref,
+        data: {
+          teacherUids: nextTeacherUidsFor(d.data().teacherUids, mode),
+          updatedAt: serverTimestamp(),
+        },
+      }));
+      await commitDocPatches(grdPatches, `grades:${cid}`);
+    } catch (err) {
+      console.warn(`Sync grades teacherUids for ${cid} skipped:`, err);
+    }
+
+    // 5. Attendance
+    try {
+      const attSnap = await getDocs(query(collection(db, 'attendance'), where('classId', '==', cid)));
+      const attPatches = attSnap.docs.map((d) => ({
+        ref: d.ref,
+        data: {
+          teacherUids: nextTeacherUidsFor(d.data().teacherUids, mode),
+          updatedAt: serverTimestamp(),
+        },
+      }));
+      await commitDocPatches(attPatches, `attendance:${cid}`);
+    } catch (err) {
+      console.warn(`Sync attendance teacherUids for ${cid} skipped:`, err);
+    }
+
+    // 6. Student Violations
+    try {
+      const vioSnap = await getDocs(query(collection(db, 'studentViolations'), where('classId', '==', cid)));
+      const vioPatches = vioSnap.docs.map((d) => ({
+        ref: d.ref,
+        data: {
+          teacherUids: nextTeacherUidsFor(d.data().teacherUids, mode),
+          updatedAt: serverTimestamp(),
+        },
+      }));
+      await commitDocPatches(vioPatches, `studentViolations:${cid}`);
+    } catch (err) {
+      console.warn(`Sync studentViolations teacherUids for ${cid} skipped:`, err);
+    }
+
+    // 6b. Teaching Journals
+    try {
+      const jrnSnap = await getDocs(query(collection(db, 'teachingJournals'), where('classId', '==', cid)));
+      const jrnPatches = jrnSnap.docs.map((d) => ({
+        ref: d.ref,
+        data: {
+          teacherUids: nextTeacherUidsFor(d.data().teacherUids, mode),
+          updatedAt: serverTimestamp(),
+        },
+      }));
+      await commitDocPatches(jrnPatches, `teachingJournals:${cid}`);
+    } catch (err) {
+      console.warn(`Sync teachingJournals teacherUids for ${cid} skipped:`, err);
+    }
+  }
+
+  // 7. Monthly Attendance Report Links
+  try {
+    const linkSnap = await getDocs(collection(db, 'attendanceReportLinks'));
+    const linkPatches: Array<{ ref: ReturnType<typeof doc>; data: Record<string, unknown> }> = [];
+    for (const d of linkSnap.docs) {
+      const link = d.data() as AttendanceReportLink;
+      let matchedAdd = false;
+      let matchedRemove = false;
+      for (const cid of addSet) {
+        const cls = classMap.get(cid);
+        if (cls && classMatchesAttendanceLink(cls, link)) {
+          matchedAdd = true;
+          break;
+        }
+      }
+      if (!matchedAdd) {
+        for (const cid of removeSet) {
+          const cls = classMap.get(cid);
+          if (cls && classMatchesAttendanceLink(cls, link)) {
+            matchedRemove = true;
+            break;
+          }
+        }
+      }
+      if (matchedAdd || matchedRemove) {
+        linkPatches.push({
+          ref: d.ref,
+          data: {
+            teacherUids: nextTeacherUidsFor(link.teacherUids, matchedAdd ? 'add' : 'remove'),
+            updatedAt: serverTimestamp(),
+          },
+        });
+      }
+    }
+    await commitDocPatches(linkPatches, 'attendanceReportLinks');
+  } catch (err) {
+    console.warn('Sync attendanceReportLinks teacherUids skipped:', err);
+  }
+}
 
 export async function saveMadrasahIdentity(input: {
   namaYayasan: string;
@@ -374,11 +640,15 @@ export async function assignHomeroomTeacher(input: {
   teacherRecord?: TeacherRecord;
   syncTeacherPosition?: boolean;
   linkedUser?: UserProfile;
+  oldHomeroomUser?: UserProfile;
   classStudents?: StudentRecord[];
+  allClasses?: SchoolClass[];
 }) {
   const path = `classes/${input.schoolClass.id}`;
   const safeUid = sanitizeIdToken(input.homeroomTeacherUid, input.schoolClass.homeroomTeacherUid);
   const safeName = clampString(input.homeroomTeacherName, LIMITS.DISPLAY_NAME_MAX);
+  const classList = input.allClasses && input.allClasses.length > 0 ? input.allClasses : [input.schoolClass];
+  const classNameMap = new Map(classList.map((c) => [c.id, c.name]));
 
   const batch = writeBatch(db);
   batch.update(doc(db, 'classes', input.schoolClass.id), {
@@ -388,10 +658,41 @@ export async function assignHomeroomTeacher(input: {
   });
 
   if (input.syncTeacherPosition && input.teacherRecord) {
-    batch.update(doc(db, 'teachers', input.teacherRecord.id), {
+    const teacherPatch: Record<string, unknown> = {
       position: clampString(`Wali Kelas ${input.schoolClass.name}`, LIMITS.TEACHER_POSITION_MAX),
       updatedAt: serverTimestamp(),
+    };
+    if (input.linkedUser && !input.teacherRecord.teacherUid) {
+      teacherPatch.teacherUid = input.linkedUser.uid;
+    }
+    batch.update(doc(db, 'teachers', input.teacherRecord.id), teacherPatch);
+  }
+
+  if (input.oldHomeroomUser && input.oldHomeroomUser.uid !== input.linkedUser?.uid) {
+    const remainingOldClassIds = (input.oldHomeroomUser.classIds || []).filter(
+      (cid) => cid !== input.schoolClass.id
+    );
+    batch.update(doc(db, 'users', input.oldHomeroomUser.uid), {
+      classIds: remainingOldClassIds,
+      updatedAt: serverTimestamp(),
     });
+    const oldDept = remainingOldClassIds
+      .map((cid) => classNameMap.get(cid) || '')
+      .filter(Boolean)
+      .join(', ')
+      .slice(0, 80);
+    batch.set(
+      doc(db, 'publicProfiles', input.oldHomeroomUser.uid),
+      {
+        uid: input.oldHomeroomUser.uid,
+        displayName: input.oldHomeroomUser.displayName,
+        roleLabel: 'Guru',
+        departmentOrClass: oldDept,
+        isPublic: true,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
   }
 
   if (input.linkedUser) {
@@ -402,11 +703,28 @@ export async function assignHomeroomTeacher(input: {
       classIds: updatedClassIds,
       updatedAt: serverTimestamp(),
     });
+    const newDept = updatedClassIds
+      .map((cid) => classNameMap.get(cid) || '')
+      .filter(Boolean)
+      .join(', ')
+      .slice(0, 80);
+    batch.set(
+      doc(db, 'publicProfiles', input.linkedUser.uid),
+      {
+        uid: input.linkedUser.uid,
+        displayName: input.linkedUser.displayName,
+        roleLabel: 'Guru',
+        departmentOrClass: newDept,
+        isPublic: true,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
 
     for (const stu of input.classStudents || []) {
-      const updatedTeacherUids = Array.from(
-        new Set([...(stu.teacherUids || []), input.linkedUser.uid])
-      ).slice(0, LIMITS.TEACHER_UIDS_MAX);
+      const updatedTeacherUids = mergeTeacherUids(stu.teacherUids, [input.linkedUser.uid]).filter(
+        (tid) => tid !== input.oldHomeroomUser?.uid
+      );
       batch.update(doc(db, 'students', stu.id), {
         teacherUids: updatedTeacherUids,
         updatedAt: serverTimestamp(),
@@ -419,6 +737,24 @@ export async function assignHomeroomTeacher(input: {
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
+
+  if (input.oldHomeroomUser && input.oldHomeroomUser.uid !== input.linkedUser?.uid) {
+    await syncTeacherUidAcrossClassCollections({
+      teacherUid: input.oldHomeroomUser.uid,
+      addClassIds: [],
+      removeClassIds: [input.schoolClass.id],
+      classes: classList,
+    });
+  }
+
+  if (input.linkedUser) {
+    await syncTeacherUidAcrossClassCollections({
+      teacherUid: input.linkedUser.uid,
+      addClassIds: [input.schoolClass.id],
+      removeClassIds: [],
+      classes: classList,
+    });
+  }
 }
 
 export async function clearHomeroomTeacher(input: {
@@ -427,8 +763,11 @@ export async function clearHomeroomTeacher(input: {
   syncTeacherPosition?: boolean;
   linkedUser?: UserProfile;
   classStudents?: StudentRecord[];
+  allClasses?: SchoolClass[];
 }) {
   const path = `classes/${input.schoolClass.id}`;
+  const classList = input.allClasses && input.allClasses.length > 0 ? input.allClasses : [input.schoolClass];
+  const classNameMap = new Map(classList.map((c) => [c.id, c.name]));
   const batch = writeBatch(db);
 
   batch.update(doc(db, 'classes', input.schoolClass.id), {
@@ -456,6 +795,23 @@ export async function clearHomeroomTeacher(input: {
       classIds: remainingClassIds,
       updatedAt: serverTimestamp(),
     });
+    const newDept = remainingClassIds
+      .map((cid) => classNameMap.get(cid) || '')
+      .filter(Boolean)
+      .join(', ')
+      .slice(0, 80);
+    batch.set(
+      doc(db, 'publicProfiles', input.linkedUser.uid),
+      {
+        uid: input.linkedUser.uid,
+        displayName: input.linkedUser.displayName,
+        roleLabel: 'Guru',
+        departmentOrClass: newDept,
+        isPublic: true,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
 
     for (const stu of input.classStudents || []) {
       const remainingTeacherUids = (stu.teacherUids || []).filter(
@@ -472,6 +828,15 @@ export async function clearHomeroomTeacher(input: {
     await batch.commit();
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+
+  if (input.linkedUser) {
+    await syncTeacherUidAcrossClassCollections({
+      teacherUid: input.linkedUser.uid,
+      addClassIds: [],
+      removeClassIds: [input.schoolClass.id],
+      classes: classList,
+    });
   }
 }
 
@@ -493,6 +858,7 @@ export async function createStudentRecord(input: {
   studentUid?: string;
   parentUids?: string[];
   teacherUid: string;
+  teacherUids?: string[];
   status?: StudentStatus;
   gender?: TeacherGender;
   birthPlace?: string;
@@ -529,10 +895,7 @@ export async function createStudentRecord(input: {
       className: input.schoolClass.name,
       studentUid: clampString(input.studentUid || '', LIMITS.ID_MAX),
       parentUids,
-      teacherUids: Array.from(new Set([input.teacherUid, input.schoolClass.homeroomTeacherUid])).slice(
-        0,
-        LIMITS.TEACHER_UIDS_MAX
-      ),
+      teacherUids: mergeTeacherUids([input.teacherUid, input.schoolClass.homeroomTeacherUid], input.teacherUids),
       status: input.status || 'Aktif',
       gender: input.gender || 'Laki-laki',
       birthPlace: clampString(input.birthPlace || '', LIMITS.TEACHER_BIRTH_PLACE_MAX),
@@ -577,6 +940,7 @@ export async function updateStudentProfile(
     address: string;
     studentUid: string;
     parentUids: string[];
+    teacherUids?: string[];
     graduationYear?: string;
     nextSchool?: string;
     certificateNumber?: string;
@@ -606,9 +970,10 @@ export async function updateStudentProfile(
       address: clampString(input.address, LIMITS.TEACHER_ADDRESS_MAX),
       studentUid: clampString(input.studentUid, LIMITS.ID_MAX),
       parentUids: input.parentUids.map((u) => u.trim()).filter(Boolean).slice(0, LIMITS.PARENT_UIDS_MAX),
-      teacherUids: Array.from(
-        new Set([...(student.teacherUids || []), input.schoolClass.homeroomTeacherUid])
-      ).slice(0, LIMITS.TEACHER_UIDS_MAX),
+      teacherUids: mergeTeacherUids(
+        input.teacherUids !== undefined ? input.teacherUids : student.teacherUids,
+        [input.schoolClass.homeroomTeacherUid]
+      ),
       graduationYear: clampString(input.graduationYear ?? student.graduationYear ?? '', LIMITS.GRADUATION_YEAR_MAX),
       nextSchool: clampString(input.nextSchool ?? student.nextSchool ?? '', LIMITS.SCHOOL_NAME_MAX),
       certificateNumber: clampString(
@@ -670,6 +1035,7 @@ export async function recordStudentMutationIn(input: {
   letterNumber: string;
   reason: string;
   actorUid: string;
+  teacherUids?: string[];
 }) {
   const studentId = makeDocId('stu');
   const mutationId = makeDocId('mut');
@@ -689,10 +1055,7 @@ export async function recordStudentMutationIn(input: {
     className: input.schoolClass.name,
     studentUid: '',
     parentUids: [],
-    teacherUids: Array.from(new Set([input.actorUid, input.schoolClass.homeroomTeacherUid])).slice(
-      0,
-      LIMITS.TEACHER_UIDS_MAX
-    ),
+    teacherUids: mergeTeacherUids([input.actorUid, input.schoolClass.homeroomTeacherUid], input.teacherUids),
     status: 'Aktif',
     gender: input.gender,
     birthPlace: clampString(input.birthPlace, LIMITS.TEACHER_BIRTH_PLACE_MAX),
@@ -791,6 +1154,7 @@ export async function promoteStudentsBatch(input: {
   students: StudentRecord[];
   mode: 'promote' | 'graduate';
   targetClass?: SchoolClass;
+  targetClassTeacherUids?: string[];
   graduationYear?: string;
 }) {
   if (input.students.length === 0) return 0;
@@ -803,9 +1167,10 @@ export async function promoteStudentsBatch(input: {
       const batch = writeBatch(db);
       for (const stu of chunk) {
         if (input.mode === 'promote' && input.targetClass) {
-          const updatedTeacherUids = Array.from(
-            new Set([...(stu.teacherUids || []), input.targetClass.homeroomTeacherUid])
-          ).slice(0, LIMITS.TEACHER_UIDS_MAX);
+          const updatedTeacherUids = mergeTeacherUids(
+            input.targetClassTeacherUids ?? [input.targetClass.homeroomTeacherUid],
+            [input.targetClass.homeroomTeacherUid]
+          );
           batch.update(doc(db, 'students', stu.id), {
             classId: input.targetClass.id,
             className: input.targetClass.name,
@@ -862,6 +1227,7 @@ export async function recordAttendanceBatchWithNotifications(input: {
   date: string;
   teacherUid: string;
   teacherName: string;
+  teacherUids?: string[];
 }) {
   const safeDate = DATE_PATTERN.test(input.date) ? input.date : todayIsoDate();
   const teacherName = clampString(input.teacherName, LIMITS.DISPLAY_NAME_MAX);
@@ -884,6 +1250,7 @@ export async function recordAttendanceBatchWithNotifications(input: {
       notes,
       teacherUid: input.teacherUid,
       teacherName,
+      teacherUids: mergeTeacherUids(entry.student.teacherUids, [input.teacherUid], input.teacherUids),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -1336,11 +1703,13 @@ export interface TeacherInputPayload {
   birthPlace: string;
   birthDate: string;
   gender: TeacherGender;
+  nik?: string;
   nuptkNpkPegId: string;
   tmt: string;
   position: string;
   phone: string;
   address: string;
+  teacherUid?: string;
   isActive?: boolean;
 }
 
@@ -1354,11 +1723,13 @@ function buildTeacherDocPayload(input: TeacherInputPayload) {
     birthPlace: clampString(input.birthPlace, LIMITS.TEACHER_BIRTH_PLACE_MAX),
     birthDate: clampString(input.birthDate, LIMITS.TEACHER_DATE_MAX),
     gender: input.gender,
+    nik: clampString(input.nik || '', LIMITS.NIK_MAX),
     nuptkNpkPegId: clampString(input.nuptkNpkPegId, LIMITS.TEACHER_ID_NUMBER_MAX),
     tmt: clampString(input.tmt, LIMITS.TEACHER_DATE_MAX),
     position: clampString(input.position, LIMITS.TEACHER_POSITION_MAX),
     phone: clampString(input.phone, LIMITS.TEACHER_PHONE_MAX),
     address: clampString(input.address, LIMITS.TEACHER_ADDRESS_MAX),
+    ...(input.teacherUid !== undefined ? { teacherUid: clampString(input.teacherUid, LIMITS.ID_MAX) } : {}),
     isActive: input.isActive ?? true,
   };
 }
@@ -1706,11 +2077,16 @@ export async function importStudentsBatch(
   entries: ParsedStudentInput[],
   adminUid: string,
   classes: SchoolClass[],
-  adminName?: string
+  adminName?: string,
+  options?: {
+    allowAutoCreateClasses?: boolean;
+    classTeacherUidsMap?: Record<string, string[]>;
+  }
 ): Promise<number> {
   if (entries.length === 0) return 0;
   const CHUNK_SIZE = 400;
   let imported = 0;
+  const allowAutoCreate = options?.allowAutoCreateClasses !== false;
 
   try {
     // 1. Ensure any Excel classes not yet registered in Firestore exist before inserting students
@@ -1721,6 +2097,7 @@ export async function importStudentsBatch(
       gradeLevel: SchoolClass['gradeLevel'];
     }> = [];
     const seenMissingKeys = new Set<string>();
+    const forbiddenClassNames = new Set<string>();
 
     for (const entry of entries) {
       const rawName = (entry.className || '').trim();
@@ -1729,6 +2106,10 @@ export async function importStudentsBatch(
         (entry.classId ? availableClasses.find((c) => c.id === entry.classId) : undefined) ||
         findMatchingSchoolClass(rawName, availableClasses);
       if (!existing) {
+        if (!allowAutoCreate) {
+          forbiddenClassNames.add(rawName);
+          continue;
+        }
         const key = normalizeClassKey(rawName) || rawName.toLowerCase();
         if (!seenMissingKeys.has(key)) {
           seenMissingKeys.add(key);
@@ -1753,6 +2134,18 @@ export async function importStudentsBatch(
           } as SchoolClass);
         }
       }
+    }
+
+    if (!allowAutoCreate && forbiddenClassNames.size > 0) {
+      throw new Error(
+        `Anda hanya dapat mengimpor siswa ke kelas yang Anda ampu (${availableClasses
+          .map((c) => c.name)
+          .join(', ') || 'belum ada'}). Kelas tidak sesuai: ${Array.from(forbiddenClassNames).join(', ')}.`
+      );
+    }
+
+    if (availableClasses.length === 0) {
+      throw new Error('Belum ada kelas terdaftar untuk menampung data siswa.');
     }
 
     if (missingClassDrafts.length > 0) {
@@ -1794,6 +2187,7 @@ export async function importStudentsBatch(
         const className = targetClass ? targetClass.name : entry.className || 'Kelas I A';
         const classId = targetClass ? targetClass.id : '';
         const homeroomUid = targetClass?.homeroomTeacherUid;
+        const extraTeacherUids = classId ? options?.classTeacherUidsMap?.[classId] : undefined;
 
         batch.set(doc(db, 'students', id), {
           id,
@@ -1805,7 +2199,7 @@ export async function importStudentsBatch(
           className,
           studentUid: '',
           parentUids: [],
-          teacherUids: Array.from(new Set([adminUid, homeroomUid])).filter(Boolean),
+          teacherUids: mergeTeacherUids([adminUid, homeroomUid], extraTeacherUids),
           status: 'Aktif',
           gender: entry.gender || 'Laki-laki',
           birthPlace: clampString(entry.birthPlace || '', LIMITS.TEACHER_BIRTH_PLACE_MAX),
@@ -1831,6 +2225,9 @@ export async function importStudentsBatch(
     }
     return imported;
   } catch (err) {
+    if (err instanceof Error && !allowAutoCreate && err.message.startsWith('Anda hanya dapat')) {
+      throw err;
+    }
     handleFirestoreError(err, OperationType.WRITE, 'students');
     return imported;
   }
@@ -2362,10 +2759,12 @@ export async function saveAttendanceReportLink(input: {
   reportUrl: string;
   actorUid: string;
   actorName: string;
+  teacherUids?: string[];
 }) {
   const cleanRombel = clampString(input.rombel, 40);
   const cleanUrl = clampString(input.reportUrl, LIMITS.DRIVE_URL_MAX);
   const actorName = clampString(input.actorName || 'Pengelola Madrasah', LIMITS.DISPLAY_NAME_MAX);
+  const scopedTeacherUids = mergeTeacherUids([input.actorUid], input.teacherUids);
 
   if (input.existingId) {
     const path = `attendanceReportLinks/${input.existingId}`;
@@ -2375,6 +2774,7 @@ export async function saveAttendanceReportLink(input: {
         rombel: cleanRombel,
         reportUrl: cleanUrl,
         isPublic: true,
+        teacherUids: scopedTeacherUids,
         updatedBy: input.actorUid,
         updatedByName: actorName,
         updatedAt: serverTimestamp(),
@@ -2394,6 +2794,7 @@ export async function saveAttendanceReportLink(input: {
       rombel: cleanRombel,
       reportUrl: cleanUrl,
       isPublic: true,
+      teacherUids: scopedTeacherUids,
       createdBy: input.actorUid,
       updatedBy: input.actorUid,
       updatedByName: actorName,
@@ -2528,6 +2929,7 @@ export interface LmsExamInput {
   randomizeQuestions?: boolean;
   randomizeOptions?: boolean;
   isPublished: boolean;
+  teacherUids?: string[];
   actorUid: string;
   actorName: string;
 }
@@ -2629,10 +3031,96 @@ function sanitizeLmsQuestionForWrite(q: LmsQuestion, idx: number) {
   };
 }
 
+async function computeDeterministicMediaId(dataUrl: string): Promise<string> {
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(dataUrl));
+    const hex = Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+    return `lmsimg_${hex.slice(0, 24)}`;
+  }
+  return makeDocId('lmsimg');
+}
+
+export async function saveLmsMediaDataUrl(dataUrl: string, actorUid: string): Promise<string> {
+  const trimmed = String(dataUrl || '').trim();
+  const match = trimmed.match(/^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,[A-Za-z0-9+/=]+$/);
+  if (!match || trimmed.length > 140000) {
+    throw new Error('Gambar soal yang disisipkan melebihi batas ukuran aman (maks. ~100 KB setelah kompresi).');
+  }
+  const normalizedMime = (match[1] === 'image/jpg' ? 'image/jpeg' : match[1]) as
+    | 'image/png'
+    | 'image/jpeg'
+    | 'image/webp'
+    | 'image/gif';
+  const id = await computeDeterministicMediaId(trimmed);
+  const path = `lmsMedia/${id}`;
+  try {
+    const existingSnap = await getDoc(doc(db, 'lmsMedia', id)).catch(() => null);
+    if (existingSnap && existingSnap.exists()) {
+      return `lmsmedia:${id}`;
+    }
+    await setDoc(doc(db, 'lmsMedia', id), {
+      id,
+      dataUrl: trimmed,
+      mimeType: normalizedMime,
+      isPublicExamAsset: true,
+      createdBy: sanitizeIdToken(actorUid, ''),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return `lmsmedia:${id}`;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function getLmsMediaDataUrl(mediaIdOrRef: string): Promise<string | null> {
+  const rawId = String(mediaIdOrRef || '').replace(/^lmsmedia:/i, '').trim();
+  const id = sanitizeIdToken(rawId, '');
+  if (!id) return null;
+  const path = `lmsMedia/${id}`;
+  try {
+    const snap = await getDoc(doc(db, 'lmsMedia', id));
+    if (!snap.exists()) return null;
+    const data = snap.data() as { dataUrl?: unknown };
+    return typeof data.dataUrl === 'string' ? data.dataUrl : null;
+  } catch (err) {
+    console.warn(`Gagal memuat media soal ${path}:`, err);
+    return null;
+  }
+}
+
+export async function persistEmbeddedQuestionImages(
+  questions: LmsQuestion[],
+  actorUid: string
+): Promise<LmsQuestion[]> {
+  const cache = new Map<string, string>();
+  const resolved: LmsQuestion[] = [];
+  for (const q of questions) {
+    const rawImg = typeof q.imageUrl === 'string' ? q.imageUrl.trim() : '';
+    if (rawImg.startsWith('data:image/')) {
+      let ref = cache.get(rawImg);
+      if (!ref) {
+        ref = await saveLmsMediaDataUrl(rawImg, actorUid);
+        cache.set(rawImg, ref);
+      }
+      resolved.push({ ...q, imageUrl: ref });
+    } else {
+      resolved.push(q);
+    }
+  }
+  return resolved;
+}
+
 export async function createLmsExam(input: LmsExamInput) {
   const id = makeDocId('exam');
   const path = `lmsExams/${id}`;
   try {
+    const preparedQuestions = await persistEmbeddedQuestionImages(
+      (input.questions || []).slice(0, MAX_LMS_QUESTIONS),
+      input.actorUid
+    );
     await setDoc(doc(db, 'lmsExams', id), {
       id,
       title: clampString(input.title, 140),
@@ -2643,12 +3131,11 @@ export async function createLmsExam(input: LmsExamInput) {
       startTime: clampString(input.startTime, 30),
       endTime: clampString(input.endTime, 30),
       passingScore: Math.max(0, Math.min(100, input.passingScore || 75)),
-      questions: (input.questions || [])
-        .slice(0, MAX_LMS_QUESTIONS)
-        .map((q, idx) => sanitizeLmsQuestionForWrite(q, idx)),
+      questions: preparedQuestions.map((q, idx) => sanitizeLmsQuestionForWrite(q, idx)),
       randomizeQuestions: !!input.randomizeQuestions,
       randomizeOptions: !!input.randomizeOptions,
       isPublished: !!input.isPublished,
+      teacherUids: mergeTeacherUids([input.actorUid], input.teacherUids),
       createdBy: sanitizeIdToken(input.actorUid, ''),
       createdByName: clampString(input.actorName, 100),
       createdAt: serverTimestamp(),
@@ -2677,9 +3164,11 @@ export async function updateLmsExam(examId: string, input: Partial<LmsExamInput>
       patch.passingScore = Math.max(0, Math.min(100, input.passingScore));
     }
     if (input.questions !== undefined) {
-      patch.questions = input.questions
-        .slice(0, MAX_LMS_QUESTIONS)
-        .map((q, idx) => sanitizeLmsQuestionForWrite(q, idx));
+      const preparedQuestions = await persistEmbeddedQuestionImages(
+        input.questions.slice(0, MAX_LMS_QUESTIONS),
+        input.actorUid || auth.currentUser?.uid || ''
+      );
+      patch.questions = preparedQuestions.map((q, idx) => sanitizeLmsQuestionForWrite(q, idx));
     }
     if (input.randomizeQuestions !== undefined) {
       patch.randomizeQuestions = !!input.randomizeQuestions;
@@ -2688,6 +3177,9 @@ export async function updateLmsExam(examId: string, input: Partial<LmsExamInput>
       patch.randomizeOptions = !!input.randomizeOptions;
     }
     if (input.isPublished !== undefined) patch.isPublished = !!input.isPublished;
+    if (input.teacherUids !== undefined) {
+      patch.teacherUids = mergeTeacherUids([input.actorUid], input.teacherUids);
+    }
 
     await updateDoc(doc(db, 'lmsExams', examId), patch);
   } catch (err) {
@@ -2769,6 +3261,8 @@ export async function submitLmsExam(input: {
     examId: sanitizeIdToken(input.exam.id, ''),
     examTitle: clampString(input.exam.title, 140),
     examCreatedBy: sanitizeIdToken(input.exam.createdBy, ''),
+    classId: clampString(input.student.classId || input.exam.classId || '', 128),
+    teacherUids: mergeTeacherUids(input.student.teacherUids, input.exam.teacherUids, [input.exam.createdBy]),
     studentId: sanitizeIdToken(input.student.id, ''),
     studentName: clampString(input.student.fullName, 100),
     studentUid: sanitizeIdToken(input.studentUid, ''),
@@ -2821,8 +3315,8 @@ export async function syncExamSubmissionsToGrades(input: {
       studentName: clampString(sub.studentName, 100),
       studentUid: clampString(sub.studentUid || '', 128),
       parentUids,
-      classId: sanitizeIdToken(exam.classId, 'class_all'),
-      className: clampString(exam.className, 60),
+      classId: sanitizeIdToken(studentRecord?.classId || exam.classId, 'class_all'),
+      className: clampString(studentRecord?.className || exam.className, 60),
       subject: clampString(exam.subject, 60),
       assessmentType: 'UH',
       title: clampString(`Ujian LMS: ${exam.title}`, 120),
@@ -2835,6 +3329,12 @@ export async function syncExamSubmissionsToGrades(input: {
       semester: 'Genap 2026/2027',
       teacherUid: sanitizeIdToken(actorUid, ''),
       teacherName: clampString(actorName, 100),
+      teacherUids: mergeTeacherUids(
+        [actorUid, exam.createdBy],
+        studentRecord?.teacherUids,
+        exam.teacherUids,
+        sub.teacherUids
+      ),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -3167,6 +3667,339 @@ export async function provisionStudentNisnAccountsBatch(input: {
 }
 
 // =============================================================================
+// Teacher NIK Accounts Provisioning & Class Assignment Service
+// =============================================================================
+
+export interface ProvisionedTeacherCredential {
+  teacherId: string;
+  teacherUid: string;
+  nik: string;
+  fullName: string;
+  classIds: string[];
+  classNames: string[];
+  isHomeroom: boolean;
+  password: string;
+}
+
+export interface ProvisionTeacherBatchFailure {
+  teacherId: string;
+  nik: string;
+  fullName: string;
+  reason: string;
+}
+
+export async function provisionTeacherNikAccount(input: {
+  teacher?: TeacherRecord;
+  fullName: string;
+  nik: string;
+  position?: string;
+  gender?: TeacherGender;
+  phone?: string;
+  nextOrderNo?: number;
+  password: string;
+  classIds: string[];
+  classes: SchoolClass[];
+  setAsHomeroom?: boolean;
+  actorUid: string;
+}): Promise<ProvisionedTeacherCredential> {
+  const cleanNik = normalizeNikUsername(input.nik);
+  const authEmail = nikToAuthEmail(cleanNik);
+  if (!authEmail) {
+    throw new Error(
+      `NIK guru "${input.fullName}" tidak valid (minimal 4 karakter huruf/angka, maksimal 30 karakter).`
+    );
+  }
+
+  const cleanPassword = input.password.trim();
+  if (cleanPassword.length < 6) {
+    throw new Error('Password awal guru minimal 6 karakter.');
+  }
+
+  const safeName = clampString(input.fullName.trim(), LIMITS.DISPLAY_NAME_MAX);
+  if (safeName.length < 2) {
+    throw new Error('Nama lengkap guru minimal 2 karakter.');
+  }
+
+  const classMap = new Map(input.classes.map((c) => [c.id, c]));
+  const selectedClasses = Array.from(new Set(input.classIds))
+    .map((cid) => classMap.get(cid))
+    .filter((c): c is SchoolClass => Boolean(c))
+    .slice(0, LIMITS.CLASS_IDS_MAX);
+
+  if (selectedClasses.length === 0) {
+    throw new Error('Pilih minimal 1 kelas yang diampu guru agar akses kelas aktif.');
+  }
+
+  const cleanClassIds = selectedClasses.map((c) => c.id);
+  const classNames = selectedClasses.map((c) => c.name);
+  const deptLabel = classNames.join(', ').slice(0, 80);
+
+  const teacherUid = await provisionTeacherAuthAccount({
+    authEmail,
+    password: cleanPassword,
+    displayName: safeName,
+  });
+
+  const userRef = doc(db, 'users', teacherUid);
+  const publicRef = doc(db, 'publicProfiles', teacherUid);
+  const targetTeacherId = input.teacher ? input.teacher.id : makeDocId('tch');
+  const teacherDocRef = doc(db, 'teachers', targetTeacherId);
+  const defaultPosition = input.setAsHomeroom
+    ? clampString(`Wali Kelas ${classNames[0]}`, LIMITS.TEACHER_POSITION_MAX)
+    : clampString(input.position || input.teacher?.position || 'Guru Kelas', LIMITS.TEACHER_POSITION_MAX) ||
+      'Guru Kelas';
+
+  let removedClassIds: string[] = [];
+
+  try {
+    const [existingUserSnap, existingPublicSnap] = await Promise.all([
+      getDoc(userRef),
+      getDoc(publicRef),
+    ]);
+
+    if (existingUserSnap.exists()) {
+      const prevClassIds = Array.isArray(existingUserSnap.data().classIds)
+        ? (existingUserSnap.data().classIds as string[])
+        : [];
+      removedClassIds = prevClassIds.filter((cid) => !cleanClassIds.includes(cid));
+    }
+
+    const batch = writeBatch(db);
+
+    if (existingUserSnap.exists()) {
+      batch.update(userRef, {
+        displayName: safeName,
+        role: 'guru',
+        linkedStudentIds: [],
+        classIds: cleanClassIds,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.set(userRef, {
+        uid: teacherUid,
+        email: authEmail,
+        displayName: safeName,
+        role: 'guru',
+        linkedStudentIds: [],
+        classIds: cleanClassIds,
+        assignedSubjects: [],
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    if (existingPublicSnap.exists()) {
+      batch.update(publicRef, {
+        displayName: safeName,
+        roleLabel: 'Guru',
+        departmentOrClass: deptLabel,
+        isPublic: true,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.set(publicRef, {
+        uid: teacherUid,
+        displayName: safeName,
+        roleLabel: 'Guru',
+        departmentOrClass: deptLabel,
+        isPublic: true,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    if (input.teacher) {
+      batch.update(teacherDocRef, {
+        nik: cleanNik,
+        teacherUid,
+        position: input.setAsHomeroom
+          ? clampString(`Wali Kelas ${classNames[0]}`, LIMITS.TEACHER_POSITION_MAX)
+          : input.teacher.position,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.set(teacherDocRef, {
+        id: targetTeacherId,
+        orderNo: Math.max(0, Math.min(LIMITS.TEACHER_ORDER_MAX, Math.round(input.nextOrderNo || 1))),
+        fullName: safeName,
+        birthPlace: '',
+        birthDate: '',
+        gender: input.gender || 'Laki-laki',
+        nik: cleanNik,
+        nuptkNpkPegId: cleanNik,
+        tmt: todayIsoDate(),
+        position: defaultPosition,
+        phone: clampString(input.phone || '', LIMITS.TEACHER_PHONE_MAX),
+        address: '',
+        teacherUid,
+        isActive: true,
+        createdBy: sanitizeIdToken(input.actorUid, 'admin'),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    if (input.setAsHomeroom) {
+      for (const cls of selectedClasses) {
+        batch.update(doc(db, 'classes', cls.id), {
+          homeroomTeacherUid: teacherUid,
+          homeroomTeacherName: safeName,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `users/${teacherUid}`);
+  }
+
+  await syncTeacherUidAcrossClassCollections({
+    teacherUid,
+    addClassIds: cleanClassIds,
+    removeClassIds: removedClassIds,
+    classes: input.classes,
+  });
+
+  return {
+    teacherId: targetTeacherId,
+    teacherUid,
+    nik: cleanNik,
+    fullName: safeName,
+    classIds: cleanClassIds,
+    classNames,
+    isHomeroom: Boolean(input.setAsHomeroom),
+    password: cleanPassword,
+  };
+}
+
+export async function provisionTeacherNikAccountsBatch(input: {
+  entries: Array<{
+    teacher: TeacherRecord;
+    classIds: string[];
+    setAsHomeroom?: boolean;
+  }>;
+  classes: SchoolClass[];
+  passwordMode: 'random' | 'uniform';
+  uniformPassword?: string;
+  actorUid: string;
+}): Promise<{
+  created: ProvisionedTeacherCredential[];
+  failed: ProvisionTeacherBatchFailure[];
+}> {
+  const created: ProvisionedTeacherCredential[] = [];
+  const failed: ProvisionTeacherBatchFailure[] = [];
+
+  for (const item of input.entries) {
+    const password =
+      input.passwordMode === 'uniform'
+        ? (input.uniformPassword || '').trim()
+        : generateTeacherInitialPassword();
+
+    try {
+      const cred = await provisionTeacherNikAccount({
+        teacher: item.teacher,
+        fullName: item.teacher.fullName,
+        nik: item.teacher.nik || '',
+        password,
+        classIds: item.classIds,
+        classes: input.classes,
+        setAsHomeroom: item.setAsHomeroom,
+        actorUid: input.actorUid,
+      });
+      created.push(cred);
+    } catch (err) {
+      failed.push({
+        teacherId: item.teacher.id,
+        nik: item.teacher.nik || '-',
+        fullName: item.teacher.fullName,
+        reason: err instanceof Error ? err.message : 'Gagal membuat akun guru.',
+      });
+    }
+  }
+
+  return { created, failed };
+}
+
+export async function updateTeacherAssignedClasses(input: {
+  user: UserProfile;
+  classes: SchoolClass[];
+  newClassIds: string[];
+  teacherRecord?: TeacherRecord;
+  setAsHomeroom?: boolean;
+}) {
+  const path = `users/${input.user.uid}`;
+  const classMap = new Map(input.classes.map((c) => [c.id, c]));
+  const cleanNewIds = Array.from(new Set(input.newClassIds))
+    .filter((cid) => classMap.has(cid))
+    .slice(0, LIMITS.CLASS_IDS_MAX);
+  const oldIds = input.user.classIds || [];
+  const addedClassIds = cleanNewIds.filter((cid) => !oldIds.includes(cid));
+  const removedClassIds = oldIds.filter((cid) => !cleanNewIds.includes(cid));
+  const newClassNames = cleanNewIds
+    .map((cid) => classMap.get(cid)?.name || '')
+    .filter(Boolean);
+  const deptLabel = newClassNames.join(', ').slice(0, 80);
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'users', input.user.uid), {
+    classIds: cleanNewIds,
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(
+    doc(db, 'publicProfiles', input.user.uid),
+    {
+      uid: input.user.uid,
+      displayName: input.user.displayName,
+      roleLabel: 'Guru',
+      departmentOrClass: deptLabel,
+      isPublic: true,
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true }
+  );
+
+  if (input.setAsHomeroom && cleanNewIds.length > 0) {
+    for (const cid of cleanNewIds) {
+      batch.update(doc(db, 'classes', cid), {
+        homeroomTeacherUid: input.user.uid,
+        homeroomTeacherName: clampString(input.user.displayName, LIMITS.DISPLAY_NAME_MAX),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    if (input.teacherRecord) {
+      batch.update(doc(db, 'teachers', input.teacherRecord.id), {
+        position: clampString(`Wali Kelas ${newClassNames[0] || ''}`.trim(), LIMITS.TEACHER_POSITION_MAX),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  }
+
+  for (const cid of removedClassIds) {
+    const cls = classMap.get(cid);
+    if (cls && cls.homeroomTeacherUid === input.user.uid) {
+      batch.update(doc(db, 'classes', cid), {
+        homeroomTeacherUid: 'unassigned',
+        homeroomTeacherName: 'Belum Ditentukan',
+        updatedAt: serverTimestamp(),
+      });
+    }
+  }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+
+  await syncTeacherUidAcrossClassCollections({
+    teacherUid: input.user.uid,
+    addClassIds: addedClassIds,
+    removeClassIds: removedClassIds,
+    classes: input.classes,
+  });
+}
+
+// =============================================================================
 // Grades (Buku Nilai Akademik Siswa) Service
 // =============================================================================
 
@@ -3183,6 +4016,7 @@ export async function createGradeRecord(input: {
   semester: SemesterType;
   teacherUid: string;
   teacherName: string;
+  teacherUids?: string[];
 }) {
   const id = makeDocId('grd');
   const path = `grades/${id}`;
@@ -3209,6 +4043,7 @@ export async function createGradeRecord(input: {
       semester: input.semester,
       teacherUid: sanitizeIdToken(input.teacherUid, ''),
       teacherName: clampString(input.teacherName, 100),
+      teacherUids: mergeTeacherUids([input.teacherUid], input.student.teacherUids, input.teacherUids),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -3277,6 +4112,7 @@ export async function createStudentViolation(input: {
   status?: ViolationStatus;
   reportedByUid: string;
   reportedByName: string;
+  teacherUids?: string[];
 }) {
   const id = makeDocId('vio');
   const path = `studentViolations/${id}`;
@@ -3303,6 +4139,7 @@ export async function createStudentViolation(input: {
       status: input.status || 'Dalam Pembinaan',
       reportedByUid: sanitizeIdToken(input.reportedByUid, ''),
       reportedByName: clampString(input.reportedByName, 100),
+      teacherUids: mergeTeacherUids([input.reportedByUid], input.student.teacherUids, input.teacherUids),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -3357,4 +4194,124 @@ export async function deleteStudentViolation(violationId: string) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }
 }
+
+export async function createTeachingJournal(input: {
+  date: string;
+  semester: SemesterType;
+  schoolClass: SchoolClass;
+  subject: string;
+  lessonHours: string;
+  topic: string;
+  activities: string;
+  method: string;
+  presentCount: number;
+  absentCount: number;
+  absentNotes: string;
+  reflection: string;
+  status: TeachingJournalStatus;
+  teacherUid: string;
+  teacherName: string;
+  teacherUids?: string[];
+}) {
+  const id = makeDocId('jrn');
+  const path = `teachingJournals/${id}`;
+  const safeDate = DATE_PATTERN.test(input.date) ? input.date : todayIsoDate();
+  const safePresent = Math.max(0, Math.min(100, Math.trunc(Number(input.presentCount) || 0)));
+  const safeAbsent = Math.max(0, Math.min(100, Math.trunc(Number(input.absentCount) || 0)));
+
+  try {
+    await setDoc(doc(db, 'teachingJournals', id), {
+      id,
+      date: safeDate,
+      semester: input.semester,
+      classId: input.schoolClass.id,
+      className: clampString(input.schoolClass.name, 60),
+      subject: clampString(input.subject, 80),
+      lessonHours: clampString(input.lessonHours, 30),
+      topic: clampString(input.topic, 200),
+      activities: clampString(input.activities, 1200),
+      method: clampString(input.method || '', 160),
+      presentCount: safePresent,
+      absentCount: safeAbsent,
+      absentNotes: clampString(input.absentNotes || '', 300),
+      reflection: clampString(input.reflection || '', 600),
+      status: input.status,
+      teacherUid: sanitizeIdToken(input.teacherUid, ''),
+      teacherName: clampString(input.teacherName, 100),
+      teacherUids: mergeTeacherUids(
+        [input.teacherUid, input.schoolClass.homeroomTeacherUid],
+        input.teacherUids
+      ),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function updateTeachingJournal(
+  journalId: string,
+  input: {
+    date?: string;
+    semester?: SemesterType;
+    schoolClass?: SchoolClass;
+    subject?: string;
+    lessonHours?: string;
+    topic?: string;
+    activities?: string;
+    method?: string;
+    presentCount?: number;
+    absentCount?: number;
+    absentNotes?: string;
+    reflection?: string;
+    status?: TeachingJournalStatus;
+    teacherUids?: string[];
+  }
+) {
+  const path = `teachingJournals/${journalId}`;
+  try {
+    const patch: Record<string, unknown> = { updatedAt: serverTimestamp() };
+    if (input.date !== undefined) {
+      patch.date = DATE_PATTERN.test(input.date) ? input.date : todayIsoDate();
+    }
+    if (input.semester !== undefined) patch.semester = input.semester;
+    if (input.schoolClass !== undefined) {
+      patch.classId = input.schoolClass.id;
+      patch.className = clampString(input.schoolClass.name, 60);
+    }
+    if (input.subject !== undefined) patch.subject = clampString(input.subject, 80);
+    if (input.lessonHours !== undefined) patch.lessonHours = clampString(input.lessonHours, 30);
+    if (input.topic !== undefined) patch.topic = clampString(input.topic, 200);
+    if (input.activities !== undefined) patch.activities = clampString(input.activities, 1200);
+    if (input.method !== undefined) patch.method = clampString(input.method, 160);
+    if (input.presentCount !== undefined) {
+      patch.presentCount = Math.max(0, Math.min(100, Math.trunc(Number(input.presentCount) || 0)));
+    }
+    if (input.absentCount !== undefined) {
+      patch.absentCount = Math.max(0, Math.min(100, Math.trunc(Number(input.absentCount) || 0)));
+    }
+    if (input.absentNotes !== undefined) patch.absentNotes = clampString(input.absentNotes, 300);
+    if (input.reflection !== undefined) patch.reflection = clampString(input.reflection, 600);
+    if (input.status !== undefined) patch.status = input.status;
+    if (input.teacherUids !== undefined) {
+      patch.teacherUids = mergeTeacherUids([], input.teacherUids);
+    }
+
+    await updateDoc(doc(db, 'teachingJournals', journalId), patch);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteTeachingJournal(journalId: string) {
+  const path = `teachingJournals/${journalId}`;
+  try {
+    await deleteDoc(doc(db, 'teachingJournals', journalId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
 

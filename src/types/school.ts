@@ -128,6 +128,7 @@ export interface GradeRecord {
   semester: SemesterType;
   teacherUid: string;
   teacherName: string;
+  teacherUids?: string[];
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }
@@ -147,6 +148,7 @@ export interface AttendanceRecord {
   notes: string;
   teacherUid: string;
   teacherName: string;
+  teacherUids?: string[];
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }
@@ -258,11 +260,13 @@ export interface TeacherRecord {
   birthPlace: string;
   birthDate: string;
   gender: TeacherGender;
+  nik?: string;
   nuptkNpkPegId: string;
   tmt: string;
   position: string;
   phone: string;
   address: string;
+  teacherUid?: string;
   isActive: boolean;
   createdBy: string;
   createdAt: Timestamp;
@@ -421,6 +425,7 @@ export interface AttendanceReportLink {
   rombel: string;
   reportUrl: string;
   isPublic: boolean;
+  teacherUids?: string[];
   createdBy: string;
   updatedBy: string;
   updatedByName: string;
@@ -503,6 +508,7 @@ export interface LmsExamRecord {
   isPublished: boolean;
   randomizeQuestions?: boolean; // Shuffle question order per student
   randomizeOptions?: boolean; // Shuffle PG choices per student
+  teacherUids?: string[];
   createdBy: string;
   createdByName: string;
   createdAt: Timestamp;
@@ -514,6 +520,8 @@ export interface LmsExamSubmissionRecord {
   examId: string;
   examTitle: string;
   examCreatedBy?: string;
+  classId?: string;
+  teacherUids?: string[];
   studentId: string;
   studentName: string;
   studentUid: string;
@@ -547,9 +555,49 @@ export interface StudentViolationRecord {
   status: ViolationStatus;
   reportedByUid: string;
   reportedByName: string;
+  teacherUids?: string[];
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }
+
+export type TeachingJournalStatus =
+  | 'Terlaksana'
+  | 'Perlu Tindak Lanjut'
+  | 'Penugasan Mandiri';
+
+export interface TeachingJournalRecord {
+  id: string;
+  date: string; // YYYY-MM-DD
+  semester: SemesterType;
+  classId: string;
+  className: string;
+  subject: string;
+  lessonHours: string;
+  topic: string;
+  activities: string;
+  method: string;
+  presentCount: number;
+  absentCount: number;
+  absentNotes: string;
+  reflection: string;
+  status: TeachingJournalStatus;
+  teacherUid: string;
+  teacherName: string;
+  teacherUids?: string[];
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface LmsMediaRecord {
+  id: string;
+  dataUrl: string;
+  mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
+  isPublicExamAsset: boolean;
+  createdBy: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
 
 
 

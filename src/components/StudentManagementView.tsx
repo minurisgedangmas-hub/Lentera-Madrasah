@@ -54,6 +54,8 @@ interface StudentManagementViewProps {
   mutations: StudentMutationRecord[];
   madrasahName?: string;
   isAdmin: boolean;
+  isScopedTeacherAccount?: boolean;
+  classTeacherUidsMap?: Record<string, string[]>;
   activeSubmenu: SiswaSubmenu;
   onChangeSubmenu: (sub: SiswaSubmenu) => void;
 }
@@ -68,6 +70,8 @@ export function StudentManagementView({
   mutations,
   madrasahName,
   isAdmin,
+  isScopedTeacherAccount = false,
+  classTeacherUidsMap = {},
   activeSubmenu,
   onChangeSubmenu,
 }: StudentManagementViewProps) {
@@ -273,6 +277,7 @@ export function StudentManagementView({
           address: address.trim(),
           studentUid: studentUid.trim(),
           parentUids: parsedParentUids,
+          teacherUids: classTeacherUidsMap[targetClass.id],
         });
         setFeedback({
           type: 'success',
@@ -288,6 +293,7 @@ export function StudentManagementView({
           studentUid: studentUid.trim(),
           parentUids: parsedParentUids,
           teacherUid: firebaseUser.uid,
+          teacherUids: classTeacherUidsMap[targetClass.id],
           status,
           gender,
           birthPlace: birthPlace.trim(),
@@ -443,7 +449,11 @@ export function StudentManagementView({
         validRows,
         firebaseUser.uid,
         classes,
-        profile?.displayName
+        profile?.displayName,
+        {
+          allowAutoCreateClasses: !isScopedTeacherAccount,
+          classTeacherUidsMap,
+        }
       );
       setPreviewResult(null);
       setSelectedFileName('');
@@ -451,10 +461,13 @@ export function StudentManagementView({
         type: 'success',
         text: `${count} data siswa berhasil diimpor dari berkas Excel ke basis data madrasah.`,
       });
-    } catch {
+    } catch (err) {
       setFeedback({
         type: 'error',
-        text: 'Gagal mengimpor data siswa ke Firestore. Silakan coba lagi.',
+        text:
+          err instanceof Error && err.message
+            ? err.message
+            : 'Gagal mengimpor data siswa ke Firestore. Silakan coba lagi.',
       });
     } finally {
       setImportingBatch(false);
@@ -463,79 +476,91 @@ export function StudentManagementView({
 
   return (
     <div className="space-y-6">
-      {/* Submenu Navigation Strip */}
-      <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl p-1.5 inline-flex flex-wrap items-center gap-1.5">
-        <button
-          type="button"
-          onClick={() => onChangeSubmenu('daftar')}
-          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-            activeSubmenu === 'daftar'
-              ? 'bg-cyan-700 text-white shadow-xs'
-              : 'text-slate-700 hover:bg-cyan-50 hover:text-cyan-900'
-          }`}
-        >
-          <Users className={`w-4 h-4 ${activeSubmenu === 'daftar' ? 'text-cyan-100' : 'text-cyan-700'}`} />
-          <span>Daftar Siswa</span>
-        </button>
+      {/* Submenu Navigation Strip (Lifecycle submenus Admin Only) */}
+      {isAdmin && (
+        <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl p-1.5 inline-flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => onChangeSubmenu('daftar')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              activeSubmenu === 'daftar'
+                ? 'bg-cyan-700 text-white shadow-xs'
+                : 'text-slate-700 hover:bg-cyan-50 hover:text-cyan-900'
+            }`}
+          >
+            <Users className={`w-4 h-4 ${activeSubmenu === 'daftar' ? 'text-cyan-100' : 'text-cyan-700'}`} />
+            <span>Daftar Siswa</span>
+          </button>
 
-        <button
-          type="button"
-          onClick={() => onChangeSubmenu('mutasi')}
-          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-            activeSubmenu === 'mutasi'
-              ? 'bg-amber-600 text-white shadow-xs'
-              : 'text-slate-700 hover:bg-amber-50 hover:text-amber-900'
-          }`}
-        >
-          <ArrowLeftRight className={`w-4 h-4 ${activeSubmenu === 'mutasi' ? 'text-amber-100' : 'text-amber-600'}`} />
-          <span>Mutasi Keluar &amp; Masuk</span>
-        </button>
+          <button
+            type="button"
+            onClick={() => onChangeSubmenu('mutasi')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              activeSubmenu === 'mutasi'
+                ? 'bg-amber-600 text-white shadow-xs'
+                : 'text-slate-700 hover:bg-amber-50 hover:text-amber-900'
+            }`}
+          >
+            <ArrowLeftRight className={`w-4 h-4 ${activeSubmenu === 'mutasi' ? 'text-amber-100' : 'text-amber-600'}`} />
+            <span>Mutasi Keluar &amp; Masuk</span>
+          </button>
 
-        <button
-          type="button"
-          onClick={() => onChangeSubmenu('kenaikan')}
-          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-            activeSubmenu === 'kenaikan'
-              ? 'bg-emerald-700 text-white shadow-xs'
-              : 'text-slate-700 hover:bg-emerald-50 hover:text-emerald-900'
-          }`}
-        >
-          <ArrowUpRight className={`w-4 h-4 ${activeSubmenu === 'kenaikan' ? 'text-emerald-100' : 'text-emerald-700'}`} />
-          <span>Kenaikan Kelas</span>
-        </button>
+          <button
+            type="button"
+            onClick={() => onChangeSubmenu('kenaikan')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              activeSubmenu === 'kenaikan'
+                ? 'bg-emerald-700 text-white shadow-xs'
+                : 'text-slate-700 hover:bg-emerald-50 hover:text-emerald-900'
+            }`}
+          >
+            <ArrowUpRight className={`w-4 h-4 ${activeSubmenu === 'kenaikan' ? 'text-emerald-100' : 'text-emerald-700'}`} />
+            <span>Kenaikan Kelas</span>
+          </button>
 
-        <button
-          type="button"
-          onClick={() => onChangeSubmenu('alumni')}
-          className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-            activeSubmenu === 'alumni'
-              ? 'bg-violet-700 text-white shadow-xs'
-              : 'text-slate-700 hover:bg-violet-50 hover:text-violet-900'
-          }`}
-        >
-          <GraduationCap className={`w-4 h-4 ${activeSubmenu === 'alumni' ? 'text-violet-100' : 'text-violet-700'}`} />
-          <span>Alumni</span>
-        </button>
-      </div>
-
-      {activeSubmenu === 'mutasi' && (
-        <StudentMutationView students={students} classes={classes} mutations={mutations} />
+          <button
+            type="button"
+            onClick={() => onChangeSubmenu('alumni')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              activeSubmenu === 'alumni'
+                ? 'bg-violet-700 text-white shadow-xs'
+                : 'text-slate-700 hover:bg-violet-50 hover:text-violet-900'
+            }`}
+          >
+            <GraduationCap className={`w-4 h-4 ${activeSubmenu === 'alumni' ? 'text-violet-100' : 'text-violet-700'}`} />
+            <span>Alumni</span>
+          </button>
+        </div>
       )}
 
-      {activeSubmenu === 'kenaikan' && (
-        <StudentPromotionView students={students} classes={classes} />
+      {isAdmin && activeSubmenu === 'mutasi' && (
+        <StudentMutationView
+          students={students}
+          classes={classes}
+          mutations={mutations}
+          classTeacherUidsMap={classTeacherUidsMap}
+        />
       )}
 
-      {activeSubmenu === 'alumni' && (
+      {isAdmin && activeSubmenu === 'kenaikan' && (
+        <StudentPromotionView
+          students={students}
+          classes={classes}
+          classTeacherUidsMap={classTeacherUidsMap}
+        />
+      )}
+
+      {isAdmin && activeSubmenu === 'alumni' && (
         <StudentAlumniView
           students={students}
           classes={classes}
           madrasahName={madrasahName}
           isAdmin={isAdmin}
+          classTeacherUidsMap={classTeacherUidsMap}
         />
       )}
 
-      {activeSubmenu === 'daftar' && (
+      {(!isAdmin || activeSubmenu === 'daftar') && (
         <div className="space-y-6">
           <input
             ref={fileInputRef}
@@ -787,10 +812,14 @@ export function StudentManagementView({
             <div className="bg-[#FCFBF8] border border-amber-300/70 rounded-xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <p className="text-sm font-semibold text-slate-900">
-                  Belum Ada Kelas / Rombel MI Terdaftar
+                  {isScopedTeacherAccount
+                    ? 'Anda Belum Memiliki Kelas Diampu'
+                    : 'Belum Ada Kelas / Rombel MI Terdaftar'}
                 </p>
                 <p className="text-xs text-slate-600 mt-0.5">
-                  Tambahkan kelas MI melalui menu Data Guru → Pengaturan Wali Kelas sebelum menambahkan data siswa baru.
+                  {isScopedTeacherAccount
+                    ? 'Hubungi Administrator Madrasah agar menetapkan kelas Anda pada menu Data Guru → Akun Guru (NIK) atau Pengaturan Wali Kelas.'
+                    : 'Tambahkan kelas MI melalui menu Data Guru → Pengaturan Wali Kelas sebelum menambahkan data siswa baru.'}
                 </p>
               </div>
             </div>

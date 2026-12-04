@@ -59,13 +59,16 @@ export function StudentDisciplineManagementView({
   classes,
   students,
   violations,
+  isScopedTeacherAccount = false,
+  classTeacherUidsMap = {},
 }: {
   classes: SchoolClass[];
   students: StudentRecord[];
   violations: StudentViolationRecord[];
+  isScopedTeacherAccount?: boolean;
+  classTeacherUidsMap?: Record<string, string[]>;
 }) {
-  const { firebaseUser, profile, effectiveRole } = useAuth();
-  const isAdmin = effectiveRole === 'admin';
+  const { firebaseUser, profile } = useAuth();
 
   const [activeTab, setActiveTab] = useState<'violations_list' | 'points_summary'>('violations_list');
   const [selectedClassId, setSelectedClassId] = useState<string>('');
@@ -208,6 +211,7 @@ export function StudentDisciplineManagementView({
           status: formStatus,
           reportedByUid: firebaseUser.uid,
           reportedByName: profile?.displayName || 'Guru Madrasah',
+          teacherUids: classTeacherUidsMap[targetStudent.classId],
         });
         setFeedback(`Catatan pelanggaran siswa ${targetStudent.fullName} berhasil dicatat.`);
       }
@@ -467,7 +471,7 @@ export function StudentDisciplineManagementView({
                 onChange={(e) => setSelectedClassId(e.target.value)}
                 className="w-full px-3 py-2 rounded-lg border border-[#D4CFC2] bg-white text-xs font-medium text-[#111C18]"
               >
-                <option value="">Semua Kelas</option>
+                <option value="">{isScopedTeacherAccount ? 'Semua Kelas Diampu' : 'Semua Kelas'}</option>
                 {classes.map((c) => (
                   <option key={c.id} value={c.id}>
                     Kelas {c.name}

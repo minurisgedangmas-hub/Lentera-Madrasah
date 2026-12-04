@@ -24,12 +24,14 @@ function getStudentProvisionerAuth() {
   return getAuth(secondaryApp);
 }
 
-export async function provisionStudentAuthAccount(input: {
+export async function provisionManagedAuthAccount(input: {
   authEmail: string;
   password: string;
   displayName: string;
+  accountLabel?: string;
 }): Promise<string> {
   const secondaryAuth = getStudentProvisionerAuth();
+  const label = input.accountLabel || 'NISN / NIK';
   try {
     try {
       const cred = await createUserWithEmailAndPassword(
@@ -55,10 +57,15 @@ export async function provisionStudentAuthAccount(input: {
             input.authEmail,
             input.password
           );
+          if (input.displayName.trim()) {
+            await updateProfile(existingCred.user, {
+              displayName: input.displayName.trim().slice(0, 100),
+            }).catch(() => undefined);
+          }
           return existingCred.user.uid;
         } catch {
           throw new Error(
-            'Akun login untuk NISN ini sudah terdaftar sebelumnya dengan password berbeda. Masukkan password yang sama untuk menautkan ulang, atau reset password melalui Firebase Console.'
+            `Akun login untuk ${label} ini sudah terdaftar sebelumnya dengan password berbeda. Masukkan password yang sama untuk menautkan ulang, atau gunakan ${label} lain.`
           );
         }
       }
@@ -70,11 +77,33 @@ export async function provisionStudentAuthAccount(input: {
       if (code === 'auth/weak-password') {
         throw new Error('Password terlalu lemah. Minimal 6 karakter.');
       }
-      throw err instanceof Error ? err : new Error('Gagal membuat akun login siswa.');
+      throw err instanceof Error ? err : new Error(`Gagal membuat akun login ${label}.`);
     }
   } finally {
     await firebaseSignOut(secondaryAuth).catch(() => undefined);
   }
+}
+
+export async function provisionStudentAuthAccount(input: {
+  authEmail: string;
+  password: string;
+  displayName: string;
+}): Promise<string> {
+  return provisionManagedAuthAccount({
+    ...input,
+    accountLabel: 'NISN siswa',
+  });
+}
+
+export async function provisionTeacherAuthAccount(input: {
+  authEmail: string;
+  password: string;
+  displayName: string;
+}): Promise<string> {
+  return provisionManagedAuthAccount({
+    ...input,
+    accountLabel: 'NIK guru',
+  });
 }
 
 export enum OperationType {

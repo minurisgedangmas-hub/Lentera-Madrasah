@@ -2,12 +2,15 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
+  ArrowRight,
   Award,
   BookOpen,
   CalendarCheck,
   CheckCircle2,
   Download,
+  ExternalLink,
   GraduationCap,
+  Link2,
   Megaphone,
   Printer,
   Shield,
@@ -20,11 +23,19 @@ import {
   AnnouncementRecord,
   AssessmentType,
   AttendanceRecord,
+  AttendanceReportLink,
   GradeRecord,
+  SchoolClass,
   SemesterType,
   StudentRecord,
   StudentViolationRecord,
 } from '../types/school';
+import {
+  AttendanceClassRombelPicker,
+  AttendanceReportIframeBox,
+  formatCurrentMonthIndonesian,
+  matchAttendanceLinkForStudent,
+} from './TeacherPortalViews';
 
 const ASSESSMENT_TYPE_LABELS: Record<AssessmentType, string> = {
   UH: 'Ulangan Harian (UH)',
@@ -49,6 +60,9 @@ export function StudentParentPortalView({
   announcements,
   grades = [],
   studentViolations = [],
+  attendanceReportLinks = [],
+  classes = [],
+  fallbackAbsensiReportUrl,
   initialTab = 'overview',
 }: {
   mode: 'siswa' | 'orangtua';
@@ -57,10 +71,14 @@ export function StudentParentPortalView({
   announcements: AnnouncementRecord[];
   grades?: GradeRecord[];
   studentViolations?: StudentViolationRecord[];
-  initialTab?: 'overview' | 'grades' | 'violations';
+  attendanceReportLinks?: AttendanceReportLink[];
+  classes?: SchoolClass[];
+  fallbackAbsensiReportUrl?: string;
+  initialTab?: 'overview' | 'attendance_monitor' | 'grades' | 'violations';
 }) {
-  const [activeTab, setActiveTab] = useState<'overview' | 'grades' | 'violations'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'overview' | 'attendance_monitor' | 'grades' | 'violations'>(initialTab);
   const [selectedStudentId, setSelectedStudentId] = useState<string>('');
+  const [showAllClassLinks, setShowAllClassLinks] = useState(false);
 
   // Sync initial tab if parent navigation changes
   useEffect(() => {
@@ -143,6 +161,13 @@ export function StudentParentPortalView({
           : a.targetAudience === 'Semua' || a.targetAudience === 'Siswa'
       ),
     [announcements, mode]
+  );
+
+  const currentMonthLabel = useMemo(() => formatCurrentMonthIndonesian(), []);
+
+  const classAttendanceMatch = useMemo(
+    () => matchAttendanceLinkForStudent(activeStudent, classes, attendanceReportLinks),
+    [activeStudent, classes, attendanceReportLinks]
   );
 
   if (students.length === 0) {
@@ -264,7 +289,7 @@ export function StudentParentPortalView({
       </div>
 
       {/* Modern Student Portal Tabs */}
-      <div className="flex items-center gap-2 border-b border-[#EAE6DB] pb-2">
+      <div className="flex flex-wrap items-center gap-2 border-b border-[#EAE6DB] pb-2">
         <button
           type="button"
           onClick={() => setActiveTab('overview')}
@@ -276,6 +301,24 @@ export function StudentParentPortalView({
         >
           <CalendarCheck className="w-3.5 h-3.5" />
           <span>Ringkasan &amp; Presensi</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('attendance_monitor')}
+          className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-2 ${
+            activeTab === 'attendance_monitor'
+              ? 'bg-[#064E3B] text-white shadow-sm'
+              : 'bg-white text-[#5C6660] border border-[#DDD9CE] hover:bg-[#FAF8F2]'
+          }`}
+        >
+          <Link2 className="w-3.5 h-3.5" />
+          <span>Pantau Absensi Bulanan</span>
+          {classAttendanceMatch.matchedLink && (
+            <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-[#064E3B] text-[10px] font-bold">
+              Aktif
+            </span>
+          )}
         </button>
 
         <button
@@ -308,6 +351,37 @@ export function StudentParentPortalView({
       {/* TAB 1: RINGKASAN & PRESENSI */}
       {activeTab === 'overview' && (
         <div className="space-y-6">
+          {(classAttendanceMatch.matchedLink || attendanceReportLinks.length > 0 || fallbackAbsensiReportUrl) && (
+            <div className="bg-[#FCFBF8] border border-[#B8D5C6] rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-lg bg-[#064E3B] text-[#F3D88B] flex items-center justify-center shrink-0">
+                  <CalendarCheck className="w-5 h-5" />
+                </div>
+                <div>
+                  <p className="text-xs font-semibold text-[#064E3B]">
+                    Pantau Absensi Bulan Berjalan · {currentMonthLabel}
+                  </p>
+                  <p className="text-sm font-bold text-[#111C18] mt-0.5">
+                    {classAttendanceMatch.matchedLink
+                      ? `Rekap Kehadiran Kelas ${activeStudent?.className} (${classAttendanceMatch.matchedLink.classLevel} · Rombel ${classAttendanceMatch.matchedLink.rombel}) Tersedia`
+                      : `Pantauan Absensi Bulanan Madrasah (${attendanceReportLinks.length} Kelas Terhubung)`}
+                  </p>
+                  <p className="text-xs text-[#5C6660] mt-0.5">
+                    Pantau kehadiran harian selama 1 bulan berjalan secara langsung dari tautan kelas Anda.
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('attendance_monitor')}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#064E3B] text-[#FAF8F2] text-xs font-semibold hover:bg-[#04392B] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <span>Buka Pantauan Absensi</span>
+                <ArrowRight className="w-3.5 h-3.5 text-[#F3D88B]" />
+              </button>
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl p-5">
               <p className="text-xs font-medium text-[#5C6660]">Tingkat Kehadiran</p>
@@ -433,6 +507,80 @@ export function StudentParentPortalView({
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* TAB 1b: PANTAU ABSENSI BULAN BERJALAN PER KELAS */}
+      {activeTab === 'attendance_monitor' && (
+        <div className="space-y-5">
+          <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-[#064E3B] text-xs font-semibold mb-1.5">
+                <CalendarCheck className="w-3.5 h-3.5" />
+                <span>Bulan Berjalan: {currentMonthLabel}</span>
+              </div>
+              <h2 className="font-display text-lg font-bold text-[#111C18]">
+                Pantau Absensi Siswa — Kelas {activeStudent?.className}
+              </h2>
+              <p className="text-xs text-[#5C6660] mt-1">
+                {classAttendanceMatch.matchedLink
+                  ? `Menampilkan tautan rekap absensi resmi untuk ${classAttendanceMatch.matchedLink.classLevel} · Rombel ${classAttendanceMatch.matchedLink.rombel}.`
+                  : 'Menampilkan tautan pantauan absensi siswa untuk 1 bulan berjalan.'}
+              </p>
+            </div>
+
+            {attendanceReportLinks.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {classAttendanceMatch.matchedLink && (
+                  <a
+                    href={classAttendanceMatch.matchedLink.reportUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#064E3B] text-[#FAF8F2] text-xs font-semibold hover:bg-[#04392B] transition-colors"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 text-[#F3D88B]" />
+                    <span>Buka Link Absensi Kelas</span>
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowAllClassLinks((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#D4CFC2] bg-white text-xs font-semibold text-[#111C18] hover:bg-[#F5F3EC] cursor-pointer"
+                >
+                  <span>{showAllClassLinks ? 'Fokus Kelas Saya' : 'Pilih Kelas Lain'}</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {!showAllClassLinks && classAttendanceMatch.matchedLink ? (
+            <AttendanceReportIframeBox
+              reportUrl={classAttendanceMatch.matchedLink.reportUrl}
+              titleLabel={`Pantau Absensi ${currentMonthLabel} · ${classAttendanceMatch.matchedLink.classLevel} — Rombel ${classAttendanceMatch.matchedLink.rombel}`}
+            />
+          ) : attendanceReportLinks.length > 0 ? (
+            <AttendanceClassRombelPicker
+              links={attendanceReportLinks}
+              preferredLinkId={classAttendanceMatch.matchedLink?.id}
+            />
+          ) : fallbackAbsensiReportUrl ? (
+            <AttendanceReportIframeBox
+              reportUrl={fallbackAbsensiReportUrl}
+              titleLabel={`Pantau Absensi ${currentMonthLabel} · Madrasah`}
+            />
+          ) : (
+            <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl p-8 text-center">
+              <div className="w-12 h-12 mx-auto rounded-xl bg-[#062C21] text-[#F3D88B] flex items-center justify-center mb-3">
+                <CalendarCheck className="w-6 h-6" />
+              </div>
+              <h3 className="font-display text-base font-bold text-[#111C18]">
+                Link Pantau Absensi Kelas {activeStudent?.className} Belum Tersedia
+              </h3>
+              <p className="text-xs text-[#4A5550] max-w-md mx-auto mt-1.5 leading-relaxed">
+                Wali Kelas atau Admin Madrasah belum menempelkan tautan pantauan absensi bulan {currentMonthLabel} untuk kelas Anda. Silakan hubungi Wali Kelas Anda.
+              </p>
+            </div>
+          )}
         </div>
       )}
 

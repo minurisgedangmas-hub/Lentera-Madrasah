@@ -30,8 +30,10 @@ import {
 } from '../lib/firebase';
 import {
   clampString,
+  isNikAuthEmail,
   isNisnAuthEmail,
   LIMITS,
+  nikToAuthEmail,
   nisnToAuthEmail,
 } from '../lib/validation';
 import { PortalPreviewMode, RoleInvite, UserProfile, UserRole } from '../types/school';
@@ -59,11 +61,13 @@ interface AuthContextValue {
   authReady: boolean;
   authError: string | null;
   isNisnStudentSession: boolean;
+  isNikTeacherSession: boolean;
   previewMode: PortalPreviewMode;
   setPreviewMode: (mode: PortalPreviewMode) => void;
   effectiveRole: PortalPreviewMode | 'pending';
   signInWithGoogle: () => Promise<void>;
   signInWithNisn: (nisn: string, password: string) => Promise<boolean>;
+  signInWithNik: (nik: string, password: string) => Promise<boolean>;
   changeOwnPassword: (currentPassword: string, newPassword: string) => Promise<void>;
   signOut: () => Promise<void>;
   refreshProfile: () => Promise<void>;
@@ -84,6 +88,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const publicRef = doc(db, 'publicProfiles', user.uid);
     const emailLower = (user.email || '').trim().toLowerCase();
     const isNisnAccount = isNisnAuthEmail(emailLower);
+    const isNikAccount = isNikAuthEmail(emailLower);
     const isBootstrapAdmin = emailLower === BOOTSTRAP_ADMIN_EMAIL && user.emailVerified;
     const displayName = clampString(
       user.displayName || emailLower.split('@')[0] || 'Pengguna Madrasah',
@@ -91,7 +96,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     );
 
     let matchingInvite: RoleInvite | null = null;
-    if (emailLower && user.emailVerified && !isBootstrapAdmin && !isNisnAccount) {
+    if (emailLower && user.emailVerified && !isBootstrapAdmin && !isNisnAccount && !isNikAccount) {
       try {
         const inviteSnap = await getDocs(
           query(collection(db, 'roleInvites'), where('email', '==', emailLower))
@@ -118,6 +123,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (isNisnAccount) {
         await firebaseSignOut(auth).catch(() => undefined);
         throw new Error('AUTH_NISN_UNLINKED');
+      }
+      if (isNikAccount) {
+        await firebaseSignOut(auth).catch(() => undefined);
+        throw new Error('AUTH_NIK_UNLINKED');
       }
 
       const assignedRole: UserRole = isBootstrapAdmin
@@ -214,7 +223,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     if (currentData.role !== 'pending') {
-      setPreviewMode(currentData.role === 'admin' ? 'guru' : currentData.role);
+      setPreviewMode(currentData.role);
     }
   };
 
@@ -262,6 +271,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (rawMsg.includes('AUTH_NISN_UNLINKED')) {
           msg =
             'Akun NISN Anda belum diaktifkan atau ditautkan oleh Admin/Wali Kelas Madrasah. Hubungi guru/admin untuk membuatkan akun ujian Anda.';
+        } else if (rawMsg.includes('AUTH_NIK_UNLINKED')) {
+          msg =
+            'Akun NIK Guru Anda belum aktif atau ditautkan oleh Admin Madrasah. Hubungi Administrator untuk mengaktifkan akun guru Anda.';
         } else if (
           rawMsg.includes('network-request-failed') ||
           rawMsg.includes('network') ||
@@ -346,6 +358,48 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const signInWithNik = async (nik: string, password: string): Promise<boolean> => {
+    setAuthError(null);
+    const authEmail = nikToAuthEmail(nik);
+    if (!authEmail) {
+      setAuthError('NIK tidak valid. Masukkan 4–30 karakter angka/huruf tanpa spasi.');
+      return false;
+    }
+    if (!password || password.length < 6) {
+      setAuthError('Password minimal 6 karakter.');
+      return false;
+    }
+
+    try {
+      await signInWithEmailAndPassword(auth, authEmail, password);
+      return true;
+    } catch (err: unknown) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: string }).code)
+          : '';
+      let msg = 'Gagal masuk dengan NIK dan Password. Periksa kembali data login Anda.';
+      if (
+        code === 'auth/invalid-credential' ||
+        code === 'auth/wrong-password' ||
+        code === 'auth/user-not-found'
+      ) {
+        msg = 'NIK atau Password tidak sesuai. Pastikan akun NIK Guru Anda sudah dibuat oleh Admin.';
+      } else if (code === 'auth/too-many-requests') {
+        msg = 'Terlalu banyak percobaan masuk gagal. Silakan tunggu beberapa menit lalu coba lagi.';
+      } else if (code === 'auth/user-disabled') {
+        msg = 'Akun guru ini dinonaktifkan. Hubungi Admin Madrasah.';
+      } else if (code === 'auth/operation-not-allowed') {
+        msg =
+          'Login NIK (Email/Password) belum diaktifkan di Firebase Console proyek ini. Hubungi Administrator Madrasah.';
+      } else if (code === 'auth/network-request-failed') {
+        msg = 'Koneksi internet terganggu. Periksa sambungan jaringan Anda.';
+      }
+      setAuthError(msg);
+      return false;
+    }
+  };
+
   const changeOwnPassword = async (currentPassword: string, newPassword: string) => {
     if (!firebaseUser || !firebaseUser.email) {
       throw new Error('Sesi pengguna tidak ditemukan.');
@@ -389,6 +443,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const isNisnStudentSession = Boolean(firebaseUser?.email && isNisnAuthEmail(firebaseUser.email));
+  const isNikTeacherSession = Boolean(firebaseUser?.email && isNikAuthEmail(firebaseUser.email));
 
   const effectiveRole: PortalPreviewMode | 'pending' = !profile
     ? 'pending'
@@ -404,11 +459,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         authReady,
         authError,
         isNisnStudentSession,
+        isNikTeacherSession,
         previewMode,
         setPreviewMode,
         effectiveRole,
         signInWithGoogle,
         signInWithNisn,
+        signInWithNik,
         changeOwnPassword,
         signOut,
         refreshProfile,

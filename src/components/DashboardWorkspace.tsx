@@ -3,7 +3,9 @@ import {
   ArrowRight,
   Award,
   BellRing,
+  BookOpen,
   Building2,
+  CalendarCheck,
   ChevronDown,
   ChevronRight,
   ClipboardList,
@@ -32,16 +34,18 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import { extractNisnFromAuthEmail } from '../lib/validation';
+import { extractNikFromAuthEmail, extractNisnFromAuthEmail } from '../lib/validation';
 import { useSchoolData } from '../hooks/useSchoolData';
 import { seedSampleSchoolData } from '../services/schoolService';
 import {
   FinanceTransactionRecord,
+  GradeLevel,
   MadrasahIdentity,
   OutgoingMailRecord,
   PortalPreviewMode,
   TeacherRecord,
 } from '../types/school';
+import { normalizeClassKey } from '../utils/studentExcel';
 import {
   AdministrationMailView,
   AdministrasiSubmenu,
@@ -70,12 +74,16 @@ import { GuruSubmenu, TeacherDirectoryView } from './TeacherDirectoryView';
 import { LmsExamView } from './LmsExamView';
 import { AcademicGradesManagementView } from './AcademicGradesManagementView';
 import { StudentDisciplineManagementView } from './StudentDisciplineManagementView';
+import { TeachingJournalView } from './TeachingJournalView';
+import { AbsensiPreviewView } from './TeacherPortalViews';
 
 type NavTab =
   | 'overview'
   | 'identitas'
   | 'guru'
   | 'data_siswa'
+  | 'absensi_pantau'
+  | 'jurnal_mengajar'
   | 'ujian_lms'
   | 'buku_nilai'
   | 'kedisiplinan'
@@ -99,9 +107,9 @@ interface NavItemConfig {
 
 const NAV_SECTIONS: Array<{ id: NavSectionId; label: string }> = [
   { id: 'utama', label: 'Utama' },
-  { id: 'akademik', label: 'Akademik & SDM' },
+  { id: 'akademik', label: 'Kurikulum & Akademik' },
   { id: 'keuangan_tu', label: 'Keuangan & Tata Usaha' },
-  { id: 'sistem', label: 'Sistem & Keamanan' },
+  { id: 'sistem', label: 'Manajemen & Sistem' },
 ];
 
 const KEUANGAN_SUBMENUS: Array<{
@@ -151,6 +159,7 @@ export function DashboardWorkspace() {
     firebaseUser,
     profile,
     isNisnStudentSession,
+    isNikTeacherSession,
     changeOwnPassword,
     previewMode,
     setPreviewMode,
@@ -181,6 +190,7 @@ export function DashboardWorkspace() {
     attendanceReportLinks,
     grades,
     studentViolations,
+    teachingJournals,
     loading,
     latestToast,
     dismissToast,
@@ -274,7 +284,146 @@ export function DashboardWorkspace() {
   };
 
   const isAdminAccount = profile?.role === 'admin';
+  const isAdminView = isAdminAccount && effectiveRole === 'admin';
+  const isScopedTeacherAccount = profile?.role === 'guru';
   const canTeach = effectiveRole === 'guru' || effectiveRole === 'admin';
+
+  const assignedClassIdsSet = useMemo(() => {
+    if (!isScopedTeacherAccount || !profile) return null;
+    const ids = new Set<string>(profile.classIds || []);
+    for (const cls of classes) {
+      if (cls.homeroomTeacherUid === profile.uid) {
+        ids.add(cls.id);
+      }
+    }
+    return ids;
+  }, [isScopedTeacherAccount, profile, classes]);
+
+  const classTeacherUidsMap = useMemo<Record<string, string[]>>(() => {
+    const map = new Map<string, Set<string>>();
+    for (const cls of classes) {
+      const set = new Set<string>();
+      if (cls.homeroomTeacherUid && cls.homeroomTeacherUid !== 'unassigned') {
+        set.add(cls.homeroomTeacherUid);
+      }
+      map.set(cls.id, set);
+    }
+    for (const u of allUsers) {
+      if (u.role !== 'guru') continue;
+      for (const cid of u.classIds || []) {
+        const set = map.get(cid) || new Set<string>();
+        set.add(u.uid);
+        map.set(cid, set);
+      }
+    }
+    const out: Record<string, string[]> = {};
+    map.forEach((set, cid) => {
+      out[cid] = Array.from(set);
+    });
+    return out;
+  }, [classes, allUsers]);
+
+  const scopedClasses = useMemo(
+    () => (assignedClassIdsSet ? classes.filter((c) => assignedClassIdsSet.has(c.id)) : classes),
+    [classes, assignedClassIdsSet]
+  );
+
+  const scopedStudents = useMemo(
+    () => (assignedClassIdsSet ? students.filter((s) => assignedClassIdsSet.has(s.classId)) : students),
+    [students, assignedClassIdsSet]
+  );
+
+  const scopedStudentIdSet = useMemo(
+    () => new Set(scopedStudents.map((s) => s.id)),
+    [scopedStudents]
+  );
+
+  const scopedStudentMutations = useMemo(
+    () =>
+      assignedClassIdsSet
+        ? studentMutations.filter((m) => assignedClassIdsSet.has(m.classId))
+        : studentMutations,
+    [studentMutations, assignedClassIdsSet]
+  );
+
+  const scopedGrades = useMemo(
+    () =>
+      assignedClassIdsSet
+        ? grades.filter((g) => assignedClassIdsSet.has(g.classId) || scopedStudentIdSet.has(g.studentId))
+        : grades,
+    [grades, assignedClassIdsSet, scopedStudentIdSet]
+  );
+
+  const scopedViolations = useMemo(
+    () =>
+      assignedClassIdsSet
+        ? studentViolations.filter(
+            (v) => assignedClassIdsSet.has(v.classId) || scopedStudentIdSet.has(v.studentId)
+          )
+        : studentViolations,
+    [studentViolations, assignedClassIdsSet, scopedStudentIdSet]
+  );
+
+  const scopedTeachingJournals = useMemo(
+    () =>
+      assignedClassIdsSet
+        ? teachingJournals.filter((j) => assignedClassIdsSet.has(j.classId))
+        : teachingJournals,
+    [teachingJournals, assignedClassIdsSet]
+  );
+
+  const scopedLmsExams = useMemo(
+    () =>
+      assignedClassIdsSet
+        ? lmsExams.filter((e) => Boolean(e.classId) && assignedClassIdsSet.has(e.classId))
+        : lmsExams,
+    [lmsExams, assignedClassIdsSet]
+  );
+
+  const scopedExamIdSet = useMemo(
+    () => new Set(scopedLmsExams.map((e) => e.id)),
+    [scopedLmsExams]
+  );
+
+  const scopedLmsSubmissions = useMemo(
+    () =>
+      assignedClassIdsSet
+        ? lmsSubmissions.filter(
+            (sub) =>
+              (sub.classId && assignedClassIdsSet.has(sub.classId)) ||
+              scopedStudentIdSet.has(sub.studentId) ||
+              scopedExamIdSet.has(sub.examId)
+          )
+        : lmsSubmissions,
+    [lmsSubmissions, assignedClassIdsSet, scopedStudentIdSet, scopedExamIdSet]
+  );
+
+  const scopedAttendanceReportLinks = useMemo(() => {
+    if (!assignedClassIdsSet || !profile) return attendanceReportLinks;
+    const gradeToAttLevel: Partial<Record<GradeLevel, string>> = {
+      I: 'Kelas 1',
+      II: 'Kelas 2',
+      III: 'Kelas 3',
+      IV: 'Kelas 4',
+      V: 'Kelas 5',
+      VI: 'Kelas 6',
+    };
+    return attendanceReportLinks.filter((link) => {
+      if ((link.teacherUids || []).includes(profile.uid)) return true;
+      return scopedClasses.some((cls) => {
+        const expectedLevel = gradeToAttLevel[cls.gradeLevel];
+        if (expectedLevel && link.classLevel !== expectedLevel) return false;
+        const clsNorm = normalizeClassKey(cls.name);
+        const rombelNorm = normalizeClassKey(link.rombel);
+        const combinedNorm = normalizeClassKey(`${cls.gradeLevel} ${link.rombel}`);
+        return (
+          Boolean(clsNorm && rombelNorm && clsNorm === rombelNorm) ||
+          Boolean(clsNorm && combinedNorm && clsNorm === combinedNorm) ||
+          link.rombel.trim().toLowerCase() === cls.name.trim().toLowerCase()
+        );
+      });
+    });
+  }, [assignedClassIdsSet, profile, attendanceReportLinks, scopedClasses]);
 
   const pendingApprovalsCount = useMemo(() => {
     if (!isAdminAccount) return 0;
@@ -292,6 +441,13 @@ export function DashboardWorkspace() {
           section: 'utama',
           icon: LayoutDashboard,
           iconIdleClass: 'bg-emerald-500/20 text-emerald-300',
+        },
+        {
+          id: 'absensi_pantau',
+          label: 'Pantau Absensi Bulanan',
+          section: 'utama',
+          icon: CalendarCheck,
+          iconIdleClass: 'bg-teal-500/20 text-teal-300',
         },
         {
           id: 'buku_nilai',
@@ -346,7 +502,7 @@ export function DashboardWorkspace() {
     const items: NavItemConfig[] = [
       {
         id: 'overview',
-        label: 'Ringkasan Madrasah',
+        label: isAdminView ? 'Ringkasan Madrasah' : 'Ringkasan Kelas',
         section: 'utama',
         icon: LayoutDashboard,
         iconIdleClass: 'bg-emerald-500/20 text-emerald-300',
@@ -366,15 +522,15 @@ export function DashboardWorkspace() {
         iconIdleClass: 'bg-rose-500/20 text-rose-300',
         badgeCount: unreadCount,
       },
-      {
-        id: 'identitas',
-        label: 'Identitas Madrasah',
-        section: 'akademik',
-        icon: Building2,
-        iconIdleClass: 'bg-sky-500/20 text-sky-300',
-      },
-      ...(isAdminAccount
+      ...(isAdminView
         ? [
+            {
+              id: 'identitas' as NavTab,
+              label: 'Identitas Madrasah',
+              section: 'akademik' as NavSectionId,
+              icon: Building2,
+              iconIdleClass: 'bg-sky-500/20 text-sky-300',
+            },
             {
               id: 'guru' as NavTab,
               label: 'Data Guru',
@@ -390,6 +546,22 @@ export function DashboardWorkspace() {
         section: 'akademik',
         icon: Users,
         iconIdleClass: 'bg-cyan-500/20 text-cyan-300',
+      },
+      {
+        id: 'absensi_pantau',
+        label: 'Pantau Absensi Bulanan',
+        section: 'akademik',
+        icon: CalendarCheck,
+        iconIdleClass: 'bg-teal-500/20 text-teal-300',
+        badgeCount: scopedAttendanceReportLinks.length > 0 ? scopedAttendanceReportLinks.length : undefined,
+      },
+      {
+        id: 'jurnal_mengajar',
+        label: 'Jurnal Mengajar',
+        section: 'akademik',
+        icon: BookOpen,
+        iconIdleClass: 'bg-emerald-500/20 text-emerald-300',
+        badgeCount: scopedTeachingJournals.length > 0 ? scopedTeachingJournals.length : undefined,
       },
       {
         id: 'ujian_lms',
@@ -412,41 +584,68 @@ export function DashboardWorkspace() {
         icon: ShieldAlert,
         iconIdleClass: 'bg-rose-500/20 text-rose-300',
       },
-      {
-        id: 'keuangan',
-        label: 'Keuangan Madrasah',
-        section: 'keuangan_tu',
-        icon: Wallet,
-        iconIdleClass: 'bg-lime-500/20 text-lime-300',
-      },
-      {
-        id: 'administrasi',
-        label: 'Administrasi',
-        section: 'keuangan_tu',
-        icon: FolderKanban,
-        iconIdleClass: 'bg-orange-500/20 text-orange-300',
-      },
-      {
-        id: 'backup_restore',
-        label: 'Backup & Restore',
-        section: 'sistem',
-        icon: DatabaseBackup,
-        iconIdleClass: 'bg-teal-500/20 text-teal-300',
-      },
+      ...(isAdminView
+        ? [
+            {
+              id: 'keuangan' as NavTab,
+              label: 'Keuangan Madrasah',
+              section: 'keuangan_tu' as NavSectionId,
+              icon: Wallet,
+              iconIdleClass: 'bg-lime-500/20 text-lime-300',
+            },
+            {
+              id: 'administrasi' as NavTab,
+              label: 'Administrasi',
+              section: 'keuangan_tu' as NavSectionId,
+              icon: FolderKanban,
+              iconIdleClass: 'bg-orange-500/20 text-orange-300',
+            },
+            {
+              id: 'backup_restore' as NavTab,
+              label: 'Backup & Restore',
+              section: 'sistem' as NavSectionId,
+              icon: DatabaseBackup,
+              iconIdleClass: 'bg-teal-500/20 text-teal-300',
+            },
+            {
+              id: 'admin' as NavTab,
+              label: 'Kelola Peran & Akses',
+              section: 'sistem' as NavSectionId,
+              icon: ShieldCheck,
+              iconIdleClass: 'bg-indigo-500/20 text-indigo-300',
+              badgeCount: pendingApprovalsCount,
+            },
+          ]
+        : []),
     ];
 
-    if (isAdminAccount) {
-      items.push({
-        id: 'admin',
-        label: 'Kelola Peran & Akses',
-        section: 'sistem',
-        icon: ShieldCheck,
-        iconIdleClass: 'bg-indigo-500/20 text-indigo-300',
-        badgeCount: pendingApprovalsCount,
-      });
-    }
     return items;
-  }, [effectiveRole, isAdminAccount, unreadCount, pendingApprovalsCount]);
+  }, [
+    effectiveRole,
+    isAdminView,
+    unreadCount,
+    pendingApprovalsCount,
+    scopedAttendanceReportLinks.length,
+    scopedTeachingJournals.length,
+  ]);
+
+  useEffect(() => {
+    if (!isAdminView) {
+      if (
+        activeTab === 'identitas' ||
+        activeTab === 'guru' ||
+        activeTab === 'keuangan' ||
+        activeTab === 'administrasi' ||
+        activeTab === 'backup_restore' ||
+        activeTab === 'admin'
+      ) {
+        setActiveTab('overview');
+      }
+      if (siswaSubmenu !== 'daftar') {
+        setSiswaSubmenu('daftar');
+      }
+    }
+  }, [isAdminView, activeTab, siswaSubmenu]);
 
   const groupedNavSections = useMemo(() => {
     return NAV_SECTIONS.map((sec) => ({
@@ -491,6 +690,8 @@ export function DashboardWorkspace() {
     activeTab === 'guru'
       ? guruSubmenu === 'wali_kelas'
         ? 'Data Guru / Pengaturan Wali Kelas'
+        : guruSubmenu === 'akun_nik'
+        ? 'Data Guru / Akun Guru (NIK)'
         : 'Data Guru / Direktori Guru'
       : activeTab === 'data_siswa'
       ? siswaSubmenu === 'mutasi'
@@ -880,11 +1081,13 @@ export function DashboardWorkspace() {
                 {profile?.role === 'admin' ? 'Administrator Madrasah' : portalLabel} ·{' '}
                 {isNisnStudentSession
                   ? `NISN ${extractNisnFromAuthEmail(profile?.email)}`
+                  : isNikTeacherSession
+                  ? `NIK ${extractNikFromAuthEmail(profile?.email)}`
                   : profile?.email}
               </p>
             </div>
           )}
-          {isNisnStudentSession && (
+          {(isNisnStudentSession || isNikTeacherSession) && (
             <button
               type="button"
               onClick={() => {
@@ -980,7 +1183,10 @@ export function DashboardWorkspace() {
             </div>
           ) : (
             <>
-              {(activeTab === 'overview' || activeTab === 'buku_nilai' || activeTab === 'kedisiplinan') &&
+              {(activeTab === 'overview' ||
+                activeTab === 'absensi_pantau' ||
+                activeTab === 'buku_nilai' ||
+                activeTab === 'kedisiplinan') &&
                 (effectiveRole === 'siswa' || effectiveRole === 'orangtua') && (
                   <StudentParentPortalView
                     mode={effectiveRole}
@@ -989,8 +1195,13 @@ export function DashboardWorkspace() {
                     announcements={announcements}
                     grades={grades}
                     studentViolations={studentViolations}
+                    attendanceReportLinks={attendanceReportLinks}
+                    classes={classes}
+                    fallbackAbsensiReportUrl={madrasahIdentity?.absensiReportUrl}
                     initialTab={
-                      activeTab === 'buku_nilai'
+                      activeTab === 'absensi_pantau'
+                        ? 'attendance_monitor'
+                        : activeTab === 'buku_nilai'
                         ? 'grades'
                         : activeTab === 'kedisiplinan'
                         ? 'violations'
@@ -1002,14 +1213,17 @@ export function DashboardWorkspace() {
               {activeTab === 'overview' && canTeach && (
                 <TeacherOverview
                   madrasahIdentity={madrasahIdentity}
-                  classesCount={classes.length}
-                  studentsCount={students.length}
+                  classesCount={scopedClasses.length}
+                  studentsCount={scopedStudents.length}
                   teachers={teachers}
                   financeTransactions={financeTransactions}
                   outgoingMails={outgoingMails}
-                  attendanceReportLinksCount={attendanceReportLinks.length}
+                  attendanceReportLinksCount={scopedAttendanceReportLinks.length}
+                  lmsExamsCount={scopedLmsExams.length}
                   announcements={announcements}
-                  isAdmin={isAdminAccount}
+                  isAdmin={isAdminView}
+                  isScopedTeacherAccount={isScopedTeacherAccount}
+                  assignedClassNames={scopedClasses.map((c) => c.name)}
                   seeding={seeding}
                   onSeed={handleQuickSeed}
                   onNavigate={setActiveTab}
@@ -1028,14 +1242,14 @@ export function DashboardWorkspace() {
                 />
               )}
 
-              {activeTab === 'identitas' && (
+              {activeTab === 'identitas' && (isAdminView || effectiveRole === 'siswa' || effectiveRole === 'orangtua') && (
                 <IdentitasMadrasahView
                   identity={madrasahIdentity}
-                  canEdit={isAdminAccount}
+                  canEdit={isAdminView}
                 />
               )}
 
-              {activeTab === 'guru' && isAdminAccount && (
+              {activeTab === 'guru' && isAdminView && (
                 <TeacherDirectoryView
                   teachers={teachers}
                   classes={classes}
@@ -1049,42 +1263,78 @@ export function DashboardWorkspace() {
 
               {activeTab === 'data_siswa' && canTeach && (
                 <StudentManagementView
-                  students={students}
-                  classes={classes}
-                  mutations={studentMutations}
+                  students={scopedStudents}
+                  classes={scopedClasses}
+                  mutations={isAdminView ? scopedStudentMutations : []}
                   madrasahName={madrasahIdentity?.namaMadrasah}
-                  isAdmin={isAdminAccount}
-                  activeSubmenu={siswaSubmenu}
-                  onChangeSubmenu={setSiswaSubmenu}
+                  isAdmin={isAdminView}
+                  isScopedTeacherAccount={isScopedTeacherAccount}
+                  classTeacherUidsMap={classTeacherUidsMap}
+                  activeSubmenu={isAdminView ? siswaSubmenu : 'daftar'}
+                  onChangeSubmenu={(sub) => {
+                    if (isAdminView || sub === 'daftar') {
+                      setSiswaSubmenu(sub);
+                    }
+                  }}
+                />
+              )}
+
+              {activeTab === 'absensi_pantau' && canTeach && (
+                <AbsensiPreviewView
+                  links={scopedAttendanceReportLinks}
+                  classes={scopedClasses}
+                  fallbackAbsensiReportUrl={madrasahIdentity?.absensiReportUrl}
+                  madrasahName={madrasahIdentity?.namaMadrasah}
+                  canEdit={canTeach}
+                  isAdmin={isAdminView}
+                  isScopedTeacherAccount={isScopedTeacherAccount}
+                  classTeacherUidsMap={classTeacherUidsMap}
                 />
               )}
 
               {activeTab === 'ujian_lms' && (
                 <LmsExamView
-                  exams={lmsExams}
-                  submissions={lmsSubmissions}
-                  classes={classes}
-                  students={students}
+                  exams={effectiveRole === 'siswa' ? lmsExams : scopedLmsExams}
+                  submissions={effectiveRole === 'siswa' ? lmsSubmissions : scopedLmsSubmissions}
+                  classes={effectiveRole === 'siswa' ? classes : scopedClasses}
+                  students={effectiveRole === 'siswa' ? students : scopedStudents}
+                  isScopedTeacherAccount={isScopedTeacherAccount}
+                  classTeacherUidsMap={classTeacherUidsMap}
                 />
               )}
 
               {activeTab === 'buku_nilai' && canTeach && (
                 <AcademicGradesManagementView
-                  classes={classes}
-                  students={students}
-                  grades={grades}
+                  classes={scopedClasses}
+                  students={scopedStudents}
+                  grades={scopedGrades}
+                  isScopedTeacherAccount={isScopedTeacherAccount}
+                  classTeacherUidsMap={classTeacherUidsMap}
                 />
               )}
 
               {activeTab === 'kedisiplinan' && canTeach && (
                 <StudentDisciplineManagementView
-                  classes={classes}
-                  students={students}
-                  violations={studentViolations}
+                  classes={scopedClasses}
+                  students={scopedStudents}
+                  violations={scopedViolations}
+                  isScopedTeacherAccount={isScopedTeacherAccount}
+                  classTeacherUidsMap={classTeacherUidsMap}
                 />
               )}
 
-              {activeTab === 'keuangan' && canTeach && (
+              {activeTab === 'jurnal_mengajar' && canTeach && (
+                <TeachingJournalView
+                  classes={scopedClasses}
+                  students={scopedStudents}
+                  journals={scopedTeachingJournals}
+                  madrasahName={madrasahIdentity?.namaMadrasah}
+                  isScopedTeacherAccount={isScopedTeacherAccount}
+                  classTeacherUidsMap={classTeacherUidsMap}
+                />
+              )}
+
+              {activeTab === 'keuangan' && isAdminView && (
                 <FinanceManagementView
                   transactions={financeTransactions}
                   erkamPlans={erkamPlans}
@@ -1101,7 +1351,7 @@ export function DashboardWorkspace() {
                 />
               )}
 
-              {activeTab === 'administrasi' && canTeach && (
+              {activeTab === 'administrasi' && isAdminView && (
                 <AdministrationMailView
                   mails={outgoingMails}
                   students={students}
@@ -1128,10 +1378,10 @@ export function DashboardWorkspace() {
               {activeTab === 'pengumuman' && (
                 <AnnouncementsView
                   announcements={announcements}
-                  canManage={canTeach}
+                  canManage={isAdminView}
                   madrasahName={madrasahIdentity?.namaMadrasah}
                   jadwalPelajaranUrl={madrasahIdentity?.jadwalPelajaranUrl}
-                  isAdmin={isAdminAccount}
+                  isAdmin={isAdminView}
                   hasMadrasahIdentity={Boolean(madrasahIdentity)}
                 />
               )}
@@ -1140,11 +1390,11 @@ export function DashboardWorkspace() {
                 <NotificationCenterPage notifications={notifications} />
               )}
 
-              {activeTab === 'backup_restore' && canTeach && (
+              {activeTab === 'backup_restore' && isAdminView && (
                 <BackupRestoreView madrasahName={madrasahIdentity?.namaMadrasah} />
               )}
 
-              {activeTab === 'admin' && isAdminAccount && (
+              {activeTab === 'admin' && isAdminView && (
                 <AdminManagementView
                   users={allUsers}
                   invites={roleInvites}
@@ -1175,7 +1425,9 @@ export function DashboardWorkspace() {
             <div className="bg-[#062C21] text-[#FAF8F2] px-6 py-4 flex items-center justify-between border-b border-[#144D3C]">
               <div className="flex items-center gap-2.5">
                 <KeyRound className="w-5 h-5 text-[#F3D88B]" />
-                <h2 className="font-display text-base font-bold">Ubah Password Siswa</h2>
+                <h2 className="font-display text-base font-bold">
+                  {isNikTeacherSession ? 'Ubah Password Akun Guru' : 'Ubah Password Akun'}
+                </h2>
               </div>
               <button
                 type="button"
@@ -1259,8 +1511,11 @@ function TeacherOverview({
   financeTransactions,
   outgoingMails,
   attendanceReportLinksCount,
+  lmsExamsCount,
   announcements,
   isAdmin,
+  isScopedTeacherAccount = false,
+  assignedClassNames = [],
   seeding,
   onSeed,
   onNavigate,
@@ -1274,8 +1529,11 @@ function TeacherOverview({
   financeTransactions: FinanceTransactionRecord[];
   outgoingMails: OutgoingMailRecord[];
   attendanceReportLinksCount: number;
+  lmsExamsCount: number;
   announcements: ReturnType<typeof useSchoolData>['announcements'];
   isAdmin: boolean;
+  isScopedTeacherAccount?: boolean;
+  assignedClassNames?: string[];
   seeding: boolean;
   onSeed: () => void;
   onNavigate: (tab: NavTab) => void;
@@ -1336,7 +1594,9 @@ function TeacherOverview({
             <p className="text-xs sm:text-sm text-[#C6DDD4] mt-1">
               {madrasahIdentity
                 ? `NSM ${madrasahIdentity.nsm} · NPSN ${madrasahIdentity.npsn} · Kepala Madrasah: ${madrasahIdentity.namaKepalaMadrasah}`
-                : 'Pantau perkembangan data siswa kelas I–VI, keuangan BOS, agenda surat, dan pengumuman aktif secara terpadu.'}
+                : isAdmin
+                ? 'Pantau perkembangan data siswa kelas I–VI, keuangan BOS, agenda surat, dan pengumuman aktif secara terpadu.'
+                : 'Pantau perkembangan data siswa kelas yang Anda ampu, absensi bulanan, buku nilai, kedisiplinan, dan ujian LMS.'}
             </p>
           </div>
         </div>
@@ -1351,39 +1611,67 @@ function TeacherOverview({
           </button>
           <button
             type="button"
-            onClick={() => onNavigate('keuangan')}
+            onClick={() => onNavigate('ujian_lms')}
             className="px-4 py-2 rounded-lg border border-[#2C6B57] bg-[#0B3A2C] text-[#FAF8F2] text-sm font-medium hover:bg-[#104A39] transition-colors whitespace-nowrap cursor-pointer"
           >
-            Keuangan Madrasah
+            Ujian LMS
           </button>
         </div>
       </div>
 
-      {/* Institutional Identity Strip / Setup Prompt */}
-      {madrasahIdentity ? (
-        <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <p className="text-xs text-slate-600 truncate">
-            Berdiri Tahun <span className="font-mono font-semibold text-slate-900 tabular-nums">{madrasahIdentity.tahunBerdiri}</span> · {madrasahIdentity.alamat} · Laporan Absensi:{' '}
-            <span className="font-semibold text-[#064E3B]">
-              {attendanceReportLinksCount > 0
-                ? `${attendanceReportLinksCount} Rombel Terhubung`
-                : absensiUrl
-                ? 'Terhubung'
-                : 'Belum Diatur'}
-            </span>
+      {isScopedTeacherAccount && (
+        <div
+          className={`rounded-xl px-5 py-3.5 border flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+            assignedClassNames.length > 0
+              ? 'bg-[#E4EFE9] border-[#B8D5C6] text-[#064E3B]'
+              : 'bg-amber-50 border-amber-200 text-amber-900'
+          }`}
+        >
+          <p className="text-xs sm:text-sm font-semibold">
+            {assignedClassNames.length > 0
+              ? `Akses Guru Terbatas Kelas Diampu: Kelas ${assignedClassNames.join(', ')}`
+              : 'Belum Ada Kelas Diampu yang Ditetapkan untuk Akun Anda'}
           </p>
-          <div className="flex flex-wrap items-center gap-4 shrink-0">
-            <button
-              type="button"
-              onClick={() => onNavigate('identitas')}
-              className="text-xs font-semibold text-[#064E3B] hover:text-emerald-950 whitespace-nowrap cursor-pointer"
-            >
-              {isAdmin ? 'Kelola Identitas Madrasah' : 'Lihat Profil Madrasah'}
-            </button>
-          </div>
+          <p className="text-xs opacity-90">
+            {assignedClassNames.length > 0
+              ? 'Data Siswa, Absensi, Buku Nilai, Kedisiplinan, dan Ujian LMS otomatis terfilter hanya untuk kelas Anda.'
+              : 'Hubungi Administrator Madrasah agar menetapkan kelas atau status Wali Kelas pada akun NIK Anda.'}
+          </p>
         </div>
-      ) : (
-        isAdmin && (
+      )}
+
+      {/* Institutional Identity Strip / Setup Prompt (Admin Only) */}
+      {isAdmin &&
+        (madrasahIdentity ? (
+          <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <p className="text-xs text-slate-600 truncate">
+              Berdiri Tahun <span className="font-mono font-semibold text-slate-900 tabular-nums">{madrasahIdentity.tahunBerdiri}</span> · {madrasahIdentity.alamat} · Laporan Absensi:{' '}
+              <span className="font-semibold text-[#064E3B]">
+                {attendanceReportLinksCount > 0
+                  ? `${attendanceReportLinksCount} Rombel Terhubung`
+                  : absensiUrl
+                  ? 'Terhubung'
+                  : 'Belum Diatur'}
+              </span>
+            </p>
+            <div className="flex flex-wrap items-center gap-4 shrink-0">
+              <button
+                type="button"
+                onClick={() => onNavigate('absensi_pantau')}
+                className="text-xs font-semibold text-teal-800 hover:text-teal-950 whitespace-nowrap cursor-pointer"
+              >
+                Kelola Link Absensi Kelas
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('identitas')}
+                className="text-xs font-semibold text-[#064E3B] hover:text-emerald-950 whitespace-nowrap cursor-pointer"
+              >
+                Kelola Identitas Madrasah
+              </button>
+            </div>
+          </div>
+        ) : (
           <div className="bg-[#FCFBF8] border border-amber-300/70 rounded-xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <p className="text-sm font-semibold text-slate-900">
@@ -1401,8 +1689,7 @@ function TeacherOverview({
               Isi Identitas Madrasah
             </button>
           </div>
-        )
-      )}
+        ))}
 
       {/* Empty State Onboarding Banner */}
       {classesCount === 0 && studentsCount === 0 && isAdmin && (
@@ -1428,86 +1715,200 @@ function TeacherOverview({
       )}
 
       {/* Harmonized 4-Column Executive KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <button
-          type="button"
-          onClick={() => onNavigate('data_siswa')}
-          className="text-left bg-[#FCFBF8] border border-[#DDD9CE] hover:border-[#064E3B]/40 rounded-xl p-5 transition-colors cursor-pointer"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-slate-600">Siswa &amp; Rombel</span>
-            <span className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 text-[#064E3B] flex items-center justify-center shrink-0">
-              <Users className="w-4 h-4" />
-            </span>
-          </div>
-          <p className="font-mono text-2xl font-bold text-slate-900 tabular-nums mt-2.5">
-            {studentsCount} <span className="text-xs font-sans font-medium text-slate-500">Siswa</span>
-          </p>
-          <p className="text-xs text-slate-500 mt-1">{classesCount} Rombongan Belajar (I–VI)</p>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => (isAdmin ? onNavigate('guru') : onNavigate('identitas'))}
-          className="text-left bg-[#FCFBF8] border border-[#DDD9CE] hover:border-[#064E3B]/40 rounded-xl p-5 transition-colors cursor-pointer"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-slate-600">Guru &amp; Tendik Aktif</span>
-            <span className="w-8 h-8 rounded-lg bg-violet-50 border border-violet-200/70 text-violet-700 flex items-center justify-center shrink-0">
-              <GraduationCap className="w-4 h-4" />
-            </span>
-          </div>
-          <p className="font-mono text-2xl font-bold text-slate-900 tabular-nums mt-2.5">
-            {activeTeachersCount} <span className="text-xs font-sans font-medium text-slate-500">Orang</span>
-          </p>
-          <p className="text-xs text-slate-500 mt-1">{teachers.length} total tercatat di direktori</p>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onOpenKeuanganSubmenu('bos_madrasah')}
-          className="text-left bg-[#FCFBF8] border border-[#DDD9CE] hover:border-[#064E3B]/40 rounded-xl p-5 transition-colors cursor-pointer"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-slate-600">Saldo Kas BOS</span>
-            <span className="w-8 h-8 rounded-lg bg-amber-50 border border-amber-200/70 text-amber-700 flex items-center justify-center shrink-0">
-              <Wallet className="w-4 h-4" />
-            </span>
-          </div>
-          <p
-            className={`font-mono text-xl sm:text-2xl font-bold tabular-nums mt-2.5 truncate ${
-              bosSummary.saldo >= 0 ? 'text-[#064E3B]' : 'text-red-700'
-            }`}
+      {isAdmin ? (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <button
+            type="button"
+            onClick={() => onNavigate('data_siswa')}
+            className="text-left bg-[#FCFBF8] border border-[#DDD9CE] hover:border-[#064E3B]/40 rounded-xl p-5 transition-colors cursor-pointer"
           >
-            {formatRupiah(bosSummary.saldo)}
-          </p>
-          <p className="text-xs text-slate-500 mt-1">
-            {financeTransactions.length} transaksi tercatat
-          </p>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-600">Siswa &amp; Rombel</span>
+              <span className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 text-[#064E3B] flex items-center justify-center shrink-0">
+                <Users className="w-4 h-4" />
+              </span>
+            </div>
+            <p className="font-mono text-2xl font-bold text-slate-900 tabular-nums mt-2.5">
+              {studentsCount} <span className="text-xs font-sans font-medium text-slate-500">Siswa</span>
+            </p>
+            <p className="text-xs text-slate-500 mt-1">{classesCount} Rombongan Belajar (I–VI)</p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('guru')}
+            className="text-left bg-[#FCFBF8] border border-[#DDD9CE] hover:border-[#064E3B]/40 rounded-xl p-5 transition-colors cursor-pointer"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-600">Guru &amp; Tendik Aktif</span>
+              <span className="w-8 h-8 rounded-lg bg-violet-50 border border-violet-200/70 text-violet-700 flex items-center justify-center shrink-0">
+                <GraduationCap className="w-4 h-4" />
+              </span>
+            </div>
+            <p className="font-mono text-2xl font-bold text-slate-900 tabular-nums mt-2.5">
+              {activeTeachersCount} <span className="text-xs font-sans font-medium text-slate-500">Orang</span>
+            </p>
+            <p className="text-xs text-slate-500 mt-1">{teachers.length} total tercatat di direktori</p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenKeuanganSubmenu('bos_madrasah')}
+            className="text-left bg-[#FCFBF8] border border-[#DDD9CE] hover:border-[#064E3B]/40 rounded-xl p-5 transition-colors cursor-pointer"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-600">Saldo Kas BOS</span>
+              <span className="w-8 h-8 rounded-lg bg-amber-50 border border-amber-200/70 text-amber-700 flex items-center justify-center shrink-0">
+                <Wallet className="w-4 h-4" />
+              </span>
+            </div>
+            <p
+              className={`font-mono text-xl sm:text-2xl font-bold tabular-nums mt-2.5 truncate ${
+                bosSummary.saldo >= 0 ? 'text-[#064E3B]' : 'text-red-700'
+              }`}
+            >
+              {formatRupiah(bosSummary.saldo)}
+            </p>
+            <p className="text-xs text-slate-500 mt-1">
+              {financeTransactions.length} transaksi tercatat
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenSuratKeluar}
+            className="text-left bg-[#FCFBF8] border border-[#DDD9CE] hover:border-[#064E3B]/40 rounded-xl p-5 transition-colors cursor-pointer"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-600">Agenda Surat Keluar</span>
+              <span className="w-8 h-8 rounded-lg bg-sky-50 border border-sky-200/70 text-sky-700 flex items-center justify-center shrink-0">
+                <Mail className="w-4 h-4" />
+              </span>
+            </div>
+            <p className="font-mono text-2xl font-bold text-slate-900 tabular-nums mt-2.5">
+              {outgoingMails.length} <span className="text-xs font-sans font-medium text-slate-500">Surat</span>
+            </p>
+            <p className="text-xs text-slate-500 mt-1">
+              {mailsThisMonthCount} diterbitkan bulan ini
+            </p>
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <button
+            type="button"
+            onClick={() => onNavigate('data_siswa')}
+            className="text-left bg-[#FCFBF8] border border-[#DDD9CE] hover:border-[#064E3B]/40 rounded-xl p-5 transition-colors cursor-pointer"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-600">Siswa Kelas Diampu</span>
+              <span className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 text-[#064E3B] flex items-center justify-center shrink-0">
+                <Users className="w-4 h-4" />
+              </span>
+            </div>
+            <p className="font-mono text-2xl font-bold text-slate-900 tabular-nums mt-2.5">
+              {studentsCount} <span className="text-xs font-sans font-medium text-slate-500">Siswa</span>
+            </p>
+            <p className="text-xs text-slate-500 mt-1">{classesCount} Rombel yang Anda ampu</p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('absensi_pantau')}
+            className="text-left bg-[#FCFBF8] border border-[#DDD9CE] hover:border-[#064E3B]/40 rounded-xl p-5 transition-colors cursor-pointer"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-600">Link Absensi Kelas</span>
+              <span className="w-8 h-8 rounded-lg bg-teal-50 border border-teal-200/70 text-teal-700 flex items-center justify-center shrink-0">
+                <CalendarCheck className="w-4 h-4" />
+              </span>
+            </div>
+            <p className="font-mono text-2xl font-bold text-slate-900 tabular-nums mt-2.5">
+              {attendanceReportLinksCount} <span className="text-xs font-sans font-medium text-slate-500">Link</span>
+            </p>
+            <p className="text-xs text-slate-500 mt-1">Tautan absensi bulan berjalan</p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('ujian_lms')}
+            className="text-left bg-[#FCFBF8] border border-[#DDD9CE] hover:border-[#064E3B]/40 rounded-xl p-5 transition-colors cursor-pointer"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-600">Ujian Berbasis LMS</span>
+              <span className="w-8 h-8 rounded-lg bg-indigo-50 border border-indigo-200/70 text-indigo-700 flex items-center justify-center shrink-0">
+                <FileText className="w-4 h-4" />
+              </span>
+            </div>
+            <p className="font-mono text-2xl font-bold text-slate-900 tabular-nums mt-2.5">
+              {lmsExamsCount} <span className="text-xs font-sans font-medium text-slate-500">Paket</span>
+            </p>
+            <p className="text-xs text-slate-500 mt-1">Ujian kelas yang Anda ampu</p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('pengumuman')}
+            className="text-left bg-[#FCFBF8] border border-[#DDD9CE] hover:border-[#064E3B]/40 rounded-xl p-5 transition-colors cursor-pointer"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-600">Pengumuman Aktif</span>
+              <span className="w-8 h-8 rounded-lg bg-amber-50 border border-amber-200/70 text-amber-700 flex items-center justify-center shrink-0">
+                <Megaphone className="w-4 h-4" />
+              </span>
+            </div>
+            <p className="font-mono text-2xl font-bold text-slate-900 tabular-nums mt-2.5">
+              {announcements.length} <span className="text-xs font-sans font-medium text-slate-500">Info</span>
+            </p>
+            <p className="text-xs text-slate-500 mt-1">Agenda resmi madrasah</p>
+          </button>
+        </div>
+      )}
+
+      {/* Akses Cepat Akademik: Pantau Absensi, Jurnal Mengajar, Buku Nilai & Kedisiplinan */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <button
+          type="button"
+          onClick={() => onNavigate('absensi_pantau')}
+          className="flex items-center justify-between p-4 bg-[#FCFBF8] border border-[#DDD9CE] hover:border-teal-500/50 rounded-xl transition-all text-left group cursor-pointer"
+        >
+          <div className="flex items-center gap-3.5">
+            <div className="w-10 h-10 rounded-lg bg-teal-50 border border-teal-200 text-teal-700 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+              <CalendarCheck className="w-5 h-5" />
+            </div>
+            <div>
+              <p className="text-sm font-bold text-slate-900 group-hover:text-teal-800 transition-colors">
+                Pantau Absensi Bulanan
+              </p>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Link absensi 1 bulan berjalan per kelas
+              </p>
+            </div>
+          </div>
+          <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-teal-700 group-hover:translate-x-0.5 transition-all shrink-0 ml-2" />
         </button>
 
         <button
           type="button"
-          onClick={onOpenSuratKeluar}
-          className="text-left bg-[#FCFBF8] border border-[#DDD9CE] hover:border-[#064E3B]/40 rounded-xl p-5 transition-colors cursor-pointer"
+          onClick={() => onNavigate('jurnal_mengajar')}
+          className="flex items-center justify-between p-4 bg-[#FCFBF8] border border-[#DDD9CE] hover:border-emerald-600/50 rounded-xl transition-all text-left group cursor-pointer"
         >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-slate-600">Agenda Surat Keluar</span>
-            <span className="w-8 h-8 rounded-lg bg-sky-50 border border-sky-200/70 text-sky-700 flex items-center justify-center shrink-0">
-              <Mail className="w-4 h-4" />
-            </span>
+          <div className="flex items-center gap-3.5">
+            <div className="w-10 h-10 rounded-lg bg-emerald-50 border border-emerald-200 text-[#064E3B] flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+              <BookOpen className="w-5 h-5" />
+            </div>
+            <div>
+              <p className="text-sm font-bold text-slate-900 group-hover:text-[#064E3B] transition-colors">
+                Jurnal Mengajar
+              </p>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Catatan materi, metode &amp; refleksi KBM harian
+              </p>
+            </div>
           </div>
-          <p className="font-mono text-2xl font-bold text-slate-900 tabular-nums mt-2.5">
-            {outgoingMails.length} <span className="text-xs font-sans font-medium text-slate-500">Surat</span>
-          </p>
-          <p className="text-xs text-slate-500 mt-1">
-            {mailsThisMonthCount} diterbitkan bulan ini
-          </p>
+          <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-[#064E3B] group-hover:translate-x-0.5 transition-all shrink-0 ml-2" />
         </button>
-      </div>
 
-      {/* Akses Cepat Akademik: Buku Nilai & Buku Kedisiplinan */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <button
           type="button"
           onClick={() => onNavigate('buku_nilai')}
@@ -1522,7 +1923,7 @@ function TeacherOverview({
                 Buku Nilai &amp; Asesmen
               </p>
               <p className="text-xs text-slate-500 mt-0.5">
-                Kelola nilai UH, STS/UTS, SAS/UAS, tugas, &amp; input cepat 1 kelas
+                Kelola nilai UH, STS/UTS, SAS/UAS &amp; tugas
               </p>
             </div>
           </div>
@@ -1543,7 +1944,7 @@ function TeacherOverview({
                 Buku Kedisiplinan &amp; BK
               </p>
               <p className="text-xs text-slate-500 mt-0.5">
-                Pencatatan pelanggaran tata tertib, akumulasi poin 1 tahun, &amp; sanksi
+                Pencatatan pelanggaran &amp; poin 1 tahun ajaran
               </p>
             </div>
           </div>
@@ -1551,70 +1952,72 @@ function TeacherOverview({
         </button>
       </div>
 
-      {/* 2-Column Executive Summary: Keuangan BOS & Pengumuman Terbaru */}
+      {/* 2-Column Executive Summary: Keuangan BOS (Admin Only) & Pengumuman Terbaru */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-6 bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl overflow-hidden flex flex-col">
-          <div className="px-5 py-4 border-b border-[#EAE6DB] bg-[#F5F3EC] flex items-center justify-between">
-            <h2 className="text-base font-semibold text-slate-900">Ringkasan Keuangan &amp; BOS</h2>
-            <button
-              type="button"
-              onClick={() => onNavigate('keuangan')}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-[#064E3B] hover:text-emerald-950 cursor-pointer"
-            >
-              <span>Kelola Keuangan</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-          <div className="p-5 flex-1 flex flex-col justify-between gap-4">
-            <div className="grid grid-cols-2 gap-3">
-              <div className="p-3.5 rounded-lg bg-[#FAF8F2] border border-[#EAE6DB]">
-                <p className="text-xs text-slate-500">Total Penerimaan BOS</p>
-                <p className="font-mono text-base font-bold text-[#064E3B] tabular-nums mt-1">
-                  {formatRupiah(bosSummary.masuk)}
-                </p>
-              </div>
-              <div className="p-3.5 rounded-lg bg-[#FAF8F2] border border-[#EAE6DB]">
-                <p className="text-xs text-slate-500">Total Belanja BOS</p>
-                <p className="font-mono text-base font-bold text-amber-700 tabular-nums mt-1">
-                  {formatRupiah(bosSummary.keluar)}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#EAE6DB]">
+        {isAdmin && (
+          <div className="lg:col-span-6 bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl overflow-hidden flex flex-col">
+            <div className="px-5 py-4 border-b border-[#EAE6DB] bg-[#F5F3EC] flex items-center justify-between">
+              <h2 className="text-base font-semibold text-slate-900">Ringkasan Keuangan &amp; BOS</h2>
               <button
                 type="button"
-                onClick={() => onOpenKeuanganSubmenu('erkam')}
-                className="px-3 py-1.5 rounded-lg border border-[#D4CFC2] bg-white text-xs font-semibold text-slate-700 hover:bg-[#F5F3EC] cursor-pointer"
+                onClick={() => onNavigate('keuangan')}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#064E3B] hover:text-emerald-950 cursor-pointer"
               >
-                ERKAM
-              </button>
-              <button
-                type="button"
-                onClick={() => onOpenKeuanganSubmenu('bos_madrasah')}
-                className="px-3 py-1.5 rounded-lg border border-[#D4CFC2] bg-white text-xs font-semibold text-slate-700 hover:bg-[#F5F3EC] cursor-pointer"
-              >
-                Buku Kas BOS
-              </button>
-              <button
-                type="button"
-                onClick={() => onOpenKeuanganSubmenu('cetak_kwitansi')}
-                className="px-3 py-1.5 rounded-lg border border-[#D4CFC2] bg-white text-xs font-semibold text-slate-700 hover:bg-[#F5F3EC] cursor-pointer"
-              >
-                Cetak Kwitansi
-              </button>
-              <button
-                type="button"
-                onClick={() => onOpenKeuanganSubmenu('bukti_fisik')}
-                className="px-3 py-1.5 rounded-lg border border-[#D4CFC2] bg-white text-xs font-semibold text-slate-700 hover:bg-[#F5F3EC] cursor-pointer"
-              >
-                Bukti Fisik
+                <span>Kelola Keuangan</span>
+                <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
-          </div>
-        </div>
+            <div className="p-5 flex-1 flex flex-col justify-between gap-4">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="p-3.5 rounded-lg bg-[#FAF8F2] border border-[#EAE6DB]">
+                  <p className="text-xs text-slate-500">Total Penerimaan BOS</p>
+                  <p className="font-mono text-base font-bold text-[#064E3B] tabular-nums mt-1">
+                    {formatRupiah(bosSummary.masuk)}
+                  </p>
+                </div>
+                <div className="p-3.5 rounded-lg bg-[#FAF8F2] border border-[#EAE6DB]">
+                  <p className="text-xs text-slate-500">Total Belanja BOS</p>
+                  <p className="font-mono text-base font-bold text-amber-700 tabular-nums mt-1">
+                    {formatRupiah(bosSummary.keluar)}
+                  </p>
+                </div>
+              </div>
 
-        <div className="lg:col-span-6 bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl overflow-hidden flex flex-col">
+              <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#EAE6DB]">
+                <button
+                  type="button"
+                  onClick={() => onOpenKeuanganSubmenu('erkam')}
+                  className="px-3 py-1.5 rounded-lg border border-[#D4CFC2] bg-white text-xs font-semibold text-slate-700 hover:bg-[#F5F3EC] cursor-pointer"
+                >
+                  ERKAM
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenKeuanganSubmenu('bos_madrasah')}
+                  className="px-3 py-1.5 rounded-lg border border-[#D4CFC2] bg-white text-xs font-semibold text-slate-700 hover:bg-[#F5F3EC] cursor-pointer"
+                >
+                  Buku Kas BOS
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenKeuanganSubmenu('cetak_kwitansi')}
+                  className="px-3 py-1.5 rounded-lg border border-[#D4CFC2] bg-white text-xs font-semibold text-slate-700 hover:bg-[#F5F3EC] cursor-pointer"
+                >
+                  Cetak Kwitansi
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenKeuanganSubmenu('bukti_fisik')}
+                  className="px-3 py-1.5 rounded-lg border border-[#D4CFC2] bg-white text-xs font-semibold text-slate-700 hover:bg-[#F5F3EC] cursor-pointer"
+                >
+                  Bukti Fisik
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <div className={`${isAdmin ? 'lg:col-span-6' : 'lg:col-span-12'} bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl overflow-hidden flex flex-col`}>
           <div className="px-5 py-4 border-b border-[#EAE6DB] bg-[#F5F3EC] flex items-center justify-between">
             <h2 className="text-base font-semibold text-slate-900">
               Pengumuman &amp; Agenda Terbaru ({announcements.length})

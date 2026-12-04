@@ -199,11 +199,6 @@ export function resolveAttendancePreviewUrl(rawUrl?: string): string {
   const trimmed = (rawUrl || '').trim();
   if (!trimmed || !/^https:\/\/.+/i.test(trimmed)) return '';
 
-  const driveId = extractGoogleDriveFileId(trimmed);
-  if (driveId) {
-    return `https://drive.google.com/file/d/${driveId}/preview`;
-  }
-
   const driveFolderMatch = trimmed.match(/drive\.google\.com\/drive\/folders\/([a-zA-Z0-9_-]+)/i);
   if (driveFolderMatch?.[1]) {
     return `https://drive.google.com/embeddedfolderview?id=${driveFolderMatch[1]}#list`;
@@ -213,10 +208,15 @@ export function resolveAttendancePreviewUrl(rawUrl?: string): string {
     /docs\.google\.com\/(document|spreadsheets|presentation)\/d\/([a-zA-Z0-9_-]+)/i
   );
   if (googleDocMatch?.[1] && googleDocMatch?.[2]) {
-    if (googleDocMatch[1] === 'spreadsheets') {
+    if (googleDocMatch[1].toLowerCase() === 'spreadsheets') {
       return `https://docs.google.com/spreadsheets/d/${googleDocMatch[2]}/preview`;
     }
-    return `https://docs.google.com/${googleDocMatch[1]}/d/${googleDocMatch[2]}/preview`;
+    return `https://docs.google.com/${googleDocMatch[1].toLowerCase()}/d/${googleDocMatch[2]}/preview`;
+  }
+
+  const driveId = extractGoogleDriveFileId(trimmed);
+  if (driveId) {
+    return `https://drive.google.com/file/d/${driveId}/preview`;
   }
 
   return trimmed;
@@ -281,4 +281,40 @@ export function generateStudentInitialPassword(): string {
   }
   return result;
 }
+
+export const NIK_AUTH_DOMAIN = 'guru.lenteramadrasah.id';
+export const NIK_USERNAME_PATTERN = /^[a-z0-9_-]{4,30}$/;
+
+export function normalizeNikUsername(rawNik: string): string {
+  return rawNik.trim().replace(/[^a-zA-Z0-9_-]/g, '').toLowerCase();
+}
+
+export function isValidNikUsername(rawNik: string): boolean {
+  const clean = normalizeNikUsername(rawNik);
+  return NIK_USERNAME_PATTERN.test(clean);
+}
+
+export function nikToAuthEmail(rawNik: string): string {
+  const clean = normalizeNikUsername(rawNik);
+  if (!NIK_USERNAME_PATTERN.test(clean)) {
+    return '';
+  }
+  return `${clean}@${NIK_AUTH_DOMAIN}`;
+}
+
+export function isNikAuthEmail(rawEmail?: string | null): boolean {
+  const email = (rawEmail || '').trim().toLowerCase();
+  return /^[a-z0-9_-]{4,30}@guru\.lenteramadrasah\.id$/.test(email);
+}
+
+export function extractNikFromAuthEmail(rawEmail?: string | null): string {
+  const email = (rawEmail || '').trim().toLowerCase();
+  if (!isNikAuthEmail(email)) return '';
+  return email.split('@')[0] || '';
+}
+
+export function generateTeacherInitialPassword(): string {
+  return generateStudentInitialPassword();
+}
+
 

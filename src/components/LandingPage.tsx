@@ -101,20 +101,21 @@ function SquareGalleryItem({ rawUrl, alt, index = 0 }: { rawUrl: string; alt: st
 }
 
 export function LandingPage() {
-  const { signInWithGoogle, signInWithNisn, authError, clearAuthError } = useAuth();
+  const { signInWithGoogle, signInWithNisn, signInWithNik, authError, clearAuthError } = useAuth();
   const { madrasahIdentity } = useMadrasahIdentity();
   const { announcements, announcementsLoading } = usePublicAnnouncements();
 
   const [signingIn, setSigningIn] = useState(false);
-  const [loginTab, setLoginTab] = useState<'siswa' | 'google'>('siswa');
+  const [loginTab, setLoginTab] = useState<'siswa' | 'guru_nik' | 'google'>('siswa');
   const [nisnInput, setNisnInput] = useState('');
+  const [nikInput, setNikInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [activeModal, setActiveModal] = useState<PublicModalType>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [socialNotice, setSocialNotice] = useState<string | null>(null);
 
-  const handleOpenLoginModal = (tab: 'siswa' | 'google' = 'siswa') => {
+  const handleOpenLoginModal = (tab: 'siswa' | 'guru_nik' | 'google' = 'siswa') => {
     clearAuthError();
     setLoginTab(tab);
     setActiveModal('login');
@@ -134,6 +135,19 @@ export function LandingPage() {
     setSigningIn(true);
     try {
       const ok = await signInWithNisn(nisnInput, passwordInput);
+      if (ok) {
+        setActiveModal(null);
+      }
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const handleNikLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSigningIn(true);
+    try {
+      const ok = await signInWithNik(nikInput, passwordInput);
       if (ok) {
         setActiveModal(null);
       }
@@ -420,14 +434,6 @@ export function LandingPage() {
                 <div className="flex flex-wrap items-center gap-3 pt-2">
                   <button
                     type="button"
-                    onClick={() => handleOpenLoginModal('siswa')}
-                    className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#D4A74A] text-[#062C21] text-sm font-bold hover:bg-[#DFB763] transition-colors shadow-md whitespace-nowrap cursor-pointer"
-                  >
-                    <GraduationCap className="w-4 h-4" />
-                    <span>Login Siswa (NISN) / Ujian</span>
-                  </button>
-                  <button
-                    type="button"
                     onClick={() => handleSelectMenu('pengumuman')}
                     className="inline-flex items-center gap-2 px-5 py-3 rounded-xl border border-[#2C6B57] bg-[#0B3A2C] text-[#FAF8F2] text-sm font-semibold hover:bg-[#104A39] transition-colors whitespace-nowrap cursor-pointer"
                   >
@@ -511,21 +517,36 @@ export function LandingPage() {
 
             <div className="p-6 space-y-5">
               {/* Role Auth Switcher */}
-              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#EAE6DB]">
+              <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#EAE6DB]">
                 <button
                   type="button"
                   onClick={() => {
                     clearAuthError();
                     setLoginTab('siswa');
                   }}
-                  className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  className={`flex items-center justify-center gap-1 py-2 px-2 rounded-lg text-[11px] sm:text-xs font-bold transition-colors cursor-pointer ${
                     loginTab === 'siswa'
                       ? 'bg-[#064E3B] text-white shadow-xs'
                       : 'text-slate-700 hover:text-slate-900'
                   }`}
                 >
-                  <GraduationCap className="w-3.5 h-3.5" />
-                  <span>Siswa (NISN)</span>
+                  <GraduationCap className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">Siswa (NISN)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearAuthError();
+                    setLoginTab('guru_nik');
+                  }}
+                  className={`flex items-center justify-center gap-1 py-2 px-2 rounded-lg text-[11px] sm:text-xs font-bold transition-colors cursor-pointer ${
+                    loginTab === 'guru_nik'
+                      ? 'bg-[#064E3B] text-white shadow-xs'
+                      : 'text-slate-700 hover:text-slate-900'
+                  }`}
+                >
+                  <UserCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">Guru (NIK)</span>
                 </button>
                 <button
                   type="button"
@@ -533,14 +554,14 @@ export function LandingPage() {
                     clearAuthError();
                     setLoginTab('google');
                   }}
-                  className={`flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  className={`flex items-center justify-center gap-1 py-2 px-2 rounded-lg text-[11px] sm:text-xs font-bold transition-colors cursor-pointer ${
                     loginTab === 'google'
                       ? 'bg-[#064E3B] text-white shadow-xs'
                       : 'text-slate-700 hover:text-slate-900'
                   }`}
                 >
-                  <ShieldCheck className="w-3.5 h-3.5" />
-                  <span>Guru / Admin / Wali</span>
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">Admin / Google</span>
                 </button>
               </div>
 
@@ -613,10 +634,73 @@ export function LandingPage() {
                     Belum tahu password? Hubungi Admin Madrasah atau Wali Kelas untuk mendapatkan Kartu Login NISN Anda.
                   </p>
                 </form>
+              ) : loginTab === 'guru_nik' ? (
+                <form onSubmit={handleNikLogin} className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Username (NIK Guru / Pegawai)
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      autoComplete="username"
+                      value={nikInput}
+                      onChange={(e) => setNikInput(e.target.value)}
+                      placeholder="Masukkan NIK Anda (contoh: 3508123456780001)"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#D4CFC2] bg-white font-mono text-sm text-slate-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-[#064E3B]/20 focus:border-[#064E3B]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Password
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        autoComplete="current-password"
+                        value={passwordInput}
+                        onChange={(e) => setPasswordInput(e.target.value)}
+                        placeholder="Masukkan password"
+                        className="w-full pl-3.5 pr-10 py-2.5 rounded-xl border border-[#D4CFC2] bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#064E3B]/20 focus:border-[#064E3B]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((p) => !p)}
+                        aria-label="Tampilkan atau sembunyikan password"
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-800 cursor-pointer"
+                      >
+                        {showPassword ? (
+                          <EyeOff className="w-4 h-4" />
+                        ) : (
+                          <Eye className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={signingIn}
+                    className="w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-[#064E3B] text-[#FAF8F2] text-sm font-bold hover:bg-[#04392B] transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    {signingIn ? (
+                      <Loader2 className="w-4 h-4 animate-spin text-[#F3D88B]" />
+                    ) : (
+                      <KeyRound className="w-4 h-4 text-[#F3D88B]" />
+                    )}
+                    <span>{signingIn ? 'Memeriksa Akun...' : 'Masuk sebagai Guru'}</span>
+                  </button>
+
+                  <p className="text-[11px] text-slate-600 text-center leading-relaxed">
+                    Akun NIK Guru dibuat oleh Admin Madrasah pada menu Data Guru → Akun Guru (NIK). Guru hanya mengakses kelas yang diampu.
+                  </p>
+                </form>
               ) : (
                 <div className="space-y-4">
                   <div className="bg-white border border-[#E5E1D6] rounded-xl p-4 text-xs text-slate-700 leading-relaxed">
-                    Khusus <span className="font-semibold text-slate-900">Administrator, Guru / Wali Kelas, dan Orang Tua / Wali Murid</span> yang terdaftar menggunakan akun Google resmi.
+                    Khusus <span className="font-semibold text-slate-900">Administrator Madrasah, Guru (Undangan Google), dan Orang Tua / Wali Murid</span> yang terdaftar menggunakan akun Google resmi.
                   </div>
 
                   <button

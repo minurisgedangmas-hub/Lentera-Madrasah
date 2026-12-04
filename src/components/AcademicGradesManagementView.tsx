@@ -68,13 +68,16 @@ export function AcademicGradesManagementView({
   classes,
   students,
   grades,
+  isScopedTeacherAccount = false,
+  classTeacherUidsMap = {},
 }: {
   classes: SchoolClass[];
   students: StudentRecord[];
   grades: GradeRecord[];
+  isScopedTeacherAccount?: boolean;
+  classTeacherUidsMap?: Record<string, string[]>;
 }) {
-  const { firebaseUser, profile, effectiveRole } = useAuth();
-  const isAdmin = effectiveRole === 'admin';
+  const { firebaseUser, profile } = useAuth();
 
   const [selectedClassId, setSelectedClassId] = useState<string>(classes[0]?.id || '');
   const [selectedSubject, setSelectedSubject] = useState<string>("Al-Qur'an Hadis");
@@ -197,6 +200,7 @@ export function AcademicGradesManagementView({
           semester: selectedSemester,
           teacherUid: firebaseUser.uid,
           teacherName: profile?.displayName || 'Guru Madrasah',
+          teacherUids: classTeacherUidsMap[selectedClassId || st.classId],
         });
         successCount += 1;
       }
@@ -248,6 +252,7 @@ export function AcademicGradesManagementView({
           semester: selectedSemester,
           teacherUid: firebaseUser.uid,
           teacherName: profile?.displayName || 'Guru Madrasah',
+          teacherUids: classTeacherUidsMap[selectedClassId || targetStudent.classId],
         });
         setFeedback(`Nilai siswa ${targetStudent.fullName} berhasil ditambahkan.`);
       }
@@ -437,7 +442,12 @@ export function AcademicGradesManagementView({
               onChange={(e) => setSelectedClassId(e.target.value)}
               className="w-full px-3 py-2 rounded-lg border border-[#D4CFC2] bg-white text-xs font-medium text-[#111C18]"
             >
-              <option value="">Semua Kelas</option>
+              {(!isScopedTeacherAccount || classes.length > 1) && (
+                <option value="">{isScopedTeacherAccount ? 'Semua Kelas Diampu' : 'Semua Kelas'}</option>
+              )}
+              {isScopedTeacherAccount && classes.length === 0 && (
+                <option value="">Belum ada kelas diampu</option>
+              )}
               {classes.map((c) => (
                 <option key={c.id} value={c.id}>
                   Kelas {c.name}

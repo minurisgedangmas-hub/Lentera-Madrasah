@@ -1,3 +1,4 @@
+import ExcelJS from 'exceljs';
 import * as XLSX from 'xlsx';
 import { clampString } from '../lib/validation';
 import {
@@ -9,6 +10,13 @@ import {
   LmsQuestionType,
   StudentRecord,
 } from '../types/school';
+import {
+  compressExcelImageToDataUrl,
+  fetchPresetImageForExcel,
+  LMS_PRESET_IMAGES,
+  matchPresetImageByBytes,
+  resolveLmsPresetImageSrc,
+} from './lmsQuestionMedia';
 
 export const LMS_QUESTION_TYPE_LABELS: Record<LmsQuestionType, string> = {
   pg: 'Pilihan Ganda',
@@ -27,7 +35,7 @@ export const LMS_QUESTION_TYPE_SHORT: Record<LmsQuestionType, string> = {
 };
 
 export const MAX_LMS_QUESTIONS = 100;
-export const MAX_UPLOAD_FILE_BYTES = 2 * 1024 * 1024; // 2 MB
+export const MAX_UPLOAD_FILE_BYTES = 8 * 1024 * 1024; // 8 MB (mendukung gambar tempel di Excel)
 
 export interface NormalizedLmsQuestion extends LmsQuestion {
   questionType: LmsQuestionType;
@@ -37,11 +45,19 @@ export interface NormalizedLmsQuestion extends LmsQuestion {
   acceptedAnswers: string[];
 }
 
+function sanitizeImageValue(rawUrl: unknown): string | undefined {
+  const rawImage = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+  if (!rawImage) return undefined;
+  if (rawImage.startsWith('data:image/')) {
+    return rawImage.length <= 140000 ? rawImage : undefined;
+  }
+  return clampString(rawImage, 500);
+}
+
 export function normalizeLmsQuestion(q: LmsQuestion): NormalizedLmsQuestion {
   const questionType: LmsQuestionType = q.questionType || 'pg';
   const points = Math.max(1, Math.min(100, Number(q.points) || 10));
-  const rawImage = typeof q.imageUrl === 'string' ? q.imageUrl.trim() : '';
-  const imageUrl = rawImage.length > 0 ? clampString(rawImage, 500) : undefined;
+  const imageUrl = sanitizeImageValue(q.imageUrl);
 
   if (questionType === 'salah_benar') {
     const options =
@@ -304,11 +320,14 @@ export function getShuffledMatchingOptions(
   return copy;
 }
 
-// Helper to reliably resolve Google Drive / image URLs for responsive display
+// Helper to reliably resolve built-in presets, Google Drive, and HTTPS image URLs
 export function resolveQuestionImageUrl(rawUrl?: string): string {
   if (!rawUrl) return '';
   const trimmed = rawUrl.trim();
   if (!trimmed) return '';
+
+  const presetSrc = resolveLmsPresetImageSrc(trimmed);
+  if (presetSrc) return presetSrc;
 
   // Google Drive format: https://drive.google.com/file/d/FILE_ID/view...
   const driveIdMatch = trimmed.match(/\/d\/([a-zA-Z0-9_-]+)/) || trimmed.match(/id=([a-zA-Z0-9_-]+)/);
@@ -326,7 +345,7 @@ export const LMS_QUESTION_EXCEL_HEADERS = [
   'No',
   'Jenis Soal',
   'Pertanyaan',
-  'Link Gambar',
+  'Gambar (Tempel di Sini)',
   'Opsi A',
   'Opsi B',
   'Opsi C',
@@ -393,9 +412,17 @@ function mapUploadColumn(norm: string): UploadColKey | null {
     return 'questionText';
   }
   if (
-    ['linkgambar', 'urlgambar', 'gambar', 'image', 'imageurl', 'foto', 'ilustrasi'].includes(
-      norm
-    )
+    [
+      'gambartempeldisini',
+      'linkgambar',
+      'urlgambar',
+      'gambar',
+      'image',
+      'imageurl',
+      'foto',
+      'ilustrasi',
+    ].includes(norm) ||
+    norm.includes('gambar')
   ) {
     return 'imageUrl';
   }
@@ -578,7 +605,7 @@ function validateStructuredQuestion(
   const questionType = parseQuestionTypeAlias(rawType);
   const questionText = clampString(questionTextRaw.trim(), 1000);
   const parsedPoints = Math.max(1, Math.min(100, Math.round(Number(pointsRaw) || 10)));
-  const cleanImageUrl = imageUrlRaw ? clampString(imageUrlRaw.trim(), 500) : '';
+  const cleanImageUrl = sanitizeImageValue(imageUrlRaw) || '';
   const errors: string[] = [];
 
   if (!questionText) {
@@ -736,7 +763,7 @@ function buildEmptyTypeCounts(): Record<LmsQuestionType, number> {
 
 export async function parseLmsQuestionsFile(file: File): Promise<LmsQuestionUploadResult> {
   if (file.size > MAX_UPLOAD_FILE_BYTES) {
-    throw new Error('Ukuran file maksimal 2 MB.');
+    throw new Error('Ukuran file maksimal 8 MB.');
   }
 
   const lowerName = file.name.toLowerCase();
@@ -852,8 +879,214 @@ export async function parseLmsQuestionsFile(file: File): Promise<LmsQuestionUplo
     };
   }
 
-  // Excel (.xlsx, .xls) or CSV
   const buffer = await file.arrayBuffer();
+
+  // Modern .xlsx upload using ExcelJS (supports embedded pasted images!)
+  if (lowerName.endsWith('.xlsx')) {
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(buffer);
+
+    const sheet =
+      workbook.worksheets.find((ws) => !ws.name.toLowerCase().includes('panduan')) ||
+      workbook.worksheets[0];
+
+    if (!sheet) {
+      throw new Error('File Excel (.xlsx) tidak memiliki lembar kerja (sheet).');
+    }
+
+    const rowValuesMap = new Map<number, Map<number, string>>();
+    sheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
+      const cols = new Map<number, string>();
+      row.eachCell({ includeEmpty: false }, (cell, colNumber) => {
+        const valText =
+          typeof cell.text === 'string'
+            ? cell.text.trim()
+            : String(cell.value ?? '').trim();
+        if (valText) {
+          cols.set(colNumber, valText);
+        }
+      });
+      if (cols.size > 0) {
+        rowValuesMap.set(rowNumber, cols);
+      }
+    });
+
+    let headerRowNum = -1;
+    let colMap = new Map<number, UploadColKey>();
+    let imageColNumber = -1;
+
+    for (let r = 1; r <= Math.min(6, sheet.rowCount || 6); r++) {
+      const rowCells = rowValuesMap.get(r);
+      if (!rowCells) continue;
+      const candidateMap = new Map<number, UploadColKey>();
+      rowCells.forEach((cellVal, colNumber) => {
+        const mapped = mapUploadColumn(normalizeHeader(cellVal));
+        if (mapped && !Array.from(candidateMap.values()).includes(mapped)) {
+          candidateMap.set(colNumber, mapped);
+        }
+      });
+      if (candidateMap.size >= 2 && Array.from(candidateMap.values()).includes('questionText')) {
+        headerRowNum = r;
+        colMap = candidateMap;
+        for (const [colIdx, key] of candidateMap.entries()) {
+          if (key === 'imageUrl') {
+            imageColNumber = colIdx;
+            break;
+          }
+        }
+        break;
+      }
+    }
+
+    if (headerRowNum < 0) {
+      throw new Error(
+        'Header kolom tidak dikenali. Gunakan tombol "Download Template Excel" untuk melihat format kolom yang didukung.'
+      );
+    }
+
+    // Extract pasted/embedded images anchored inside rows below header
+    const rowEmbeddedImageMap = new Map<number, { value: string; priority: number }>();
+    const embeddedImages = sheet.getImages();
+
+    for (const imgEntry of embeddedImages) {
+      try {
+        const range = imgEntry.range as {
+          tl?: { row?: number; nativeRow?: number; col?: number; nativeCol?: number };
+          br?: { row?: number; nativeRow?: number; col?: number; nativeCol?: number };
+        };
+        const tlRow0 =
+          typeof range?.tl?.row === 'number'
+            ? range.tl.row
+            : Number(range?.tl?.nativeRow ?? -1);
+        const brRow0 =
+          typeof range?.br?.row === 'number'
+            ? range.br.row
+            : typeof range?.br?.nativeRow === 'number'
+            ? range.br.nativeRow
+            : tlRow0;
+        if (tlRow0 < 0) continue;
+
+        const centerRow0 = (tlRow0 + brRow0) / 2;
+        const targetRow1Based = Math.floor(centerRow0) + 1;
+        if (targetRow1Based <= headerRowNum) continue;
+
+        const tlCol0 =
+          typeof range?.tl?.col === 'number'
+            ? range.tl.col
+            : Number(range?.tl?.nativeCol ?? 0);
+        const brCol0 =
+          typeof range?.br?.col === 'number'
+            ? range.br.col
+            : typeof range?.br?.nativeCol === 'number'
+            ? range.br.nativeCol
+            : tlCol0;
+        const targetCol1Based = Math.floor((tlCol0 + brCol0) / 2) + 1;
+
+        const imgData = workbook.getImage(Number(imgEntry.imageId));
+        if (!imgData || !imgData.buffer) continue;
+
+        const rawBuf = imgData.buffer as Uint8Array | ArrayBuffer;
+        const bytes = rawBuf instanceof Uint8Array ? rawBuf : new Uint8Array(rawBuf);
+        if (bytes.byteLength < 32) continue;
+
+        const matchedPreset = await matchPresetImageByBytes(bytes);
+        const resolvedImgVal =
+          matchedPreset || (await compressExcelImageToDataUrl(bytes, imgData.extension));
+
+        const priority = imageColNumber > 0 && targetCol1Based === imageColNumber ? 2 : 1;
+        const prev = rowEmbeddedImageMap.get(targetRow1Based);
+        if (!prev || priority > prev.priority) {
+          rowEmbeddedImageMap.set(targetRow1Based, { value: resolvedImgVal, priority });
+        }
+      } catch (err) {
+        console.warn('Gambar tempel pada baris Excel dilewati:', err);
+      }
+    }
+
+    const maxCandidateRow = Math.max(
+      sheet.rowCount || 0,
+      ...Array.from(rowValuesMap.keys()),
+      ...Array.from(rowEmbeddedImageMap.keys())
+    );
+
+    const activeRowNumbers: number[] = [];
+    for (let r = headerRowNum + 1; r <= maxCandidateRow; r++) {
+      const cells = rowValuesMap.get(r);
+      const hasText = Boolean(cells && cells.size > 0);
+      const hasImg = rowEmbeddedImageMap.has(r);
+      if (hasText || hasImg) {
+        activeRowNumbers.push(r);
+      }
+    }
+
+    if (activeRowNumbers.length === 0) {
+      throw new Error('Tidak ditemukan baris soal di bawah baris header.');
+    }
+
+    const limitedRowNums = activeRowNumbers.slice(0, MAX_LMS_QUESTIONS);
+    const rows: ParsedUploadedQuestionRow[] = [];
+    const validQuestions: Array<Omit<LmsQuestion, 'id'>> = [];
+
+    for (const rowNum of limitedRowNums) {
+      const rowCells = rowValuesMap.get(rowNum) || new Map<number, string>();
+      const getCol = (key: UploadColKey): string => {
+        for (const [colIdx, mappedKey] of colMap.entries()) {
+          if (mappedKey === key) {
+            return rowCells.get(colIdx) || '';
+          }
+        }
+        return '';
+      };
+
+      const rawType = getCol('questionType');
+      const qText = getCol('questionText');
+      const embeddedImg = rowEmbeddedImageMap.get(rowNum)?.value || '';
+      const textImgUrl = getCol('imageUrl');
+      const imgUrl = embeddedImg || textImgUrl;
+
+      const optionsRaw = [
+        getCol('optA'),
+        getCol('optB'),
+        getCol('optC'),
+        getCol('optD'),
+        getCol('optE'),
+        getCol('optF'),
+      ];
+      const answerKeyRaw = getCol('answerKey');
+      const matchingRaw = getCol('matchingPairs');
+      const pointsRaw = getCol('points');
+
+      const rowRes = validateStructuredQuestion(
+        rowNum,
+        rawType,
+        qText,
+        imgUrl,
+        optionsRaw,
+        answerKeyRaw,
+        matchingRaw,
+        pointsRaw
+      );
+      rows.push(rowRes);
+      if (rowRes.isValid && rowRes.question) {
+        validQuestions.push(rowRes.question);
+        typeCounts[rowRes.questionType] += 1;
+      }
+    }
+
+    return {
+      fileName: file.name,
+      rows,
+      validQuestions,
+      invalidCount: rows.filter((r) => !r.isValid).length,
+      typeCounts,
+      truncatedWarning:
+        activeRowNumbers.length > MAX_LMS_QUESTIONS
+          ? `File memiliki ${activeRowNumbers.length} baris soal; hanya ${MAX_LMS_QUESTIONS} soal pertama yang diproses.`
+          : undefined,
+    };
+  }
+
+  // Legacy Excel (.xls) or CSV fallback via SheetJS
   const workbook = XLSX.read(buffer, { type: 'array' });
   const sheetName =
     workbook.SheetNames.find((n) => !n.toLowerCase().includes('panduan')) ||
@@ -894,7 +1127,7 @@ export async function parseLmsQuestionsFile(file: File): Promise<LmsQuestionUplo
 
   if (headerRowIdx < 0) {
     throw new Error(
-      'Header kolom tidak dikenali. Gunakan tombol "Download Template Soal" untuk melihat format kolom yang didukung.'
+      'Header kolom tidak dikenali. Gunakan tombol "Download Template Excel" untuk melihat format kolom yang didukung.'
     );
   }
 
@@ -965,83 +1198,208 @@ export async function parseLmsQuestionsFile(file: File): Promise<LmsQuestionUplo
   };
 }
 
-export function downloadLmsQuestionTemplate() {
-  const sampleRows = [
-    [
-      1,
-      'PG',
-      'Berapa jumlah rukun wudhu yang wajib dilaksanakan?',
-      'https://images.unsplash.com/photo-1584447128309-b66b7a4d1b63?w=800',
-      '4 perkara',
-      '5 perkara',
-      '6 perkara',
-      '7 perkara',
-      '',
-      'C',
-      '',
-      10,
-    ],
-    [
-      2,
-      'PG Kompleks',
-      'Pilih dua hal yang termasuk rukun wudhu!',
-      '',
-      'Niat',
-      'Berkumur-kumur',
-      'Membasuh wajah',
-      'Membaca basmalah',
-      '',
-      'A,C',
-      '',
-      15,
-    ],
-    [
-      3,
-      'Menjodohkan',
-      'Pasangkan istilah ibadah berikut dengan artinya yang tepat!',
-      '',
-      '',
-      '',
-      '',
-      '',
-      '',
-      '',
-      'Niat = Menyengaja dalam hati | Tertib = Berurutan sesuai aturan | Istinja = Membersihkan najis',
-      20,
-    ],
-    [
-      4,
-      'Salah/Benar',
-      'Membasuh telinga termasuk dalam rukun wudhu.',
-      '',
-      '',
-      '',
-      '',
-      '',
-      '',
-      'Salah',
-      '',
-      10,
-    ],
-    [
-      5,
-      'Isian Singkat',
-      'Nabi terakhir yang diutus Allah SWT sebagai penutup para nabi adalah Nabi ...',
-      '',
-      '',
-      '',
-      '',
-      '',
-      '',
-      'Muhammad|Muhammad SAW|Nabi Muhammad',
-      '',
-      15,
-    ],
+export async function downloadLmsQuestionTemplate(): Promise<void> {
+  const sampleItems: Array<{
+    presetId: string;
+    rowValues: (string | number)[];
+  }> = [
+    {
+      presetId: 'preset:wudhu',
+      rowValues: [
+        1,
+        'PG',
+        'Perhatikan gambar tahapan wudhu di samping! Manakah urutan langkah ke-2 saat berwudhu?',
+        '',
+        'Membasuh kedua kaki',
+        'Membasuh seluruh wajah',
+        'Mengusap kepala',
+        'Membasuh telinga',
+        '',
+        'B',
+        '',
+        15,
+      ],
+    },
+    {
+      presetId: 'preset:sholat',
+      rowValues: [
+        2,
+        'PG Kompleks',
+        'Amati ilustrasi gerakan shalat pada gambar! Pilih DUA gerakan yang tampak beserta bacaannya.',
+        '',
+        'Ruku dengan membaca Subhana rabbiyal adzim',
+        'Duduk tasyahud akhir',
+        'Sujud dengan membaca Subhana rabbiyal a\'la',
+        'Salam ke kanan dan ke kiri',
+        '',
+        'A,C',
+        '',
+        20,
+      ],
+    },
+    {
+      presetId: 'preset:ekosistem',
+      rowValues: [
+        3,
+        'Menjodohkan',
+        'Berdasarkan gambar ekosistem & fotosintesis di samping, pasangkan bagian tumbuhan dengan fungsinya!',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        'Akar = Menyerap air & mineral | Daun = Tempat fotosintesis | Cahaya Matahari = Sumber energi',
+        20,
+      ],
+    },
+    {
+      presetId: 'preset:pecahan',
+      rowValues: [
+        4,
+        'Salah/Benar',
+        'Perhatikan gambar pecahan & bangun ruang! Lingkaran warna merah menunjukkan nilai pecahan 1/4.',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        'Salah',
+        '',
+        15,
+      ],
+    },
+    {
+      presetId: 'preset:jam',
+      rowValues: [
+        5,
+        'PG',
+        'Amati gambar alat ukur di samping! Manakah alat yang dipakai untuk mengukur berat/massa benda?',
+        '',
+        'Jam dinding analog',
+        'Penggaris kayu cm',
+        'Timbangan neraca',
+        'Termometer ruangan',
+        '',
+        'C',
+        '',
+        15,
+      ],
+    },
+    {
+      presetId: 'preset:peta',
+      rowValues: [
+        6,
+        'Isian Singkat',
+        'Berdasarkan peta kepulauan Indonesia pada gambar, pulau besar di sebelah barat Pulau Jawa adalah Pulau ...',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        'Sumatera|Sumatra|Pulau Sumatera',
+        '',
+        15,
+      ],
+    },
   ];
 
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'Lentera Madrasah LMS';
+  wb.created = new Date();
+
+  const wsTemplate = wb.addWorksheet('Template Soal', {
+    views: [{ state: 'frozen', ySplit: 1 }],
+  });
+
+  wsTemplate.columns = [
+    { key: 'no', width: 6 },
+    { key: 'jenis', width: 16 },
+    { key: 'pertanyaan', width: 42 },
+    { key: 'gambar', width: 26 },
+    { key: 'opsiA', width: 18 },
+    { key: 'opsiB', width: 18 },
+    { key: 'opsiC', width: 18 },
+    { key: 'opsiD', width: 18 },
+    { key: 'opsiE', width: 14 },
+    { key: 'kunci', width: 18 },
+    { key: 'pasangan', width: 40 },
+    { key: 'poin', width: 12 },
+  ];
+
+  const headerRow = wsTemplate.addRow([...LMS_QUESTION_EXCEL_HEADERS]);
+  headerRow.height = 30;
+  headerRow.eachCell((cell) => {
+    cell.font = { bold: true, size: 10, color: { argb: 'FFFFFFFF' } };
+    cell.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: 'FF064E3B' },
+    };
+    cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+    cell.border = {
+      top: { style: 'thin', color: { argb: 'FF04392B' } },
+      bottom: { style: 'thin', color: { argb: 'FF04392B' } },
+      left: { style: 'thin', color: { argb: 'FF04392B' } },
+      right: { style: 'thin', color: { argb: 'FF04392B' } },
+    };
+  });
+
+  for (let i = 0; i < sampleItems.length; i++) {
+    const sample = sampleItems[i];
+    const row = wsTemplate.addRow(sample.rowValues);
+    row.height = 96;
+    row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
+      cell.font = { size: 10, color: { argb: 'FF111C18' } };
+      cell.alignment = {
+        vertical: 'middle',
+        horizontal: colNumber === 1 || colNumber === 12 ? 'center' : 'left',
+        wrapText: true,
+      };
+      cell.border = {
+        top: { style: 'thin', color: { argb: 'FFD8D4C8' } },
+        bottom: { style: 'thin', color: { argb: 'FFD8D4C8' } },
+        left: { style: 'thin', color: { argb: 'FFD8D4C8' } },
+        right: { style: 'thin', color: { argb: 'FFD8D4C8' } },
+      };
+    });
+
+    try {
+      const imgPayload = await fetchPresetImageForExcel(sample.presetId);
+      if (imgPayload) {
+        const imageId = wb.addImage({
+          base64: imgPayload.base64,
+          extension: imgPayload.extension,
+        });
+        // Row index 0 is header; sample item i sits on 0-based row (i + 1), column D is index 3
+        wsTemplate.addImage(imageId, {
+          tl: { col: 3 + 0.08, row: i + 1 + 0.08 },
+          ext: { width: 158, height: 112 },
+          editAs: 'oneCell',
+        });
+      }
+    } catch (err) {
+      console.warn(`Gagal menyematkan gambar preset ${sample.presetId} ke Excel:`, err);
+    }
+  }
+
+  const wsGuide = wb.addWorksheet('Panduan Pengisian');
+  wsGuide.columns = [{ key: 'kolom', width: 24 }, { key: 'keterangan', width: 84 }];
+
   const guideRows = [
-    ['Kode Jenis Soal', 'Penjelasan Format Kunci, Opsi & Link Gambar'],
-    ['PG', 'Isi Opsi A–E (minimal 2). Kunci Jawaban diisi huruf tunggal, misal: A, B, C, atau D. Link Gambar opsional.'],
+    ['Kolom / Tipe Soal', 'Panduan Pengisian & Cara Menempel Gambar Langsung di Excel'],
+    [
+      'Gambar (Tempel di Sini)',
+      'Langsung tempel/sisipkan gambar (Insert Picture atau Copy-Paste gambar) di kolom D sejajar dengan baris soal! Contoh pada sheet "Template Soal" sudah dilengkapi 6 gambar yang ditempel langsung. Saat file .xlsx diunggah, sistem otomatis membaca gambar di setiap baris.',
+    ],
+    [
+      'Link Gambar Alternatif',
+      'Jika tidak menempel file gambar di Excel, kolom D juga tetap bisa diisi tautan Google Drive publik atau link gambar https://... secara manual.',
+    ],
+    ['PG', 'Isi Opsi A–E (minimal 2). Kunci Jawaban diisi huruf tunggal, misal: A, B, C, atau D.'],
     ['PG Kompleks', 'Isi Opsi A–E. Kunci Jawaban diisi beberapa huruf dipisah koma, misal: A,C atau A,B,D.'],
     [
       'Menjodohkan',
@@ -1052,36 +1410,41 @@ export function downloadLmsQuestionTemplate() {
       'Isian Singkat',
       'Kunci Jawaban diisi jawaban singkat. Jika ada variasi jawaban benar, pisahkan dengan tanda | (contoh: 6|enam).',
     ],
-    ['Link Gambar', 'Dapat menggunakan tautan Google Drive publik (contoh: https://drive.google.com/file/d/ID/view) atau tautan URL gambar langsung.'],
+    ...LMS_PRESET_IMAGES.map((img) => [img.id, `${img.title} (${img.subject}) — ${img.description}`]),
   ];
 
-  const wb = XLSX.utils.book_new();
-  const wsTemplate = XLSX.utils.aoa_to_sheet([
-    [...LMS_QUESTION_EXCEL_HEADERS],
-    ...sampleRows,
-  ]);
-  wsTemplate['!cols'] = [
-    { wch: 5 },
-    { wch: 16 },
-    { wch: 44 },
-    { wch: 32 },
-    { wch: 18 },
-    { wch: 18 },
-    { wch: 18 },
-    { wch: 18 },
-    { wch: 14 },
-    { wch: 20 },
-    { wch: 44 },
-    { wch: 12 },
-  ];
+  guideRows.forEach((r, idx) => {
+    const row = wsGuide.addRow(r);
+    row.height = idx === 0 ? 28 : 34;
+    row.eachCell((cell) => {
+      if (idx === 0) {
+        cell.font = { bold: true, size: 10, color: { argb: 'FFFFFFFF' } };
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF064E3B' } };
+      } else {
+        cell.font = { size: 10, color: { argb: 'FF111C18' } };
+      }
+      cell.alignment = { vertical: 'middle', wrapText: true };
+      cell.border = {
+        top: { style: 'thin', color: { argb: 'FFD8D4C8' } },
+        bottom: { style: 'thin', color: { argb: 'FFD8D4C8' } },
+        left: { style: 'thin', color: { argb: 'FFD8D4C8' } },
+        right: { style: 'thin', color: { argb: 'FFD8D4C8' } },
+      };
+    });
+  });
 
-  const wsGuide = XLSX.utils.aoa_to_sheet(guideRows);
-  wsGuide['!cols'] = [{ wch: 20 }, { wch: 80 }];
-
-  XLSX.utils.book_append_sheet(wb, wsTemplate, 'Template Soal');
-  XLSX.utils.book_append_sheet(wb, wsGuide, 'Panduan Pengisian');
-
-  XLSX.writeFile(wb, 'Template_Upload_Soal_LMS_MI.xlsx');
+  const buffer = await wb.xlsx.writeBuffer();
+  const blob = new Blob([buffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'Template_Upload_Soal_LMS_MI.xlsx';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
 }
 
 // =============================================================================
