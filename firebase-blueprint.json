@@ -418,7 +418,7 @@
     },
     "Attendance": {
       "title": "Attendance",
-      "description": "Daily attendance entry for a student recorded by a teacher.",
+      "description": "Daily attendance entry for a student recorded by a teacher or parent permit request.",
       "type": "object",
       "properties": {
         "id": {
@@ -482,8 +482,7 @@
           "maxLength": 100
         },
         "teacherUids": {
-          "type": "array",
-          "description": "Bounded list of assigned/homeroom teacher UIDs for this class (max 20)"
+          "type": "array"
         },
         "createdAt": {
           "type": "string",
@@ -495,6 +494,141 @@
         }
       },
       "required": ["id", "studentId", "studentName", "studentUid", "parentUids", "classId", "className", "date", "status", "notes", "teacherUid", "teacherName", "createdAt", "updatedAt"]
+    },
+    "AttendancePermitRequest": {
+      "title": "AttendancePermitRequest",
+      "description": "Parent permit request (Izin / Sakit) submitted by parent for approval or automatic attendance sync.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "classId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "className": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "parentUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "parentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Izin", "Sakit"]
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 300
+        },
+        "approvalStatus": {
+          "type": "string",
+          "enum": ["Menunggu", "Disetujui", "Ditolak"]
+        },
+        "reviewedByUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "reviewedByName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "studentId", "studentName", "classId", "className", "parentUid", "parentName", "date", "status", "reason", "approvalStatus", "createdAt", "updatedAt"]
+    },
+    "ClassChatMessage": {
+      "title": "ClassChatMessage",
+      "description": "Real-time class chat message for Ruang Guru / Wali Kelas room per class.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "classId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "className": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "senderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "senderRole": {
+          "type": "string",
+          "enum": ["admin", "guru", "siswa", "orangtua"]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "classId", "className", "senderUid", "senderName", "senderRole", "message", "createdAt", "updatedAt"]
     },
     "Announcement": {
       "title": "Announcement",
@@ -535,8 +669,7 @@
         },
         "driveUrl": {
           "type": "string",
-          "maxLength": 500,
-          "description": "Optional Google Drive or HTTPS URL for attached schedule or document"
+          "maxLength": 500
         },
         "isPinned": {
           "type": "boolean"
@@ -642,7 +775,7 @@
     },
     "MadrasahIdentity": {
       "title": "MadrasahIdentity",
-      "description": "Official institutional profile of the Madrasah Ibtidaiyah (MI) including foundation, NSM, NPSN, accreditation, address, founding year, and headmaster.",
+      "description": "Official institutional profile of the Madrasah Ibtidaiyah (MI).",
       "type": "object",
       "properties": {
         "id": {
@@ -691,111 +824,6 @@
           "minLength": 2,
           "maxLength": 120
         },
-        "logoUrl": {
-          "type": "string",
-          "maxLength": 500,
-          "description": "Optional Google Drive or HTTPS image URL for the official Madrasah logo"
-        },
-        "heroPhotoUrl": {
-          "type": "string",
-          "maxLength": 500,
-          "description": "Optional Google Drive or HTTPS photo URL for the landing page hero showcase"
-        },
-        "heroBadge": {
-          "type": "string",
-          "maxLength": 100,
-          "description": "Optional welcome badge text displayed at the top of the hero banner"
-        },
-        "heroTitle": {
-          "type": "string",
-          "maxLength": 140,
-          "description": "Optional main heading prefix displayed on the hero banner"
-        },
-        "heroSlogan": {
-          "type": "string",
-          "maxLength": 240,
-          "description": "Optional prominent Madrasah slogan displayed in large typography on the hero banner"
-        },
-        "heroDescription": {
-          "type": "string",
-          "maxLength": 500,
-          "description": "Optional supporting description paragraph displayed on the hero banner"
-        },
-        "heroPhotoCaption": {
-          "type": "string",
-          "maxLength": 120,
-          "description": "Optional caption displayed over the hero showcase image"
-        },
-        "jadwalPelajaranUrl": {
-          "type": "string",
-          "maxLength": 500,
-          "description": "Optional Google Drive or HTTPS URL for the Madrasah class schedule (Jadwal Pelajaran)"
-        },
-        "absensiReportUrl": {
-          "type": "string",
-          "maxLength": 500,
-          "description": "Optional HTTPS URL for external Madrasah attendance report preview"
-        },
-        "galeriDriveUrl": {
-          "type": "string",
-          "maxLength": 500,
-          "description": "Optional Google Drive folder or file URL for Madrasah gallery and documentation"
-        },
-        "agendaContent": {
-          "type": "string",
-          "maxLength": 2000,
-          "description": "Optional Madrasah agenda summary managed by admin"
-        },
-        "programContent": {
-          "type": "string",
-          "maxLength": 2000,
-          "description": "Optional Madrasah educational program overview"
-        },
-        "prestasiContent": {
-          "type": "string",
-          "maxLength": 2000,
-          "description": "Optional Madrasah achievements overview"
-        },
-        "spmbContent": {
-          "type": "string",
-          "maxLength": 2000,
-          "description": "Optional SPMB student admission information managed by admin"
-        },
-        "spmbUrl": {
-          "type": "string",
-          "maxLength": 500,
-          "description": "Optional HTTPS link for SPMB registration portal or form"
-        },
-        "kontakPhone": {
-          "type": "string",
-          "maxLength": 50,
-          "description": "Optional official Madrasah contact phone number"
-        },
-        "kontakEmail": {
-          "type": "string",
-          "maxLength": 160,
-          "description": "Optional official Madrasah contact email"
-        },
-        "googleMapsUrl": {
-          "type": "string",
-          "maxLength": 500,
-          "description": "Optional HTTPS Google Maps link for the Madrasah location"
-        },
-        "youtubeUrl": {
-          "type": "string",
-          "maxLength": 500,
-          "description": "Optional HTTPS URL for official Madrasah YouTube channel"
-        },
-        "instagramUrl": {
-          "type": "string",
-          "maxLength": 500,
-          "description": "Optional HTTPS URL for official Madrasah Instagram profile"
-        },
-        "whatsappUrl": {
-          "type": "string",
-          "maxLength": 500,
-          "description": "Optional HTTPS URL for official Madrasah WhatsApp contact"
-        },
         "isPublic": {
           "type": "boolean"
         },
@@ -823,7 +851,7 @@
     },
     "Teacher": {
       "title": "Teacher",
-      "description": "Madrasah teacher and staff personnel record imported via Excel or entered manually by admin.",
+      "description": "Madrasah teacher and staff personnel record.",
       "type": "object",
       "properties": {
         "id": {
@@ -833,8 +861,7 @@
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "orderNo": {
-          "type": "integer",
-          "description": "Sequential row number (No.)"
+          "type": "integer"
         },
         "fullName": {
           "type": "string",
@@ -859,13 +886,11 @@
         },
         "nik": {
           "type": "string",
-          "maxLength": 30,
-          "description": "Optional NIK (Nomor Induk Kependudukan / Nomor Induk Kepegawaian) used for NIK teacher login"
+          "maxLength": 30
         },
         "teacherUid": {
           "type": "string",
-          "maxLength": 128,
-          "description": "Optional provisioned Firebase Auth UID for this teacher account"
+          "maxLength": 128
         },
         "tmt": {
           "type": "string",
@@ -904,882 +929,9 @@
       },
       "required": ["id", "orderNo", "fullName", "birthPlace", "birthDate", "gender", "nuptkNpkPegId", "tmt", "position", "phone", "address", "isActive", "createdBy", "createdAt", "updatedAt"]
     },
-    "StudentMutation": {
-      "title": "StudentMutation",
-      "description": "Transfer-in and transfer-out (Mutasi Masuk / Keluar) audit record for MI students.",
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "studentId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "nisn": {
-          "type": "string",
-          "minLength": 4,
-          "maxLength": 20,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "studentName": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 100
-        },
-        "mutationType": {
-          "type": "string",
-          "enum": ["Masuk", "Keluar"]
-        },
-        "mutationDate": {
-          "type": "string",
-          "minLength": 10,
-          "maxLength": 10,
-          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
-        },
-        "classId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "className": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 60
-        },
-        "schoolOriginOrDestination": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 140
-        },
-        "reason": {
-          "type": "string",
-          "maxLength": 300
-        },
-        "letterNumber": {
-          "type": "string",
-          "maxLength": 60
-        },
-        "createdBy": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": ["id", "studentId", "nisn", "studentName", "mutationType", "mutationDate", "classId", "className", "schoolOriginOrDestination", "reason", "letterNumber", "createdBy", "createdAt", "updatedAt"]
-    },
-    "FinanceTransaction": {
-      "title": "FinanceTransaction",
-      "description": "Madrasah financial ledger entry for BOS Madrasah (Bantuan Operasional Sekolah Madrasah) receipts and expenditures.",
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "category": {
-          "type": "string",
-          "enum": ["bos_madrasah"]
-        },
-        "classLevel": {
-          "type": "string",
-          "enum": ["Kelas 1", "Kelas 2", "Kelas 3", "Kelas 4", "Kelas 5", "Kelas 6", "Umum"]
-        },
-        "transactionType": {
-          "type": "string",
-          "enum": ["Masuk", "Keluar"]
-        },
-        "amount": {
-          "type": "number"
-        },
-        "transactionDate": {
-          "type": "string",
-          "minLength": 10,
-          "maxLength": 10,
-          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
-        },
-        "realizationDate": {
-          "type": "string",
-          "maxLength": 10
-        },
-        "realizationTime": {
-          "type": "string",
-          "maxLength": 5,
-          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"
-        },
-        "accountCode": {
-          "type": "string",
-          "maxLength": 60
-        },
-        "receiptNumber": {
-          "type": "string",
-          "maxLength": 80
-        },
-        "erkamPlanId": {
-          "type": "string",
-          "maxLength": 128
-        },
-        "studentId": {
-          "type": "string",
-          "maxLength": 128
-        },
-        "studentName": {
-          "type": "string",
-          "maxLength": 100
-        },
-        "title": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 140
-        },
-        "paymentStatus": {
-          "type": "string",
-          "enum": ["Lunas", "Cicilan", "Belum Lunas", ""]
-        },
-        "notes": {
-          "type": "string",
-          "maxLength": 300
-        },
-        "createdBy": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "createdByName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": ["id", "category", "classLevel", "transactionType", "amount", "transactionDate", "studentId", "studentName", "title", "paymentStatus", "notes", "createdBy", "createdByName", "createdAt", "updatedAt"]
-    },
-    "ErkamPlan": {
-      "title": "ErkamPlan",
-      "description": "Annual/monthly Madrasah ERKAM (Rencana Kerja dan Anggaran Madrasah) expenditure plan from January to December.",
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "year": {
-          "type": "integer",
-          "description": "Budget fiscal year (2020-2100)"
-        },
-        "month": {
-          "type": "integer",
-          "description": "Calendar month 1 (Januari) to 12 (Desember)"
-        },
-        "activityName": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 160
-        },
-        "componentCode": {
-          "type": "string",
-          "maxLength": 60,
-          "description": "Komponen / Standar SNP (8 Standar Nasional Pendidikan)"
-        },
-        "plannedAmount": {
-          "type": "number",
-          "description": "Legacy/optional numeric field defaulting to 0 when Pagu Anggaran is omitted"
-        },
-        "notes": {
-          "type": "string",
-          "maxLength": 300
-        },
-        "createdBy": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "createdByName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": ["id", "year", "month", "activityName", "componentCode", "plannedAmount", "notes", "createdBy", "createdByName", "createdAt", "updatedAt"]
-    },
-    "PhysicalProof": {
-      "title": "PhysicalProof",
-      "description": "Madrasah BOS physical proof (Bukti Fisik) such as honorarium recipient lists for teachers, treasurer, operator, staff, committees, or activity transport.",
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "proofType": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 60,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Built-in or custom physical proof type key"
-        },
-        "proofTypeLabel": {
-          "type": "string",
-          "maxLength": 100,
-          "description": "Optional snapshot of custom or edited physical proof type display label"
-        },
-        "title": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 180
-        },
-        "periodLabel": {
-          "type": "string",
-          "maxLength": 60
-        },
-        "proofDate": {
-          "type": "string",
-          "minLength": 10,
-          "maxLength": 10,
-          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
-        },
-        "budgetYear": {
-          "type": "integer",
-          "description": "Budget fiscal year (2020-2100)"
-        },
-        "budgetMonth": {
-          "type": "integer",
-          "description": "Calendar month 1..12"
-        },
-        "sourceOfFunds": {
-          "type": "string",
-          "maxLength": 100
-        },
-        "accountCode": {
-          "type": "string",
-          "maxLength": 60
-        },
-        "receiptNumber": {
-          "type": "string",
-          "maxLength": 80
-        },
-        "bosTransactionId": {
-          "type": "string",
-          "maxLength": 128
-        },
-        "activityName": {
-          "type": "string",
-          "maxLength": 160
-        },
-        "recipientCount": {
-          "type": "integer"
-        },
-        "totalGross": {
-          "type": "number"
-        },
-        "totalTax": {
-          "type": "number"
-        },
-        "totalNet": {
-          "type": "number"
-        },
-        "recipients": {
-          "type": "array",
-          "description": "Bounded list (1..50) of recipient maps"
-        },
-        "headmasterName": {
-          "type": "string",
-          "maxLength": 120
-        },
-        "treasurerName": {
-          "type": "string",
-          "maxLength": 120
-        },
-        "signaturePlace": {
-          "type": "string",
-          "maxLength": 100,
-          "description": "Optional signature city/location (kedudukan), e.g., Lumajang"
-        },
-        "notes": {
-          "type": "string",
-          "maxLength": 300
-        },
-        "createdBy": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "createdByName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": [
-        "id",
-        "proofType",
-        "title",
-        "periodLabel",
-        "proofDate",
-        "budgetYear",
-        "budgetMonth",
-        "sourceOfFunds",
-        "accountCode",
-        "receiptNumber",
-        "bosTransactionId",
-        "activityName",
-        "recipientCount",
-        "totalGross",
-        "totalTax",
-        "totalNet",
-        "recipients",
-        "headmasterName",
-        "treasurerName",
-        "notes",
-        "createdBy",
-        "createdByName",
-        "createdAt",
-        "updatedAt"
-      ]
-    },
-    "PhysicalProofTypeConfig": {
-      "title": "PhysicalProofTypeConfig",
-      "description": "Customizable physical proof type template (built-in override or user-defined type) for Bukti Fisik SPJ BOS.",
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 60,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "label": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 100
-        },
-        "shortLabel": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 60
-        },
-        "defaultTitle": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 160
-        },
-        "defaultRole": {
-          "type": "string",
-          "maxLength": 100
-        },
-        "defaultActivity": {
-          "type": "string",
-          "maxLength": 160
-        },
-        "defaultUnit": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 30
-        },
-        "colorKey": {
-          "type": "string",
-          "enum": ["emerald", "sky", "indigo", "teal", "amber", "violet", "orange", "cyan", "rose"]
-        },
-        "isCustom": {
-          "type": "boolean"
-        },
-        "isHidden": {
-          "type": "boolean"
-        },
-        "isShared": {
-          "type": "boolean"
-        },
-        "orderNo": {
-          "type": "integer"
-        },
-        "createdBy": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "createdByName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": [
-        "id",
-        "label",
-        "shortLabel",
-        "defaultTitle",
-        "defaultRole",
-        "defaultActivity",
-        "defaultUnit",
-        "colorKey",
-        "isCustom",
-        "isHidden",
-        "isShared",
-        "orderNo",
-        "createdBy",
-        "createdByName",
-        "createdAt",
-        "updatedAt"
-      ]
-    },
-    "AttendanceReportLink": {
-      "title": "AttendanceReportLink",
-      "description": "External attendance report URL configured per Madrasah class level and rombel for public and portal preview.",
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "classLevel": {
-          "type": "string",
-          "enum": ["Kelas 1", "Kelas 2", "Kelas 3", "Kelas 4", "Kelas 5", "Kelas 6"]
-        },
-        "rombel": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 40
-        },
-        "reportUrl": {
-          "type": "string",
-          "minLength": 10,
-          "maxLength": 500,
-          "description": "HTTPS URL for external attendance report preview"
-        },
-        "isPublic": {
-          "type": "boolean"
-        },
-        "teacherUids": {
-          "type": "array",
-          "description": "Bounded list of assigned/homeroom teacher UIDs for this rombel (max 20)"
-        },
-        "createdBy": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "updatedBy": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "updatedByName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": ["id", "classLevel", "rombel", "reportUrl", "isPublic", "createdBy", "updatedBy", "updatedByName", "createdAt", "updatedAt"]
-    },
-    "OutgoingMail": {
-      "title": "OutgoingMail",
-      "description": "Madrasah administrative correspondence record for Surat Keluar (Surat Keterangan, Undangan, Pemberitahuan, Surat Mutasi, and Surat Lainnya).",
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "category": {
-          "type": "string",
-          "enum": ["surat_keterangan", "undangan", "pemberitahuan", "surat_mutasi", "sk_panitia", "surat_lainnya"]
-        },
-        "letterNumber": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 80
-        },
-        "letterDate": {
-          "type": "string",
-          "minLength": 10,
-          "maxLength": 10,
-          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
-        },
-        "subject": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 180
-        },
-        "recipient": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 160
-        },
-        "priority": {
-          "type": "string",
-          "enum": ["Biasa", "Penting", "Segera", "Rahasia"]
-        },
-        "attachmentCount": {
-          "type": "string",
-          "maxLength": 40
-        },
-        "studentId": {
-          "type": "string",
-          "maxLength": 128
-        },
-        "studentName": {
-          "type": "string",
-          "maxLength": 100
-        },
-        "content": {
-          "type": "string",
-          "minLength": 5,
-          "maxLength": 3500
-        },
-        "signerName": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 120
-        },
-        "signerTitle": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 100
-        },
-        "status": {
-          "type": "string",
-          "enum": ["Draf", "Terbit", "Terkirim", "Diarsipkan"]
-        },
-        "driveUrl": {
-          "type": "string",
-          "maxLength": 500,
-          "description": "Optional Google Drive or HTTPS URL for scanned/PDF archive"
-        },
-        "createdBy": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "createdByName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": ["id", "category", "letterNumber", "letterDate", "subject", "recipient", "priority", "attachmentCount", "studentId", "studentName", "content", "signerName", "signerTitle", "status", "createdBy", "createdByName", "createdAt", "updatedAt"]
-    },
-    "MadrasahRegistration": {
-      "title": "MadrasahRegistration",
-      "description": "Public applicant registration for a madrasah requiring Super Admin approval.",
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "namaMadrasah": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 140
-        },
-        "namaYayasan": {
-          "type": "string",
-          "maxLength": 140
-        },
-        "npsn": {
-          "type": "string",
-          "maxLength": 20
-        },
-        "nsm": {
-          "type": "string",
-          "maxLength": 30
-        },
-        "alamat": {
-          "type": "string",
-          "maxLength": 300
-        },
-        "namaKepalaMadrasah": {
-          "type": "string",
-          "maxLength": 120
-        },
-        "adminName": {
-          "type": "string",
-          "maxLength": 100
-        },
-        "adminEmail": {
-          "type": "string",
-          "minLength": 3,
-          "maxLength": 160
-        },
-        "adminUid": {
-          "type": "string",
-          "maxLength": 128
-        },
-        "status": {
-          "type": "string",
-          "enum": ["pending", "approved", "rejected"]
-        },
-        "approvedBy": {
-          "type": "string",
-          "maxLength": 128
-        },
-        "approvedByName": {
-          "type": "string",
-          "maxLength": 100
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": ["id", "namaMadrasah", "adminEmail", "status", "createdAt", "updatedAt"]
-    },
-    "LmsExam": {
-      "title": "LmsExam",
-      "description": "Computer-based LMS exam created by a teacher or admin for Madrasah students.",
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "title": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 140
-        },
-        "subject": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 60
-        },
-        "classId": {
-          "type": "string",
-          "maxLength": 128
-        },
-        "className": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 60
-        },
-        "durationMinutes": {
-          "type": "integer"
-        },
-        "startTime": {
-          "type": "string",
-          "maxLength": 40
-        },
-        "endTime": {
-          "type": "string",
-          "maxLength": 40
-        },
-        "passingScore": {
-          "type": "integer"
-        },
-        "questions": {
-          "type": "array",
-          "description": "Bounded list (1..100) of LMS questions supporting PG, PG Kompleks, Menjodohkan, Salah/Benar, and Isian Singkat"
-        },
-        "randomizeQuestions": {
-          "type": "boolean"
-        },
-        "randomizeOptions": {
-          "type": "boolean"
-        },
-        "isPublished": {
-          "type": "boolean"
-        },
-        "createdBy": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "createdByName": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 100
-        },
-        "teacherUids": {
-          "type": "array",
-          "description": "Bounded list of assigned/homeroom teacher UIDs for the exam's target class (max 20)"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": ["id", "title", "subject", "classId", "className", "durationMinutes", "startTime", "endTime", "passingScore", "questions", "isPublished", "createdBy", "createdByName", "createdAt", "updatedAt"]
-    },
-    "LmsExamSubmission": {
-      "title": "LmsExamSubmission",
-      "description": "Completed student exam attempt and graded score for an LMS exam.",
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "examId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "examTitle": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 140
-        },
-        "examCreatedBy": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "studentId": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "studentName": {
-          "type": "string",
-          "minLength": 2,
-          "maxLength": 100
-        },
-        "studentUid": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$"
-        },
-        "classId": {
-          "type": "string",
-          "maxLength": 128
-        },
-        "teacherUids": {
-          "type": "array",
-          "description": "Bounded list of assigned/homeroom teacher UIDs for the student's class (max 20)"
-        },
-        "answers": {
-          "type": "object",
-          "description": "Map of questionId to student answer (number for PG/Salah-Benar, array of numbers for PG Kompleks, array of strings for Menjodohkan, string for Isian Singkat)"
-        },
-        "score": {
-          "type": "number"
-        },
-        "maxScore": {
-          "type": "number"
-        },
-        "status": {
-          "type": "string",
-          "enum": ["Selesai", "Sedang Dikerjakan"]
-        },
-        "tabSwitches": {
-          "type": "integer"
-        },
-        "submittedAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
-      },
-      "required": ["id", "examId", "examTitle", "examCreatedBy", "studentId", "studentName", "studentUid", "answers", "score", "maxScore", "status", "submittedAt", "createdAt", "updatedAt"]
-    },
     "StudentViolation": {
       "title": "StudentViolation",
-      "description": "Student disciplinary infraction and conduct log (Buku Kedisiplinan / BK) recorded by teachers or admins.",
+      "description": "Student discipline violation record.",
       "type": "object",
       "properties": {
         "id": {
@@ -1819,7 +971,9 @@
         },
         "date": {
           "type": "string",
-          "format": "date"
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
         },
         "academicYear": {
           "type": "string",
@@ -1859,8 +1013,7 @@
           "maxLength": 100
         },
         "teacherUids": {
-          "type": "array",
-          "description": "Bounded list of assigned/homeroom teacher UIDs for this class (max 20)"
+          "type": "array"
         },
         "createdAt": {
           "type": "string",
@@ -1871,11 +1024,11 @@
           "format": "date-time"
         }
       },
-      "required": ["id", "studentId", "studentName", "studentUid", "parentUids", "classId", "className", "date", "academicYear", "category", "description", "points", "sanction", "status", "reportedByUid", "reportedByName", "createdAt", "updatedAt"]
+      "required": ["id", "studentId", "studentName", "classId", "className", "date", "academicYear", "category", "description", "points", "sanction", "status", "reportedByUid", "reportedByName", "createdAt", "updatedAt"]
     },
     "TeachingJournal": {
       "title": "TeachingJournal",
-      "description": "Teacher daily instructional journal entries scoped by assigned class",
+      "description": "Teacher classroom teaching journal.",
       "type": "object",
       "properties": {
         "id": {
@@ -1886,6 +1039,8 @@
         },
         "date": {
           "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
           "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
         },
         "semester": {
@@ -1906,48 +1061,43 @@
         "subject": {
           "type": "string",
           "minLength": 2,
-          "maxLength": 80
+          "maxLength": 60
         },
         "lessonHours": {
           "type": "string",
-          "minLength": 1,
-          "maxLength": 30
+          "maxLength": 40
         },
         "topic": {
           "type": "string",
-          "minLength": 2,
+          "minLength": 3,
           "maxLength": 200
         },
         "activities": {
           "type": "string",
-          "minLength": 2,
-          "maxLength": 1200
+          "minLength": 5,
+          "maxLength": 1000
         },
         "method": {
           "type": "string",
-          "maxLength": 160
+          "maxLength": 120
         },
         "presentCount": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 100
+          "type": "integer"
         },
         "absentCount": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 100
+          "type": "integer"
         },
         "absentNotes": {
           "type": "string",
-          "maxLength": 300
+          "maxLength": 500
         },
         "reflection": {
           "type": "string",
-          "maxLength": 600
+          "maxLength": 500
         },
         "status": {
           "type": "string",
-          "enum": ["Terlaksana", "Perlu Tindak Lanjut", "Penugasan Mandiri"]
+          "enum": ["Terlaksana", "Tertunda"]
         },
         "teacherUid": {
           "type": "string",
@@ -1961,8 +1111,11 @@
           "maxLength": 100
         },
         "teacherUids": {
-          "type": "array",
-          "description": "Bounded list of assigned/homeroom teacher UIDs for this class (max 20)"
+          "type": "array"
+        },
+        "scheduleId": {
+          "type": "string",
+          "maxLength": 128
         },
         "createdAt": {
           "type": "string",
@@ -1975,9 +1128,9 @@
       },
       "required": ["id", "date", "semester", "classId", "className", "subject", "lessonHours", "topic", "activities", "method", "presentCount", "absentCount", "absentNotes", "reflection", "status", "teacherUid", "teacherName", "createdAt", "updatedAt"]
     },
-    "LmsMedia": {
-      "title": "LmsMedia",
-      "description": "Compressed embedded question illustration uploaded from Excel templates or exam editor",
+    "ClassSchedule": {
+      "title": "ClassSchedule",
+      "description": "Weekly class schedule entry.",
       "type": "object",
       "properties": {
         "id": {
@@ -1986,17 +1139,65 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
-        "dataUrl": {
+        "classId": {
           "type": "string",
-          "minLength": 20,
-          "maxLength": 140000,
-          "pattern": "^data:image/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$"
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
-        "mimeType": {
+        "className": {
           "type": "string",
-          "enum": ["image/png", "image/jpeg", "image/webp", "image/gif"]
+          "minLength": 1,
+          "maxLength": 60
         },
-        "isPublicExamAsset": {
+        "dayOfWeek": {
+          "type": "string",
+          "enum": ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"]
+        },
+        "lessonHours": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "startTime": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "endTime": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "teacherUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "teacherName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "teacherUids": {
+          "type": "array"
+        },
+        "room": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "academicYear": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "semester": {
+          "type": "string",
+          "enum": ["Ganjil 2026/2027", "Genap 2026/2027"]
+        },
+        "isActive": {
           "type": "boolean"
         },
         "createdBy": {
@@ -2014,105 +1215,105 @@
           "format": "date-time"
         }
       },
-      "required": ["id", "dataUrl", "mimeType", "isPublicExamAsset", "createdBy", "createdAt", "updatedAt"]
+      "required": ["id", "classId", "className", "dayOfWeek", "lessonHours", "startTime", "endTime", "subject", "teacherUid", "teacherName", "academicYear", "semester", "isActive", "createdBy", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
-    "/madrasahProfile/{profileId}": {
-      "schema": { "$ref": "#/entities/MadrasahIdentity" },
-      "description": "Official institutional profile of the Madrasah Ibtidaiyah (MI)"
-    },
-    "/attendanceReportLinks/{linkId}": {
-      "schema": { "$ref": "#/entities/AttendanceReportLink" },
-      "description": "External attendance report links separated by class level (Kelas 1-6) and rombel"
-    },
     "/users/{userId}": {
-      "schema": { "$ref": "#/entities/User" },
-      "description": "Private user account profiles with RBAC role and PII email"
+      "schema": {
+        "$ref": "User"
+      },
+      "description": "User profiles"
     },
     "/publicProfiles/{userId}": {
-      "schema": { "$ref": "#/entities/PublicProfile" },
-      "description": "Non-PII school directory profiles"
+      "schema": {
+        "$ref": "PublicProfile"
+      },
+      "description": "Public directory entries"
     },
     "/roleInvites/{inviteId}": {
-      "schema": { "$ref": "#/entities/RoleInvite" },
-      "description": "Admin-managed role assignment invitations"
+      "schema": {
+        "$ref": "RoleInvite"
+      },
+      "description": "Role invitations"
     },
     "/classes/{classId}": {
-      "schema": { "$ref": "#/entities/SchoolClass" },
-      "description": "School class configurations"
+      "schema": {
+        "$ref": "SchoolClass"
+      },
+      "description": "School classes"
     },
     "/students/{studentId}": {
-      "schema": { "$ref": "#/entities/Student" },
-      "description": "Student roster records linked to classes and parent/student UIDs"
+      "schema": {
+        "$ref": "Student"
+      },
+      "description": "Student records"
     },
     "/grades/{gradeId}": {
-      "schema": { "$ref": "#/entities/Grade" },
-      "description": "Student assessment grades"
+      "schema": {
+        "$ref": "Grade"
+      },
+      "description": "Grade records"
     },
     "/attendance/{attendanceId}": {
-      "schema": { "$ref": "#/entities/Attendance" },
-      "description": "Daily student attendance records"
+      "schema": {
+        "$ref": "Attendance"
+      },
+      "description": "Attendance records"
     },
-    "/announcements/{announcementId}": {
-      "schema": { "$ref": "#/entities/Announcement" },
-      "description": "School activity announcements"
+    "/attendancePermitRequests/{permitId}": {
+      "schema": {
+        "$ref": "AttendancePermitRequest"
+      },
+      "description": "Parent permit requests for Izin/Sakit"
     },
-    "/notifications/{notificationId}": {
-      "schema": { "$ref": "#/entities/Notification" },
-      "description": "Real-time notifications for grades, attendance, and announcements"
+    "/classChatMessages/{msgId}": {
+      "schema": {
+        "$ref": "ClassChatMessage"
+      },
+      "description": "Per-class group chat messages in Ruang Guru"
+    },
+    "/announcements/{annId}": {
+      "schema": {
+        "$ref": "Announcement"
+      },
+      "description": "School announcements"
+    },
+    "/notifications/{notifId}": {
+      "schema": {
+        "$ref": "Notification"
+      },
+      "description": "Real-time notifications"
+    },
+    "/madrasahProfile/{profileId}": {
+      "schema": {
+        "$ref": "MadrasahIdentity"
+      },
+      "description": "Madrasah profile"
     },
     "/teachers/{teacherId}": {
-      "schema": { "$ref": "#/entities/Teacher" },
-      "description": "Madrasah teacher and staff personnel directory (PII restricted to admin)"
-    },
-    "/studentMutations/{mutationId}": {
-      "schema": { "$ref": "#/entities/StudentMutation" },
-      "description": "Student transfer-in and transfer-out (mutasi) history logs"
-    },
-    "/financeTransactions/{transactionId}": {
-      "schema": { "$ref": "#/entities/FinanceTransaction" },
-      "description": "Madrasah financial ledger records (BOS Madrasah)."
-    },
-    "/erkamPlans/{planId}": {
-      "schema": { "$ref": "#/entities/ErkamPlan" },
-      "description": "Annual/monthly ERKAM activity expenditure plans (Januari - Desember)."
-    },
-    "/physicalProofs/{proofId}": {
-      "schema": { "$ref": "#/entities/PhysicalProof" },
-      "description": "Madrasah BOS physical proof documents (Bukti Fisik / Daftar Penerima Honor)."
-    },
-    "/physicalProofTypes/{typeId}": {
-      "schema": { "$ref": "#/entities/PhysicalProofTypeConfig" },
-      "description": "Customizable built-in and custom physical proof type definitions."
-    },
-    "/outgoingMails/{mailId}": {
-      "schema": { "$ref": "#/entities/OutgoingMail" },
-      "description": "Madrasah administrative outgoing letters (Surat Keterangan, Undangan, Pemberitahuan, Surat Mutasi, Surat Lainnya)"
-    },
-    "/madrasahRegistrations/{regId}": {
-      "schema": { "$ref": "#/entities/MadrasahRegistration" },
-      "description": "Public applicant registrations for a madrasah requiring Super Admin approval"
-    },
-    "/lmsExams/{examId}": {
-      "schema": { "$ref": "#/entities/LmsExam" },
-      "description": "LMS CBT exams managed by teachers and admins"
-    },
-    "/lmsSubmissions/{subId}": {
-      "schema": { "$ref": "#/entities/LmsExamSubmission" },
-      "description": "Student LMS exam submissions and grades"
+      "schema": {
+        "$ref": "Teacher"
+      },
+      "description": "Teacher directory"
     },
     "/studentViolations/{violationId}": {
-      "schema": { "$ref": "#/entities/StudentViolation" },
-      "description": "Student disciplinary infractions, conduct points, and sanctions (Buku Catatan Kedisiplinan / BK)"
+      "schema": {
+        "$ref": "StudentViolation"
+      },
+      "description": "Discipline violation records"
     },
     "/teachingJournals/{journalId}": {
-      "schema": { "$ref": "#/entities/TeachingJournal" },
-      "description": "Teacher daily instructional journals scoped by assigned class"
+      "schema": {
+        "$ref": "TeachingJournal"
+      },
+      "description": "Teaching journals"
     },
-    "/lmsMedia/{mediaId}": {
-      "schema": { "$ref": "#/entities/LmsMedia" },
-      "description": "Embedded illustration assets extracted from Excel question imports"
+    "/classSchedules/{scheduleId}": {
+      "schema": {
+        "$ref": "ClassSchedule"
+      },
+      "description": "Class schedules"
     }
   }
 }

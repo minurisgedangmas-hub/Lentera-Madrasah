@@ -58,6 +58,7 @@ interface StudentManagementViewProps {
   classTeacherUidsMap?: Record<string, string[]>;
   activeSubmenu: SiswaSubmenu;
   onChangeSubmenu: (sub: SiswaSubmenu) => void;
+  onNavigateResetPassword?: () => void;
 }
 
 function getStudentStatus(s: StudentRecord): StudentStatus {
@@ -74,6 +75,7 @@ export function StudentManagementView({
   classTeacherUidsMap = {},
   activeSubmenu,
   onChangeSubmenu,
+  onNavigateResetPassword,
 }: StudentManagementViewProps) {
   const { firebaseUser, profile } = useAuth();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -635,6 +637,17 @@ export function StudentManagementView({
                 <KeyRound className="w-4 h-4" />
                 <span>Akun Login NISN</span>
               </button>
+
+              {onNavigateResetPassword && (
+                <button
+                  type="button"
+                  onClick={onNavigateResetPassword}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-teal-800 text-teal-100 text-sm font-semibold shadow-md hover:bg-teal-700 transition-all whitespace-nowrap cursor-pointer border border-teal-600"
+                >
+                  <KeyRound className="w-4 h-4 text-amber-300" />
+                  <span>Reset Password Siswa</span>
+                </button>
+              )}
             </div>
           </div>
 

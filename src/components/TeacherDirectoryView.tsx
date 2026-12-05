@@ -49,6 +49,7 @@ interface TeacherDirectoryViewProps {
   madrasahName?: string;
   activeSubmenu: GuruSubmenu;
   onChangeSubmenu: (sub: GuruSubmenu) => void;
+  onNavigateResetPassword?: () => void;
 }
 
 export function TeacherDirectoryView({
@@ -59,6 +60,7 @@ export function TeacherDirectoryView({
   madrasahName,
   activeSubmenu,
   onChangeSubmenu,
+  onNavigateResetPassword,
 }: TeacherDirectoryViewProps) {
   const { firebaseUser } = useAuth();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -343,6 +345,16 @@ export function TeacherDirectoryView({
           <UserCheck className={`w-4 h-4 ${activeSubmenu === 'wali_kelas' ? 'text-teal-100' : 'text-teal-700'}`} />
           <span>Pengaturan Wali Kelas</span>
         </button>
+        {onNavigateResetPassword && (
+          <button
+            type="button"
+            onClick={onNavigateResetPassword}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold text-slate-700 hover:bg-emerald-50 hover:text-emerald-900 transition-colors whitespace-nowrap cursor-pointer ml-auto"
+          >
+            <KeyRound className="w-4 h-4 text-emerald-700" />
+            <span>Reset Password Guru</span>
+          </button>
+        )}
       </div>
 
       {activeSubmenu === 'akun_nik' ? (

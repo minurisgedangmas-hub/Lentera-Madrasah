@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Award,
@@ -6,6 +6,8 @@ import {
   BookOpen,
   Building2,
   CalendarCheck,
+  CalendarDays,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   ClipboardList,
@@ -25,6 +27,7 @@ import {
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
+  MessageSquare,
   Printer,
   Send,
   ShieldAlert,
@@ -36,8 +39,12 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { extractNikFromAuthEmail, extractNisnFromAuthEmail } from '../lib/validation';
 import { useSchoolData } from '../hooks/useSchoolData';
-import { seedSampleSchoolData } from '../services/schoolService';
 import {
+  clearLegacyStudentPasswordsOnce,
+  seedSampleSchoolData,
+} from '../services/schoolService';
+import {
+  ClassScheduleRecord,
   FinanceTransactionRecord,
   GradeLevel,
   MadrasahIdentity,
@@ -75,7 +82,10 @@ import { LmsExamView } from './LmsExamView';
 import { AcademicGradesManagementView } from './AcademicGradesManagementView';
 import { StudentDisciplineManagementView } from './StudentDisciplineManagementView';
 import { TeachingJournalView } from './TeachingJournalView';
-import { AbsensiPreviewView } from './TeacherPortalViews';
+import { DailyAttendanceView } from './DailyAttendanceView';
+import { ClassScheduleView } from './ClassScheduleView';
+import { ResetPasswordManagementView } from './ResetPasswordManagementView';
+import { ClassChatAndPermitView } from './ClassChatAndPermitView';
 
 type NavTab =
   | 'overview'
@@ -83,6 +93,7 @@ type NavTab =
   | 'guru'
   | 'data_siswa'
   | 'absensi_pantau'
+  | 'jadwal_pelajaran'
   | 'jurnal_mengajar'
   | 'ujian_lms'
   | 'buku_nilai'
@@ -92,9 +103,12 @@ type NavTab =
   | 'notifikasi'
   | 'pengumuman'
   | 'backup_restore'
-  | 'admin';
+  | 'admin'
+  | 'reset_password'
+  | 'ruang_guru'
+  | 'ruang_guru_chat';
 
-type NavSectionId = 'utama' | 'akademik' | 'keuangan_tu' | 'sistem';
+type NavSectionId = 'utama' | 'ruang_guru' | 'akademik' | 'keuangan_tu' | 'sistem';
 
 interface NavItemConfig {
   id: NavTab;
@@ -107,6 +121,7 @@ interface NavItemConfig {
 
 const NAV_SECTIONS: Array<{ id: NavSectionId; label: string }> = [
   { id: 'utama', label: 'Utama' },
+  { id: 'ruang_guru', label: 'Menu Pendidik' },
   { id: 'akademik', label: 'Kurikulum & Akademik' },
   { id: 'keuangan_tu', label: 'Keuangan & Tata Usaha' },
   { id: 'sistem', label: 'Manajemen & Sistem' },
@@ -191,6 +206,7 @@ export function DashboardWorkspace() {
     grades,
     studentViolations,
     teachingJournals,
+    classSchedules,
     loading,
     latestToast,
     dismissToast,
@@ -256,6 +272,16 @@ export function DashboardWorkspace() {
   const [suratKeluarCategory, setSuratKeluarCategory] =
     useState<SuratKeluarCategoryFilter>('semua');
   const [administrasiMenuOpen, setAdministrasiMenuOpen] = useState(false);
+  const [ruangGuruMenuOpen, setRuangGuruMenuOpen] = useState(false);
+  const [journalPrefill, setJournalPrefill] = useState<{
+    schedule?: ClassScheduleRecord;
+    classId?: string;
+    date?: string;
+  } | null>(null);
+  const [attendanceJumpTarget, setAttendanceJumpTarget] = useState<{
+    classId?: string;
+    date?: string;
+  } | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [seeding, setSeeding] = useState(false);
   const [changePwModalOpen, setChangePwModalOpen] = useState(false);
@@ -263,6 +289,24 @@ export function DashboardWorkspace() {
   const [newPwInput, setNewPwInput] = useState('');
   const [changingPw, setChangingPw] = useState(false);
   const [pwFeedback, setPwFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const legacyWipeAttemptedRef = useRef(false);
+  const [legacyClearNotice, setLegacyClearNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (loading || !firebaseUser?.uid || profile?.role !== 'admin') return;
+    if (legacyWipeAttemptedRef.current) return;
+    legacyWipeAttemptedRef.current = true;
+
+    void clearLegacyStudentPasswordsOnce().then((res) => {
+      if (res.ran) {
+        setLegacyClearNotice(
+          res.clearedCount > 0
+            ? `${res.clearedCount} akun & password siswa sebelumnya telah dihapus. Admin dan Guru kelas kini dapat membuat atau mengubah password siswa melalui menu Reset Password.`
+            : 'Pembersihan password siswa dan data kredensial lama telah selesai. Admin dan Guru kelas kini dapat membuat atau mengubah password siswa melalui menu Reset Password.'
+        );
+      }
+    });
+  }, [loading, firebaseUser?.uid, profile?.role]);
 
   const handleSubmitChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -372,6 +416,24 @@ export function DashboardWorkspace() {
     [teachingJournals, assignedClassIdsSet]
   );
 
+  const scopedAttendance = useMemo(
+    () =>
+      assignedClassIdsSet
+        ? attendance.filter((a) => assignedClassIdsSet.has(a.classId))
+        : attendance,
+    [attendance, assignedClassIdsSet]
+  );
+
+  const scopedClassSchedules = useMemo(() => {
+    if (!assignedClassIdsSet || !profile) return classSchedules;
+    return classSchedules.filter(
+      (s) =>
+        assignedClassIdsSet.has(s.classId) ||
+        s.teacherUid === profile.uid ||
+        (s.teacherUids || []).includes(profile.uid)
+    );
+  }, [classSchedules, assignedClassIdsSet, profile]);
+
   const scopedLmsExams = useMemo(
     () =>
       assignedClassIdsSet
@@ -432,6 +494,92 @@ export function DashboardWorkspace() {
     return pendingUsers + pendingMadrasahs;
   }, [isAdminAccount, allUsers, madrasahRegistrations]);
 
+  const ruangGuruSubmenus = useMemo<
+    Array<{
+      id: NavTab;
+      label: string;
+      icon: typeof LayoutDashboard;
+      iconIdleClass: string;
+      badgeCount?: number;
+    }>
+  >(
+    () => [
+      {
+        id: 'data_siswa',
+        label: 'Data Siswa',
+        icon: Users,
+        iconIdleClass: 'bg-cyan-500/20 text-cyan-300',
+      },
+      {
+        id: 'absensi_pantau',
+        label: 'Absensi Harian & Pantau',
+        icon: CalendarCheck,
+        iconIdleClass: 'bg-teal-500/20 text-teal-300',
+      },
+      {
+        id: 'jadwal_pelajaran',
+        label: 'Jadwal Pelajaran',
+        icon: CalendarDays,
+        iconIdleClass: 'bg-sky-500/20 text-sky-300',
+        badgeCount: scopedClassSchedules.length > 0 ? scopedClassSchedules.length : undefined,
+      },
+      {
+        id: 'jurnal_mengajar',
+        label: 'Jurnal Mengajar',
+        icon: BookOpen,
+        iconIdleClass: 'bg-emerald-500/20 text-emerald-300',
+        badgeCount: scopedTeachingJournals.length > 0 ? scopedTeachingJournals.length : undefined,
+      },
+      {
+        id: 'ujian_lms',
+        label: 'Ujian Berbasis LMS',
+        icon: FileText,
+        iconIdleClass: 'bg-indigo-500/20 text-indigo-300',
+      },
+      {
+        id: 'buku_nilai',
+        label: 'Buku Nilai & Asesmen',
+        icon: Award,
+        iconIdleClass: 'bg-amber-500/20 text-amber-300',
+      },
+      {
+        id: 'kedisiplinan',
+        label: 'Buku Kedisiplinan & BK',
+        icon: ShieldAlert,
+        iconIdleClass: 'bg-rose-500/20 text-rose-300',
+      },
+      {
+        id: 'ruang_guru_chat' as NavTab,
+        label: 'Obrolan Grup & Perizinan Kelas',
+        icon: MessageSquare,
+        iconIdleClass: 'bg-emerald-500/20 text-emerald-300',
+      },
+      ...(!isAdminView
+        ? [
+            {
+              id: 'reset_password' as NavTab,
+              label: 'Kelola & Ubah Password Siswa',
+              icon: KeyRound,
+              iconIdleClass: 'bg-teal-500/20 text-teal-300',
+            },
+          ]
+        : []),
+    ],
+    [isAdminView, scopedClassSchedules.length, scopedTeachingJournals.length]
+  );
+
+  const ruangGuruTabSet = useMemo(
+    () => new Set<NavTab>(ruangGuruSubmenus.map((item) => item.id)),
+    [ruangGuruSubmenus]
+  );
+
+  const handleNavigateTab = (tab: NavTab) => {
+    setActiveTab(tab);
+    if (ruangGuruTabSet.has(tab)) {
+      setRuangGuruMenuOpen(true);
+    }
+  };
+
   const navItems = useMemo<NavItemConfig[]>(() => {
     if (effectiveRole === 'siswa' || effectiveRole === 'orangtua') {
       return [
@@ -441,6 +589,13 @@ export function DashboardWorkspace() {
           section: 'utama',
           icon: LayoutDashboard,
           iconIdleClass: 'bg-emerald-500/20 text-emerald-300',
+        },
+        {
+          id: 'jadwal_pelajaran',
+          label: 'Jadwal Pelajaran',
+          section: 'utama',
+          icon: CalendarDays,
+          iconIdleClass: 'bg-sky-500/20 text-sky-300',
         },
         {
           id: 'absensi_pantau',
@@ -496,13 +651,58 @@ export function DashboardWorkspace() {
               },
             ]
           : []),
+        {
+          id: 'reset_password' as NavTab,
+          label: 'Ganti Password Akun',
+          section: 'utama' as NavSectionId,
+          icon: KeyRound,
+          iconIdleClass: 'bg-emerald-500/20 text-emerald-300',
+        },
+      ];
+    }
+
+    if (!isAdminView) {
+      return [
+        {
+          id: 'overview',
+          label: 'Ringkasan Kelas',
+          section: 'utama',
+          icon: LayoutDashboard,
+          iconIdleClass: 'bg-emerald-500/20 text-emerald-300',
+        },
+        {
+          id: 'pengumuman',
+          label: 'Pengumuman Kegiatan',
+          section: 'utama',
+          icon: Megaphone,
+          iconIdleClass: 'bg-amber-500/20 text-amber-300',
+        },
+        {
+          id: 'notifikasi',
+          label: 'Notifikasi Real-Time',
+          section: 'utama',
+          icon: BellRing,
+          iconIdleClass: 'bg-rose-500/20 text-rose-300',
+          badgeCount: unreadCount,
+        },
+        ...((isScopedTeacherAccount || canTeach)
+          ? [
+              {
+                id: 'ruang_guru' as NavTab,
+                label: 'Ruang Guru',
+                section: 'ruang_guru' as NavSectionId,
+                icon: GraduationCap,
+                iconIdleClass: 'bg-emerald-500/20 text-emerald-300',
+              },
+            ]
+          : []),
       ];
     }
 
     const items: NavItemConfig[] = [
       {
         id: 'overview',
-        label: isAdminView ? 'Ringkasan Madrasah' : 'Ringkasan Kelas',
+        label: 'Ringkasan Madrasah',
         section: 'utama',
         icon: LayoutDashboard,
         iconIdleClass: 'bg-emerald-500/20 text-emerald-300',
@@ -522,110 +722,74 @@ export function DashboardWorkspace() {
         iconIdleClass: 'bg-rose-500/20 text-rose-300',
         badgeCount: unreadCount,
       },
-      ...(isAdminView
-        ? [
-            {
-              id: 'identitas' as NavTab,
-              label: 'Identitas Madrasah',
-              section: 'akademik' as NavSectionId,
-              icon: Building2,
-              iconIdleClass: 'bg-sky-500/20 text-sky-300',
-            },
-            {
-              id: 'guru' as NavTab,
-              label: 'Data Guru',
-              section: 'akademik' as NavSectionId,
-              icon: GraduationCap,
-              iconIdleClass: 'bg-violet-500/20 text-violet-300',
-            },
-          ]
-        : []),
       {
-        id: 'data_siswa',
-        label: 'Data Siswa',
-        section: 'akademik',
-        icon: Users,
-        iconIdleClass: 'bg-cyan-500/20 text-cyan-300',
+        id: 'identitas' as NavTab,
+        label: 'Identitas Madrasah',
+        section: 'akademik' as NavSectionId,
+        icon: Building2,
+        iconIdleClass: 'bg-sky-500/20 text-sky-300',
       },
       {
-        id: 'absensi_pantau',
-        label: 'Pantau Absensi Bulanan',
-        section: 'akademik',
-        icon: CalendarCheck,
-        iconIdleClass: 'bg-teal-500/20 text-teal-300',
-        badgeCount: scopedAttendanceReportLinks.length > 0 ? scopedAttendanceReportLinks.length : undefined,
+        id: 'guru' as NavTab,
+        label: 'Data Guru',
+        section: 'akademik' as NavSectionId,
+        icon: GraduationCap,
+        iconIdleClass: 'bg-violet-500/20 text-violet-300',
       },
       {
-        id: 'jurnal_mengajar',
-        label: 'Jurnal Mengajar',
-        section: 'akademik',
+        id: 'ruang_guru' as NavTab,
+        label: 'Ruang Guru',
+        section: 'akademik' as NavSectionId,
         icon: BookOpen,
         iconIdleClass: 'bg-emerald-500/20 text-emerald-300',
-        badgeCount: scopedTeachingJournals.length > 0 ? scopedTeachingJournals.length : undefined,
       },
       {
-        id: 'ujian_lms',
-        label: 'Ujian Berbasis LMS',
-        section: 'akademik',
-        icon: FileText,
+        id: 'keuangan' as NavTab,
+        label: 'Keuangan Madrasah',
+        section: 'keuangan_tu' as NavSectionId,
+        icon: Wallet,
+        iconIdleClass: 'bg-lime-500/20 text-lime-300',
+      },
+      {
+        id: 'administrasi' as NavTab,
+        label: 'Administrasi',
+        section: 'keuangan_tu' as NavSectionId,
+        icon: FolderKanban,
+        iconIdleClass: 'bg-orange-500/20 text-orange-300',
+      },
+      {
+        id: 'reset_password' as NavTab,
+        label: 'Reset Password Guru & Siswa',
+        section: 'sistem' as NavSectionId,
+        icon: KeyRound,
+        iconIdleClass: 'bg-emerald-500/20 text-emerald-300',
+      },
+      {
+        id: 'backup_restore' as NavTab,
+        label: 'Backup & Restore',
+        section: 'sistem' as NavSectionId,
+        icon: DatabaseBackup,
+        iconIdleClass: 'bg-teal-500/20 text-teal-300',
+      },
+      {
+        id: 'admin' as NavTab,
+        label: 'Kelola Peran & Akses',
+        section: 'sistem' as NavSectionId,
+        icon: ShieldCheck,
         iconIdleClass: 'bg-indigo-500/20 text-indigo-300',
+        badgeCount: pendingApprovalsCount,
       },
-      {
-        id: 'buku_nilai',
-        label: 'Buku Nilai & Asesmen',
-        section: 'akademik',
-        icon: Award,
-        iconIdleClass: 'bg-amber-500/20 text-amber-300',
-      },
-      {
-        id: 'kedisiplinan',
-        label: 'Buku Kedisiplinan & BK',
-        section: 'akademik',
-        icon: ShieldAlert,
-        iconIdleClass: 'bg-rose-500/20 text-rose-300',
-      },
-      ...(isAdminView
-        ? [
-            {
-              id: 'keuangan' as NavTab,
-              label: 'Keuangan Madrasah',
-              section: 'keuangan_tu' as NavSectionId,
-              icon: Wallet,
-              iconIdleClass: 'bg-lime-500/20 text-lime-300',
-            },
-            {
-              id: 'administrasi' as NavTab,
-              label: 'Administrasi',
-              section: 'keuangan_tu' as NavSectionId,
-              icon: FolderKanban,
-              iconIdleClass: 'bg-orange-500/20 text-orange-300',
-            },
-            {
-              id: 'backup_restore' as NavTab,
-              label: 'Backup & Restore',
-              section: 'sistem' as NavSectionId,
-              icon: DatabaseBackup,
-              iconIdleClass: 'bg-teal-500/20 text-teal-300',
-            },
-            {
-              id: 'admin' as NavTab,
-              label: 'Kelola Peran & Akses',
-              section: 'sistem' as NavSectionId,
-              icon: ShieldCheck,
-              iconIdleClass: 'bg-indigo-500/20 text-indigo-300',
-              badgeCount: pendingApprovalsCount,
-            },
-          ]
-        : []),
     ];
 
     return items;
   }, [
     effectiveRole,
     isAdminView,
+    isScopedTeacherAccount,
+    canTeach,
     unreadCount,
     pendingApprovalsCount,
-    scopedAttendanceReportLinks.length,
+    scopedClassSchedules.length,
     scopedTeachingJournals.length,
   ]);
 
@@ -663,6 +827,7 @@ export function DashboardWorkspace() {
     setAdministrasiSecondSubmenu(null);
     setSuratKeluarCategory('semua');
     setAdministrasiMenuOpen(false);
+    setRuangGuruMenuOpen(false);
   };
 
   const handleQuickSeed = async () => {
@@ -686,8 +851,23 @@ export function DashboardWorkspace() {
       ? 'Portal Orang Tua'
       : 'Panel Admin';
 
+  const activeRuangGuruSubLabel =
+    ruangGuruTabSet.has(activeTab)
+      ? activeTab === 'data_siswa'
+        ? siswaSubmenu === 'mutasi'
+          ? 'Data Siswa / Mutasi Keluar & Masuk'
+          : siswaSubmenu === 'kenaikan'
+          ? 'Data Siswa / Kenaikan Kelas'
+          : siswaSubmenu === 'alumni'
+          ? 'Data Siswa / Alumni'
+          : 'Data Siswa / Daftar Siswa'
+        : ruangGuruSubmenus.find((s) => s.id === activeTab)?.label || ''
+      : null;
+
   const activeNavLabel =
-    activeTab === 'guru'
+    activeRuangGuruSubLabel
+      ? `Ruang Guru / ${activeRuangGuruSubLabel}`
+      : activeTab === 'guru'
       ? guruSubmenu === 'wali_kelas'
         ? 'Data Guru / Pengaturan Wali Kelas'
         : guruSubmenu === 'akun_nik'
@@ -1011,6 +1191,112 @@ export function DashboardWorkspace() {
                   );
                 }
 
+                if (item.id === 'ruang_guru') {
+                  const isRuangGuruActive = ruangGuruTabSet.has(activeTab);
+
+                  return (
+                    <div key={item.id} className="space-y-1">
+                      <button
+                        type="button"
+                        title={item.label}
+                        onClick={() => {
+                          if (sidebarCollapsed) {
+                            setSidebarCollapsed(false);
+                            try {
+                              window.localStorage.setItem(SIDEBAR_COLLAPSE_STORAGE_KEY, '0');
+                            } catch {
+                              // Ignore storage error
+                            }
+                            setRuangGuruMenuOpen(true);
+                            return;
+                          }
+                          setRuangGuruMenuOpen((prev) => {
+                            const next = !prev;
+                            if (next) {
+                              setKeuanganMenuOpen(false);
+                              setAdministrasiMenuOpen(false);
+                            }
+                            return next;
+                          });
+                        }}
+                        className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer whitespace-nowrap border relative ${
+                          sidebarCollapsed ? 'lg:justify-center lg:px-2' : ''
+                        } ${
+                          isRuangGuruActive || ruangGuruMenuOpen
+                            ? 'bg-[#0F533F] text-[#FAF8F2] border-[#2A7860] shadow-xs'
+                            : 'text-[#C6DDD4] hover:bg-white/10 hover:text-[#FAF8F2] border-transparent'
+                        }`}
+                      >
+                        {isRuangGuruActive && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-[#D4A74A]"
+                          />
+                        )}
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <span
+                            className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 transition-colors ${
+                              isRuangGuruActive || ruangGuruMenuOpen
+                                ? 'bg-[#D4A74A] text-[#062C21]'
+                                : item.iconIdleClass
+                            }`}
+                          >
+                            <Icon className="w-3.5 h-3.5" />
+                          </span>
+                          {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                        </span>
+                        {!sidebarCollapsed &&
+                          (ruangGuruMenuOpen ? (
+                            <ChevronDown className="w-4 h-4 shrink-0 text-[#F3D88B]" />
+                          ) : (
+                            <ChevronRight className="w-4 h-4 shrink-0 text-[#8BB7A7]" />
+                          ))}
+                      </button>
+
+                      {ruangGuruMenuOpen && !sidebarCollapsed && (
+                        <div className="ml-4 pl-3 border-l border-[#1C5E4A] space-y-1">
+                          {ruangGuruSubmenus.map((sub) => {
+                            const SubIcon = sub.icon;
+                            const subActive = activeTab === sub.id;
+
+                            return (
+                              <button
+                                key={sub.id}
+                                type="button"
+                                onClick={() => {
+                                  setActiveTab(sub.id);
+                                  setMobileMenuOpen(false);
+                                }}
+                                className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer text-left border ${
+                                  subActive
+                                    ? 'bg-[#125C46] text-[#F3D88B] border-[#2C7B63] font-semibold'
+                                    : 'text-[#C6DDD4] hover:bg-white/10 hover:text-[#FAF8F2] border-transparent'
+                                }`}
+                              >
+                                <span className="flex items-center gap-2 min-w-0">
+                                  <span
+                                    className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 ${
+                                      subActive ? 'bg-[#D4A74A] text-[#062C21]' : sub.iconIdleClass
+                                    }`}
+                                  >
+                                    <SubIcon className="w-3 h-3" />
+                                  </span>
+                                  <span className="truncate">{sub.label}</span>
+                                </span>
+                                {typeof sub.badgeCount === 'number' && sub.badgeCount > 0 && (
+                                  <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded-md tabular-nums bg-rose-500 text-white shrink-0">
+                                    {sub.badgeCount > 99 ? '99+' : sub.badgeCount}
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+
                 return (
                   <button
                     key={item.id}
@@ -1171,6 +1457,33 @@ export function DashboardWorkspace() {
         </header>
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1240px] w-full mx-auto">
+          {legacyClearNotice && (
+            <div className="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs sm:text-sm text-emerald-900 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-700" />
+                <span>{legacyClearNotice}</span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('reset_password');
+                    setLegacyClearNotice(null);
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-[#064E3B] text-white text-xs font-semibold hover:bg-[#04392B] cursor-pointer"
+                >
+                  Buka Kelola Password
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLegacyClearNotice(null)}
+                  className="p-1.5 rounded-lg text-emerald-800 hover:bg-emerald-100 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
           {loading ? (
             <div className="space-y-4">
               <div className="h-24 w-full bg-[#E5E2D7] rounded-xl animate-pulse" />
@@ -1184,6 +1497,7 @@ export function DashboardWorkspace() {
           ) : (
             <>
               {(activeTab === 'overview' ||
+                activeTab === 'jadwal_pelajaran' ||
                 activeTab === 'absensi_pantau' ||
                 activeTab === 'buku_nilai' ||
                 activeTab === 'kedisiplinan') &&
@@ -1197,9 +1511,12 @@ export function DashboardWorkspace() {
                     studentViolations={studentViolations}
                     attendanceReportLinks={attendanceReportLinks}
                     classes={classes}
+                    classSchedules={classSchedules}
                     fallbackAbsensiReportUrl={madrasahIdentity?.absensiReportUrl}
                     initialTab={
-                      activeTab === 'absensi_pantau'
+                      activeTab === 'jadwal_pelajaran'
+                        ? 'schedule'
+                        : activeTab === 'absensi_pantau'
                         ? 'attendance_monitor'
                         : activeTab === 'buku_nilai'
                         ? 'grades'
@@ -1226,7 +1543,7 @@ export function DashboardWorkspace() {
                   assignedClassNames={scopedClasses.map((c) => c.name)}
                   seeding={seeding}
                   onSeed={handleQuickSeed}
-                  onNavigate={setActiveTab}
+                  onNavigate={handleNavigateTab}
                   onOpenKeuanganSubmenu={(sub) => {
                     setActiveTab('keuangan');
                     setKeuanganSubmenu(sub);
@@ -1258,6 +1575,7 @@ export function DashboardWorkspace() {
                   madrasahName={madrasahIdentity?.namaMadrasah}
                   activeSubmenu={guruSubmenu}
                   onChangeSubmenu={setGuruSubmenu}
+                  onNavigateResetPassword={() => setActiveTab('reset_password')}
                 />
               )}
 
@@ -1276,19 +1594,45 @@ export function DashboardWorkspace() {
                       setSiswaSubmenu(sub);
                     }
                   }}
+                  onNavigateResetPassword={() => handleNavigateTab('reset_password')}
                 />
               )}
 
               {activeTab === 'absensi_pantau' && canTeach && (
-                <AbsensiPreviewView
-                  links={scopedAttendanceReportLinks}
+                <DailyAttendanceView
                   classes={scopedClasses}
+                  students={scopedStudents}
+                  attendance={scopedAttendance}
+                  links={scopedAttendanceReportLinks}
                   fallbackAbsensiReportUrl={madrasahIdentity?.absensiReportUrl}
                   madrasahName={madrasahIdentity?.namaMadrasah}
                   canEdit={canTeach}
                   isAdmin={isAdminView}
                   isScopedTeacherAccount={isScopedTeacherAccount}
                   classTeacherUidsMap={classTeacherUidsMap}
+                  initialTarget={attendanceJumpTarget}
+                  onConsumeInitialTarget={() => setAttendanceJumpTarget(null)}
+                  onOpenTeachingJournal={(classId, date) => {
+                    setJournalPrefill({ classId, date });
+                    handleNavigateTab('jurnal_mengajar');
+                  }}
+                />
+              )}
+
+              {activeTab === 'jadwal_pelajaran' && canTeach && (
+                <ClassScheduleView
+                  classes={scopedClasses}
+                  schedules={scopedClassSchedules}
+                  teachers={teachers}
+                  journals={scopedTeachingJournals}
+                  madrasahName={madrasahIdentity?.namaMadrasah}
+                  isAdmin={isAdminView}
+                  isScopedTeacherAccount={isScopedTeacherAccount}
+                  classTeacherUidsMap={classTeacherUidsMap}
+                  onOpenJournalFromSchedule={(schedule, date) => {
+                    setJournalPrefill({ schedule, date });
+                    handleNavigateTab('jurnal_mengajar');
+                  }}
                 />
               )}
 
@@ -1328,9 +1672,27 @@ export function DashboardWorkspace() {
                   classes={scopedClasses}
                   students={scopedStudents}
                   journals={scopedTeachingJournals}
+                  schedules={scopedClassSchedules}
+                  attendance={scopedAttendance}
                   madrasahName={madrasahIdentity?.namaMadrasah}
                   isScopedTeacherAccount={isScopedTeacherAccount}
                   classTeacherUidsMap={classTeacherUidsMap}
+                  initialPrefill={journalPrefill}
+                  onConsumePrefill={() => setJournalPrefill(null)}
+                  onOpenDailyAttendance={(classId, date) => {
+                    setAttendanceJumpTarget({ classId, date });
+                    handleNavigateTab('absensi_pantau');
+                  }}
+                />
+              )}
+
+              {activeTab === 'ruang_guru_chat' && (
+                <ClassChatAndPermitView
+                  classes={scopedClasses}
+                  students={scopedStudents}
+                  canTeach={canTeach}
+                  isAdmin={isAdminView}
+                  isParentOrStudent={false}
                 />
               )}
 
@@ -1400,6 +1762,26 @@ export function DashboardWorkspace() {
                   invites={roleInvites}
                   students={students}
                   madrasahRegistrations={madrasahRegistrations}
+                />
+              )}
+
+              {activeTab === 'reset_password' && (
+                <ResetPasswordManagementView
+                  teachers={teachers}
+                  students={scopedStudents}
+                  classes={classes}
+                  allUsers={allUsers}
+                  madrasahName={madrasahIdentity?.namaMadrasah}
+                  isAdmin={isAdminView}
+                  isScopedTeacher={isScopedTeacherAccount || effectiveRole === 'guru'}
+                  assignedClassIds={assignedClassIdsSet}
+                  defaultTab={
+                    effectiveRole === 'siswa' || effectiveRole === 'orangtua'
+                      ? 'sendiri'
+                      : isAdminView
+                      ? 'guru'
+                      : 'siswa'
+                  }
                 />
               )}
             </>

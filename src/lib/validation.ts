@@ -266,7 +266,18 @@ export function isNisnAuthEmail(rawEmail?: string | null): boolean {
 export function extractNisnFromAuthEmail(rawEmail?: string | null): string {
   const email = (rawEmail || '').trim().toLowerCase();
   if (!isNisnAuthEmail(email)) return '';
-  return email.split('@')[0] || '';
+  const username = email.split('@')[0] || '';
+  return username.replace(/_\d+$/, '');
+}
+
+export function getCandidateNisnAuthEmails(rawNisn: string): string[] {
+  const clean = normalizeNisnUsername(rawNisn);
+  if (!isValidNisnUsername(clean)) return [];
+  const list = [`${clean}@${NISN_AUTH_DOMAIN}`];
+  for (let i = 1; i <= 6; i++) {
+    list.push(`${clean}_${i}@${NISN_AUTH_DOMAIN}`);
+  }
+  return list;
 }
 
 export function generateStudentInitialPassword(): string {
@@ -302,6 +313,16 @@ export function nikToAuthEmail(rawNik: string): string {
   return `${clean}@${NIK_AUTH_DOMAIN}`;
 }
 
+export function getCandidateNikAuthEmails(rawNik: string): string[] {
+  const clean = normalizeNikUsername(rawNik);
+  if (!isValidNikUsername(clean)) return [];
+  const list = [`${clean}@${NIK_AUTH_DOMAIN}`];
+  for (let i = 1; i <= 6; i++) {
+    list.push(`${clean}_${i}@${NIK_AUTH_DOMAIN}`);
+  }
+  return list;
+}
+
 export function isNikAuthEmail(rawEmail?: string | null): boolean {
   const email = (rawEmail || '').trim().toLowerCase();
   return /^[a-z0-9_-]{4,30}@guru\.lenteramadrasah\.id$/.test(email);
@@ -310,7 +331,8 @@ export function isNikAuthEmail(rawEmail?: string | null): boolean {
 export function extractNikFromAuthEmail(rawEmail?: string | null): string {
   const email = (rawEmail || '').trim().toLowerCase();
   if (!isNikAuthEmail(email)) return '';
-  return email.split('@')[0] || '';
+  const username = email.split('@')[0] || '';
+  return username.replace(/_\d+$/, '');
 }
 
 export function generateTeacherInitialPassword(): string {

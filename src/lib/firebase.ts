@@ -1,12 +1,5 @@
-import { getApps, initializeApp } from 'firebase/app';
-import {
-  createUserWithEmailAndPassword,
-  getAuth,
-  GoogleAuthProvider,
-  signInWithEmailAndPassword,
-  signOut as firebaseSignOut,
-  updateProfile,
-} from 'firebase/auth';
+import { initializeApp } from 'firebase/app';
+import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
@@ -15,96 +8,6 @@ export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
-
-const STUDENT_PROVISIONER_APP_NAME = 'StudentAuthProvisioner';
-
-function getStudentProvisionerAuth() {
-  const existing = getApps().find((a) => a.name === STUDENT_PROVISIONER_APP_NAME);
-  const secondaryApp = existing || initializeApp(firebaseConfig, STUDENT_PROVISIONER_APP_NAME);
-  return getAuth(secondaryApp);
-}
-
-export async function provisionManagedAuthAccount(input: {
-  authEmail: string;
-  password: string;
-  displayName: string;
-  accountLabel?: string;
-}): Promise<string> {
-  const secondaryAuth = getStudentProvisionerAuth();
-  const label = input.accountLabel || 'NISN / NIK';
-  try {
-    try {
-      const cred = await createUserWithEmailAndPassword(
-        secondaryAuth,
-        input.authEmail,
-        input.password
-      );
-      if (input.displayName.trim()) {
-        await updateProfile(cred.user, {
-          displayName: input.displayName.trim().slice(0, 100),
-        }).catch(() => undefined);
-      }
-      return cred.user.uid;
-    } catch (err: unknown) {
-      const code =
-        typeof err === 'object' && err !== null && 'code' in err
-          ? String((err as { code?: string }).code)
-          : '';
-      if (code === 'auth/email-already-in-use') {
-        try {
-          const existingCred = await signInWithEmailAndPassword(
-            secondaryAuth,
-            input.authEmail,
-            input.password
-          );
-          if (input.displayName.trim()) {
-            await updateProfile(existingCred.user, {
-              displayName: input.displayName.trim().slice(0, 100),
-            }).catch(() => undefined);
-          }
-          return existingCred.user.uid;
-        } catch {
-          throw new Error(
-            `Akun login untuk ${label} ini sudah terdaftar sebelumnya dengan password berbeda. Masukkan password yang sama untuk menautkan ulang, atau gunakan ${label} lain.`
-          );
-        }
-      }
-      if (code === 'auth/operation-not-allowed') {
-        throw new Error(
-          'Penyedia login Email/Password belum diaktifkan di Firebase Console. Aktifkan terlebih dahulu di Firebase Console → Authentication → Sign-in method → Email/Password.'
-        );
-      }
-      if (code === 'auth/weak-password') {
-        throw new Error('Password terlalu lemah. Minimal 6 karakter.');
-      }
-      throw err instanceof Error ? err : new Error(`Gagal membuat akun login ${label}.`);
-    }
-  } finally {
-    await firebaseSignOut(secondaryAuth).catch(() => undefined);
-  }
-}
-
-export async function provisionStudentAuthAccount(input: {
-  authEmail: string;
-  password: string;
-  displayName: string;
-}): Promise<string> {
-  return provisionManagedAuthAccount({
-    ...input,
-    accountLabel: 'NISN siswa',
-  });
-}
-
-export async function provisionTeacherAuthAccount(input: {
-  authEmail: string;
-  password: string;
-  displayName: string;
-}): Promise<string> {
-  return provisionManagedAuthAccount({
-    ...input,
-    accountLabel: 'NIK guru',
-  });
-}
 
 export enum OperationType {
   CREATE = 'create',

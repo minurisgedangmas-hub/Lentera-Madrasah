@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
   EmailAuthProvider,
   User,
@@ -30,11 +30,17 @@ import {
 } from '../lib/firebase';
 import {
   clampString,
+  getCandidateNikAuthEmails,
+  getCandidateNisnAuthEmails,
   isNikAuthEmail,
   isNisnAuthEmail,
+  isValidNikUsername,
+  isValidNisnUsername,
   LIMITS,
   nikToAuthEmail,
   nisnToAuthEmail,
+  normalizeNikUsername,
+  normalizeNisnUsername,
 } from '../lib/validation';
 import { PortalPreviewMode, RoleInvite, UserProfile, UserRole } from '../types/school';
 
@@ -82,8 +88,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [previewMode, setPreviewMode] = useState<PortalPreviewMode>('admin');
+  const probingAuthRef = useRef(false);
+  const unsubProfileRef = useRef<(() => void) | null>(null);
 
-  const syncUserProfile = async (user: User) => {
+  const syncUserProfile = useCallback(async (user: User) => {
     const userRef = doc(db, 'users', user.uid);
     const publicRef = doc(db, 'publicProfiles', user.uid);
     const emailLower = (user.email || '').trim().toLowerCase();
@@ -225,15 +233,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (currentData.role !== 'pending') {
       setPreviewMode(currentData.role);
     }
-  };
+  }, []);
 
-  useEffect(() => {
-    let unsubProfile: (() => void) | null = null;
-
-    const unsubAuth = onAuthStateChanged(auth, async (user) => {
-      if (unsubProfile) {
-        unsubProfile();
-        unsubProfile = null;
+  const attachUserSession = useCallback(
+    async (user: User | null) => {
+      if (unsubProfileRef.current) {
+        unsubProfileRef.current();
+        unsubProfileRef.current = null;
       }
 
       setFirebaseUser(user);
@@ -247,7 +253,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       try {
         await syncUserProfile(user);
-        unsubProfile = onSnapshot(
+        unsubProfileRef.current = onSnapshot(
           doc(db, 'users', user.uid),
           (snap) => {
             if (snap.exists()) {
@@ -270,7 +276,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         let msg = rawMsg;
         if (rawMsg.includes('AUTH_NISN_UNLINKED')) {
           msg =
-            'Akun NISN Anda belum diaktifkan atau ditautkan oleh Admin/Wali Kelas Madrasah. Hubungi guru/admin untuk membuatkan akun ujian Anda.';
+            'Akun NISN Anda belum diaktifkan atau password sebelumnya telah dihapus oleh Admin/Guru Madrasah. Hubungi guru/admin untuk membuatkan password baru.';
         } else if (rawMsg.includes('AUTH_NIK_UNLINKED')) {
           msg =
             'Akun NIK Guru Anda belum aktif atau ditautkan oleh Admin Madrasah. Hubungi Administrator untuk mengaktifkan akun guru Anda.';
@@ -288,13 +294,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setAuthError(msg);
         setAuthReady(true);
       }
+    },
+    [syncUserProfile]
+  );
+
+  useEffect(() => {
+    const unsubAuth = onAuthStateChanged(auth, async (user) => {
+      if (probingAuthRef.current) return;
+      await attachUserSession(user);
     });
 
     return () => {
       unsubAuth();
-      if (unsubProfile) unsubProfile();
+      if (unsubProfileRef.current) {
+        unsubProfileRef.current();
+        unsubProfileRef.current = null;
+      }
     };
-  }, []);
+  }, [attachUserSession]);
 
   const signInWithGoogle = async () => {
     setAuthError(null);
@@ -318,8 +335,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signInWithNisn = async (nisn: string, password: string): Promise<boolean> => {
     setAuthError(null);
-    const authEmail = nisnToAuthEmail(nisn);
-    if (!authEmail) {
+    const cleanNisn = normalizeNisnUsername(nisn);
+    if (!isValidNisnUsername(cleanNisn)) {
       setAuthError('NISN tidak valid. Masukkan 4–20 karakter angka/huruf tanpa spasi.');
       return false;
     }
@@ -328,40 +345,85 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return false;
     }
 
+    const candidateEmails = getCandidateNisnAuthEmails(cleanNisn);
+    let lastError: unknown = null;
+    let activeUser: User | null = null;
+    let sawUnlinkedAccount = false;
+
+    probingAuthRef.current = true;
     try {
-      await signInWithEmailAndPassword(auth, authEmail, password);
-      return true;
-    } catch (err: unknown) {
-      const code =
-        typeof err === 'object' && err !== null && 'code' in err
-          ? String((err as { code?: string }).code)
-          : '';
-      let msg = 'Gagal masuk dengan NISN dan Password. Periksa kembali data login Anda.';
-      if (
-        code === 'auth/invalid-credential' ||
-        code === 'auth/wrong-password' ||
-        code === 'auth/user-not-found'
-      ) {
-        msg = 'NISN atau Password tidak sesuai. Pastikan akun NISN Anda sudah dibuat oleh Admin/Guru.';
-      } else if (code === 'auth/too-many-requests') {
-        msg = 'Terlalu banyak percobaan masuk gagal. Silakan tunggu beberapa menit lalu coba lagi.';
-      } else if (code === 'auth/user-disabled') {
-        msg = 'Akun siswa ini dinonaktifkan. Hubungi Admin Madrasah.';
-      } else if (code === 'auth/operation-not-allowed') {
-        msg =
-          'Login NISN (Email/Password) belum diaktifkan di Firebase Console proyek ini. Hubungi Administrator Madrasah.';
-      } else if (code === 'auth/network-request-failed') {
-        msg = 'Koneksi internet terganggu. Periksa sambungan jaringan Anda.';
+      for (const email of candidateEmails) {
+        try {
+          const cred = await signInWithEmailAndPassword(auth, email, password);
+          const userSnap = await getDoc(doc(db, 'users', cred.user.uid)).catch(() => null);
+          if (userSnap && userSnap.exists()) {
+            activeUser = cred.user;
+            break;
+          }
+          // Account exists in Auth but its Firestore profile was cleared/unlinked; sign out and check next revision
+          sawUnlinkedAccount = true;
+          await firebaseSignOut(auth).catch(() => undefined);
+        } catch (err: unknown) {
+          lastError = err;
+          const code =
+            typeof err === 'object' && err !== null && 'code' in err
+              ? String((err as { code?: string }).code)
+              : '';
+          if (
+            code === 'auth/invalid-credential' ||
+            code === 'auth/wrong-password' ||
+            code === 'auth/user-not-found'
+          ) {
+            continue;
+          }
+          break;
+        }
       }
-      setAuthError(msg);
+    } finally {
+      probingAuthRef.current = false;
+    }
+
+    if (activeUser) {
+      await attachUserSession(activeUser);
+      return true;
+    }
+
+    if (sawUnlinkedAccount) {
+      setAuthError(
+        'Akun NISN Anda belum diaktifkan atau password lama telah dihapus. Hubungi Admin/Guru kelas untuk membuatkan password baru.'
+      );
       return false;
     }
+
+    const code =
+      typeof lastError === 'object' && lastError !== null && 'code' in lastError
+        ? String((lastError as { code?: string }).code)
+        : '';
+    let msg = 'Gagal masuk dengan NISN dan Password. Periksa kembali data login Anda.';
+    if (
+      code === 'auth/invalid-credential' ||
+      code === 'auth/wrong-password' ||
+      code === 'auth/user-not-found'
+    ) {
+      msg = 'NISN atau Password tidak sesuai. Pastikan akun NISN Anda sudah dibuat oleh Admin/Guru.';
+    } else if (code === 'auth/too-many-requests') {
+      msg = 'Terlalu banyak percobaan masuk gagal. Silakan tunggu beberapa menit lalu coba lagi.';
+    } else if (code === 'auth/user-disabled') {
+      msg = 'Akun siswa ini dinonaktifkan. Hubungi Admin Madrasah.';
+    } else if (code === 'auth/operation-not-allowed') {
+      msg =
+        'Login NISN (Email/Password) belum diaktifkan di Firebase Console proyek ini. Hubungi Administrator Madrasah.';
+    } else if (code === 'auth/network-request-failed') {
+      msg = 'Koneksi internet terganggu. Periksa sambungan jaringan Anda.';
+    }
+    setAuthError(msg);
+    return false;
   };
 
   const signInWithNik = async (nik: string, password: string): Promise<boolean> => {
     setAuthError(null);
-    const authEmail = nikToAuthEmail(nik);
-    if (!authEmail) {
+    const cleanNik = normalizeNikUsername(nik);
+    if (!isValidNikUsername(cleanNik)) {
       setAuthError('NIK tidak valid. Masukkan 4–30 karakter angka/huruf tanpa spasi.');
       return false;
     }
@@ -370,34 +432,78 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return false;
     }
 
+    const candidateEmails = getCandidateNikAuthEmails(cleanNik);
+    let lastError: unknown = null;
+    let activeUser: User | null = null;
+    let sawUnlinkedAccount = false;
+
+    probingAuthRef.current = true;
     try {
-      await signInWithEmailAndPassword(auth, authEmail, password);
-      return true;
-    } catch (err: unknown) {
-      const code =
-        typeof err === 'object' && err !== null && 'code' in err
-          ? String((err as { code?: string }).code)
-          : '';
-      let msg = 'Gagal masuk dengan NIK dan Password. Periksa kembali data login Anda.';
-      if (
-        code === 'auth/invalid-credential' ||
-        code === 'auth/wrong-password' ||
-        code === 'auth/user-not-found'
-      ) {
-        msg = 'NIK atau Password tidak sesuai. Pastikan akun NIK Guru Anda sudah dibuat oleh Admin.';
-      } else if (code === 'auth/too-many-requests') {
-        msg = 'Terlalu banyak percobaan masuk gagal. Silakan tunggu beberapa menit lalu coba lagi.';
-      } else if (code === 'auth/user-disabled') {
-        msg = 'Akun guru ini dinonaktifkan. Hubungi Admin Madrasah.';
-      } else if (code === 'auth/operation-not-allowed') {
-        msg =
-          'Login NIK (Email/Password) belum diaktifkan di Firebase Console proyek ini. Hubungi Administrator Madrasah.';
-      } else if (code === 'auth/network-request-failed') {
-        msg = 'Koneksi internet terganggu. Periksa sambungan jaringan Anda.';
+      for (const email of candidateEmails) {
+        try {
+          const cred = await signInWithEmailAndPassword(auth, email, password);
+          const userSnap = await getDoc(doc(db, 'users', cred.user.uid)).catch(() => null);
+          if (userSnap && userSnap.exists()) {
+            activeUser = cred.user;
+            break;
+          }
+          sawUnlinkedAccount = true;
+          await firebaseSignOut(auth).catch(() => undefined);
+        } catch (err: unknown) {
+          lastError = err;
+          const code =
+            typeof err === 'object' && err !== null && 'code' in err
+              ? String((err as { code?: string }).code)
+              : '';
+          if (
+            code === 'auth/invalid-credential' ||
+            code === 'auth/wrong-password' ||
+            code === 'auth/user-not-found'
+          ) {
+            continue;
+          }
+          break;
+        }
       }
-      setAuthError(msg);
+    } finally {
+      probingAuthRef.current = false;
+    }
+
+    if (activeUser) {
+      await attachUserSession(activeUser);
+      return true;
+    }
+
+    if (sawUnlinkedAccount) {
+      setAuthError(
+        'Akun NIK Guru Anda belum aktif atau telah diganti. Hubungi Administrator untuk mengaktifkan password terbaru.'
+      );
       return false;
     }
+
+    const code =
+      typeof lastError === 'object' && lastError !== null && 'code' in lastError
+        ? String((lastError as { code?: string }).code)
+        : '';
+    let msg = 'Gagal masuk dengan NIK dan Password. Periksa kembali data login Anda.';
+    if (
+      code === 'auth/invalid-credential' ||
+      code === 'auth/wrong-password' ||
+      code === 'auth/user-not-found'
+    ) {
+      msg = 'NIK atau Password tidak sesuai. Pastikan akun NIK Guru Anda sudah dibuat oleh Admin.';
+    } else if (code === 'auth/too-many-requests') {
+      msg = 'Terlalu banyak percobaan masuk gagal. Silakan tunggu beberapa menit lalu coba lagi.';
+    } else if (code === 'auth/user-disabled') {
+      msg = 'Akun guru ini dinonaktifkan. Hubungi Admin Madrasah.';
+    } else if (code === 'auth/operation-not-allowed') {
+      msg =
+        'Login NIK (Email/Password) belum diaktifkan di Firebase Console proyek ini. Hubungi Administrator Madrasah.';
+    } else if (code === 'auth/network-request-failed') {
+      msg = 'Koneksi internet terganggu. Periksa sambungan jaringan Anda.';
+    }
+    setAuthError(msg);
+    return false;
   };
 
   const changeOwnPassword = async (currentPassword: string, newPassword: string) => {

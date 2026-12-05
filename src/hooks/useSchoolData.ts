@@ -38,6 +38,7 @@ import {
   StudentViolationRecord,
   TeacherRecord,
   TeachingJournalRecord,
+  ClassScheduleRecord,
   UserProfile,
   MadrasahRegistrationRecord,
 } from '../types/school';
@@ -192,6 +193,7 @@ export function useSchoolData() {
   const [grades, setGrades] = useState<GradeRecord[]>([]);
   const [studentViolations, setStudentViolations] = useState<StudentViolationRecord[]>([]);
   const [teachingJournals, setTeachingJournals] = useState<TeachingJournalRecord[]>([]);
+  const [classSchedules, setClassSchedules] = useState<ClassScheduleRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [latestToast, setLatestToast] = useState<NotificationRecord | null>(null);
 
@@ -223,6 +225,7 @@ export function useSchoolData() {
       setGrades([]);
       setStudentViolations([]);
       setTeachingJournals([]);
+      setClassSchedules([]);
       setLoading(false);
       initialNotifLoadedRef.current = false;
       knownNotifIdsRef.current.clear();
@@ -276,7 +279,7 @@ export function useSchoolData() {
       onSnapshot(
         studentQuery,
         (snap) => {
-          setStudents(snap.docs.map((d) => d.data() as StudentRecord));
+          setStudents(snap.docs.map((d) => ({ ...(d.data() as StudentRecord), id: d.id })));
         },
         (err) => handleFirestoreError(err, OperationType.LIST, 'students')
       )
@@ -294,26 +297,40 @@ export function useSchoolData() {
         (items) => [...items].sort((a, b) => b.date.localeCompare(a.date)),
         unsubs
       );
-    } else {
-      const attQuery =
-        role === 'admin'
-          ? collection(db, 'attendance')
-          : role === 'siswa'
-          ? query(collection(db, 'attendance'), where('studentUid', '==', uid))
-          : query(collection(db, 'attendance'), where('parentUids', 'array-contains', uid));
-
+    } else if (role === 'admin') {
       unsubs.push(
         onSnapshot(
-          attQuery,
+          collection(db, 'attendance'),
           (snap) => {
             setAttendance(
-              [...snap.docs.map((d) => d.data() as AttendanceRecord)].sort((a, b) =>
+              [...snap.docs.map((d) => ({ ...(d.data() as AttendanceRecord), id: d.id }))].sort((a, b) =>
                 b.date.localeCompare(a.date)
               )
             );
           },
           (err) => handleFirestoreError(err, OperationType.LIST, 'attendance')
         )
+      );
+    } else {
+      const attQueries: Array<any> = [];
+      if (role === 'siswa') {
+        attQueries.push(query(collection(db, 'attendance'), where('studentUid', '==', uid)));
+      } else if (role === 'orangtua') {
+        attQueries.push(query(collection(db, 'attendance'), where('parentUids', 'array-contains', uid)));
+      }
+      if (profile?.linkedStudentIds && profile.linkedStudentIds.length > 0) {
+        attQueries.push(query(collection(db, 'attendance'), where('studentId', 'in', profile.linkedStudentIds.slice(0, 10))));
+      }
+      if (attQueries.length === 0) {
+        attQueries.push(query(collection(db, 'attendance'), where('studentUid', '==', uid)));
+      }
+
+      attachMergedSnapshots<AttendanceRecord>(
+        attQueries,
+        setAttendance,
+        'attendance',
+        (items) => [...items].sort((a, b) => b.date.localeCompare(a.date)),
+        unsubs
       );
     }
 
@@ -417,6 +434,54 @@ export function useSchoolData() {
       );
     } else {
       setTeachingJournals([]);
+    }
+
+    // 5e. Class Schedules (Jadwal Pelajaran Terstruktur)
+    const SCHEDULE_DAY_ORDER: Record<string, number> = {
+      Senin: 1,
+      Selasa: 2,
+      Rabu: 3,
+      Kamis: 4,
+      Jumat: 5,
+      Sabtu: 6,
+    };
+    const sortClassSchedules = (items: ClassScheduleRecord[]) =>
+      [...items].sort((a, b) => {
+        const dayDiff = (SCHEDULE_DAY_ORDER[a.dayOfWeek] || 99) - (SCHEDULE_DAY_ORDER[b.dayOfWeek] || 99);
+        if (dayDiff !== 0) return dayDiff;
+        const timeDiff = (a.startTime || '').localeCompare(b.startTime || '');
+        if (timeDiff !== 0) return timeDiff;
+        return (a.className || '').localeCompare(b.className || '', 'id-ID');
+      });
+
+    if (role === 'guru') {
+      attachMergedSnapshots<ClassScheduleRecord>(
+        [
+          query(collection(db, 'classSchedules'), where('isActive', '==', true)),
+          query(collection(db, 'classSchedules'), where('teacherUids', 'array-contains', uid)),
+          query(collection(db, 'classSchedules'), where('createdBy', '==', uid)),
+        ],
+        setClassSchedules,
+        'classSchedules',
+        sortClassSchedules,
+        unsubs
+      );
+    } else {
+      const scheduleQuery =
+        role === 'admin'
+          ? collection(db, 'classSchedules')
+          : query(collection(db, 'classSchedules'), where('isActive', '==', true));
+      unsubs.push(
+        onSnapshot(
+          scheduleQuery,
+          (snap) => {
+            setClassSchedules(
+              sortClassSchedules(snap.docs.map((d) => d.data() as ClassScheduleRecord))
+            );
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'classSchedules')
+        )
+      );
     }
 
     // 6. Announcements
@@ -751,6 +816,7 @@ export function useSchoolData() {
     grades,
     studentViolations,
     teachingJournals,
+    classSchedules,
     attendanceReportLinks,
     loading,
     latestToast,

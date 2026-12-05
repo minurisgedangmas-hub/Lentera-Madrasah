@@ -1,0 +1,1038 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  BookOpen,
+  CalendarCheck,
+  CheckCheck,
+  CheckCircle2,
+  ClipboardList,
+  FileSpreadsheet,
+  Link2,
+  Printer,
+  ScanBarcode,
+  Search,
+  Trash2,
+  Users,
+} from 'lucide-react';
+import * as XLSX from 'xlsx';
+import { useAuth } from '../contexts/AuthContext';
+import { todayIsoDate } from '../lib/validation';
+import {
+  deleteAttendanceRecord,
+  recordAttendanceBatchWithNotifications,
+} from '../services/schoolService';
+import {
+  AttendanceRecord,
+  AttendanceReportLink,
+  AttendanceStatus,
+  SchoolClass,
+  StudentRecord,
+} from '../types/school';
+import { AbsensiPreviewView } from './TeacherPortalViews';
+import { BarcodeAttendancePanel } from './BarcodeAttendancePanel';
+
+type AttendanceViewTab = 'daily' | 'barcode' | 'recap' | 'links';
+
+const ATTENDANCE_STATUSES: AttendanceStatus[] = ['Hadir', 'Izin', 'Sakit', 'Alpha'];
+
+const STATUS_ACTIVE_CLASS: Record<AttendanceStatus, string> = {
+  Hadir: 'bg-[#064E3B] text-[#FAF8F2] border-[#064E3B]',
+  Izin: 'bg-sky-700 text-white border-sky-700',
+  Sakit: 'bg-amber-600 text-white border-amber-600',
+  Alpha: 'bg-red-700 text-white border-red-700',
+};
+
+function shiftIsoDate(baseIso: string, deltaDays: number): string {
+  const [y, m, d] = baseIso.split('-').map(Number);
+  if (!y || !m || !d) return todayIsoDate();
+  const dt = new Date(y, m - 1, d + deltaDays);
+  const yy = dt.getFullYear();
+  const mm = String(dt.getMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
+function formatLongIndonesianDate(isoDate: string): string {
+  if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return isoDate || '-';
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  return dt.toLocaleDateString('id-ID', {
+    weekday: 'long',
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric',
+  });
+}
+
+export function DailyAttendanceView({
+  classes,
+  students,
+  attendance,
+  links,
+  fallbackAbsensiReportUrl,
+  madrasahName,
+  canEdit,
+  isAdmin,
+  isScopedTeacherAccount = false,
+  classTeacherUidsMap = {},
+  initialTarget,
+  onConsumeInitialTarget,
+  onOpenTeachingJournal,
+}: {
+  classes: SchoolClass[];
+  students: StudentRecord[];
+  attendance: AttendanceRecord[];
+  links: AttendanceReportLink[];
+  fallbackAbsensiReportUrl?: string;
+  madrasahName?: string;
+  canEdit: boolean;
+  isAdmin: boolean;
+  isScopedTeacherAccount?: boolean;
+  classTeacherUidsMap?: Record<string, string[]>;
+  initialTarget?: { classId?: string; date?: string; tab?: AttendanceViewTab } | null;
+  onConsumeInitialTarget?: () => void;
+  onOpenTeachingJournal?: (classId: string, date: string) => void;
+}) {
+  const { firebaseUser, profile } = useAuth();
+  const [activeSubtab, setActiveSubtab] = useState<AttendanceViewTab>('daily');
+
+  const [selectedClassId, setSelectedClassId] = useState<string>('');
+  const [selectedDate, setSelectedDate] = useState<string>(() => todayIsoDate());
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<string>('semua');
+  const [sendNotifications, setSendNotifications] = useState(true);
+
+  const [recapMonth, setRecapMonth] = useState<string>(() => todayIsoDate().slice(0, 7));
+
+  const [draftMap, setDraftMap] = useState<
+    Record<string, { status: AttendanceStatus; notes: string }>
+  >({});
+  const [saving, setSaving] = useState(false);
+  const [clearingDay, setClearingDay] = useState(false);
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
+    null
+  );
+
+  // Sync default class selection
+  useEffect(() => {
+    if (classes.length > 0 && !classes.some((c) => c.id === selectedClassId)) {
+      setSelectedClassId(classes[0].id);
+    }
+  }, [classes, selectedClassId]);
+
+  // Apply external jump target (e.g. from Teaching Journal)
+  useEffect(() => {
+    if (!initialTarget) return;
+    if (initialTarget.tab) setActiveSubtab(initialTarget.tab);
+    if (initialTarget.classId && classes.some((c) => c.id === initialTarget.classId)) {
+      setSelectedClassId(initialTarget.classId);
+    }
+    if (initialTarget.date && /^\d{4}-\d{2}-\d{2}$/.test(initialTarget.date)) {
+      setSelectedDate(initialTarget.date);
+      setRecapMonth(initialTarget.date.slice(0, 7));
+    }
+    onConsumeInitialTarget?.();
+  }, [initialTarget, classes, onConsumeInitialTarget]);
+
+  const activeClass = useMemo(
+    () => classes.find((c) => c.id === selectedClassId) || null,
+    [classes, selectedClassId]
+  );
+
+  const classStudents = useMemo(() => {
+    return students
+      .filter((s) => s.classId === selectedClassId && (!s.status || s.status === 'Aktif'))
+      .sort((a, b) => a.fullName.localeCompare(b.fullName, 'id-ID'));
+  }, [students, selectedClassId]);
+
+  // Existing attendance records indexed by studentId for the selected class & date
+  const existingForDateByStudentId = useMemo(() => {
+    const map: Record<string, AttendanceRecord> = {};
+    for (const rec of attendance) {
+      if (rec.classId === selectedClassId && rec.date === selectedDate) {
+        map[rec.studentId] = rec;
+      }
+    }
+    return map;
+  }, [attendance, selectedClassId, selectedDate]);
+
+  // Existing records indexed by Firestore document ID for safe batch update vs create
+  const existingRecordsById = useMemo(() => {
+    const map: Record<string, AttendanceRecord> = {};
+    for (const rec of attendance) {
+      if (rec.date === selectedDate && rec.classId === selectedClassId) {
+        map[rec.id] = rec;
+      }
+    }
+    return map;
+  }, [attendance, selectedClassId, selectedDate]);
+
+  // Reset / hydrate draft entries whenever selected class, date, or stored attendance changes
+  useEffect(() => {
+    const nextDraft: Record<string, { status: AttendanceStatus; notes: string }> = {};
+    for (const stu of classStudents) {
+      const existing = existingForDateByStudentId[stu.id];
+      nextDraft[stu.id] = {
+        status: existing ? existing.status : 'Hadir',
+        notes: existing ? existing.notes || '' : '',
+      };
+    }
+    setDraftMap(nextDraft);
+  }, [classStudents, existingForDateByStudentId]);
+
+  const recordedCount = useMemo(
+    () => classStudents.filter((stu) => Boolean(existingForDateByStudentId[stu.id])).length,
+    [classStudents, existingForDateByStudentId]
+  );
+
+  const dailySummary = useMemo(() => {
+    let hadir = 0;
+    let izin = 0;
+    let sakit = 0;
+    let alpha = 0;
+
+    for (const stu of classStudents) {
+      const status = draftMap[stu.id]?.status || 'Hadir';
+      if (status === 'Hadir') hadir += 1;
+      else if (status === 'Izin') izin += 1;
+      else if (status === 'Sakit') sakit += 1;
+      else if (status === 'Alpha') alpha += 1;
+    }
+
+    const total = classStudents.length;
+    const rate = total > 0 ? Math.round((hadir / total) * 100) : 0;
+    return { total, hadir, izin, sakit, alpha, rate };
+  }, [classStudents, draftMap]);
+
+  const filteredStudents = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return classStudents.filter((stu) => {
+      const entryStatus = draftMap[stu.id]?.status || 'Hadir';
+      const isRecorded = Boolean(existingForDateByStudentId[stu.id]);
+
+      if (statusFilter === 'belum_diisi' && isRecorded) return false;
+      if (
+        statusFilter !== 'semua' &&
+        statusFilter !== 'belum_diisi' &&
+        entryStatus !== statusFilter
+      ) {
+        return false;
+      }
+
+      if (q) {
+        return (
+          stu.fullName.toLowerCase().includes(q) ||
+          stu.nisn.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [classStudents, draftMap, existingForDateByStudentId, searchQuery, statusFilter]);
+
+  const handleSetStudentStatus = (studentId: string, status: AttendanceStatus) => {
+    setDraftMap((prev) => ({
+      ...prev,
+      [studentId]: {
+        status,
+        notes: prev[studentId]?.notes || '',
+      },
+    }));
+  };
+
+  const handleSetStudentNotes = (studentId: string, notes: string) => {
+    setDraftMap((prev) => ({
+      ...prev,
+      [studentId]: {
+        status: prev[studentId]?.status || 'Hadir',
+        notes,
+      },
+    }));
+  };
+
+  const handleMarkAllPresent = () => {
+    setDraftMap((prev) => {
+      const next = { ...prev };
+      for (const stu of filteredStudents) {
+        next[stu.id] = {
+          status: 'Hadir',
+          notes: '',
+        };
+      }
+      return next;
+    });
+    setFeedback({
+      type: 'success',
+      text: `${filteredStudents.length} siswa pada daftar ditandai Hadir. Klik "Simpan Absensi Harian" untuk menyimpan ke database.`,
+    });
+  };
+
+  const handleSaveBatch = async () => {
+    if (!firebaseUser || !profile || !canEdit) return;
+    if (!activeClass) {
+      setFeedback({ type: 'error', text: 'Pilih kelas terlebih dahulu.' });
+      return;
+    }
+    if (classStudents.length === 0) {
+      setFeedback({ type: 'error', text: 'Belum ada siswa aktif pada kelas ini.' });
+      return;
+    }
+
+    setSaving(true);
+    setFeedback(null);
+    try {
+      const mappedTeacherUids = classTeacherUidsMap[activeClass.id] || [];
+      const entries = classStudents.map((stu) => ({
+        student: stu,
+        status: draftMap[stu.id]?.status || 'Hadir',
+        notes: draftMap[stu.id]?.notes || '',
+      }));
+
+      await recordAttendanceBatchWithNotifications({
+        entries,
+        date: selectedDate,
+        teacherUid: firebaseUser.uid,
+        teacherName: profile.displayName,
+        teacherUids: Array.from(
+          new Set([
+            ...mappedTeacherUids,
+            activeClass.homeroomTeacherUid,
+            firebaseUser.uid,
+          ].filter((u) => Boolean(u) && u !== 'unassigned'))
+        ),
+        existingRecordsById,
+        sendNotifications,
+      });
+
+      setFeedback({
+        type: 'success',
+        text: `Absensi harian Kelas ${activeClass.name} tanggal ${formatLongIndonesianDate(
+          selectedDate
+        )} (${entries.length} siswa) berhasil disimpan.`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text:
+          err instanceof Error && err.message
+            ? err.message
+            : 'Gagal menyimpan absensi harian. Periksa hak akses kelas Anda.',
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleClearDayRecords = async () => {
+    if (!canEdit || recordedCount === 0) return;
+    setClearingDay(true);
+    setFeedback(null);
+    try {
+      const targetIds = Object.keys(existingRecordsById);
+      for (const id of targetIds) {
+        await deleteAttendanceRecord(id);
+      }
+      setFeedback({
+        type: 'success',
+        text: `${targetIds.length} catatan absensi Kelas ${activeClass?.name || ''} pada tanggal ${selectedDate} telah dihapus.`,
+      });
+    } catch {
+      setFeedback({
+        type: 'error',
+        text: 'Gagal menghapus catatan absensi pada tanggal tersebut.',
+      });
+    } finally {
+      setClearingDay(false);
+    }
+  };
+
+  // Monthly Recap Calculations
+  const monthlyRecapRows = useMemo(() => {
+    const classMonthlyRecords = attendance.filter(
+      (a) => a.classId === selectedClassId && a.date.startsWith(recapMonth)
+    );
+    const uniqueDays = new Set(classMonthlyRecords.map((r) => r.date)).size;
+
+    const rows = classStudents.map((stu) => {
+      const stuRecs = classMonthlyRecords.filter((r) => r.studentId === stu.id);
+      const hadir = stuRecs.filter((r) => r.status === 'Hadir').length;
+      const izin = stuRecs.filter((r) => r.status === 'Izin').length;
+      const sakit = stuRecs.filter((r) => r.status === 'Sakit').length;
+      const alpha = stuRecs.filter((r) => r.status === 'Alpha').length;
+      const total = stuRecs.length;
+      const pct = total > 0 ? Math.round((hadir / total) * 100) : 0;
+      return {
+        student: stu,
+        hadir,
+        izin,
+        sakit,
+        alpha,
+        total,
+        pct,
+      };
+    });
+
+    return { rows, uniqueDays };
+  }, [attendance, selectedClassId, recapMonth, classStudents]);
+
+  const handleExportRecapExcel = () => {
+    if (!activeClass) return;
+    const wb = XLSX.utils.book_new();
+    const aoa = [
+      [`REKAPITULASI ABSENSI HARIAN SISWA — ${madrasahName || 'MADRASAH IBTIDAIYAH'}`],
+      [`Kelas: ${activeClass.name} | Periode Bulan: ${recapMonth} | Hari Terecord: ${monthlyRecapRows.uniqueDays} hari`],
+      [],
+      ['No', 'NISN', 'Nama Siswa', 'Hadir', 'Izin', 'Sakit', 'Alpha', 'Total Hari', 'Persentase Hadir'],
+      ...monthlyRecapRows.rows.map((r, idx) => [
+        idx + 1,
+        r.student.nisn,
+        r.student.fullName,
+        r.hadir,
+        r.izin,
+        r.sakit,
+        r.alpha,
+        r.total,
+        `${r.pct}%`,
+      ]),
+    ];
+
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws['!cols'] = [
+      { wch: 5 },
+      { wch: 16 },
+      { wch: 30 },
+      { wch: 10 },
+      { wch: 10 },
+      { wch: 10 },
+      { wch: 10 },
+      { wch: 12 },
+      { wch: 16 },
+    ];
+    XLSX.utils.book_append_sheet(wb, ws, 'Rekap Absensi');
+    XLSX.writeFile(
+      wb,
+      `Rekap_Absensi_${activeClass.name.replace(/[^a-zA-Z0-9_-]/g, '_')}_${recapMonth}.xlsx`
+    );
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Sub-navigation Tabs inside Absensi */}
+      <div className="no-print flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#EAE6DB] pb-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setActiveSubtab('daily')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              activeSubtab === 'daily'
+                ? 'bg-[#064E3B] text-[#FAF8F2]'
+                : 'bg-[#FCFBF8] text-[#4A5550] border border-[#DDD9CE] hover:bg-[#F5F3EC]'
+            }`}
+          >
+            <CalendarCheck className="w-3.5 h-3.5" />
+            <span>Absensi Harian Siswa</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveSubtab('barcode')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              activeSubtab === 'barcode'
+                ? 'bg-[#064E3B] text-[#FAF8F2]'
+                : 'bg-[#FCFBF8] text-[#4A5550] border border-[#DDD9CE] hover:bg-[#F5F3EC]'
+            }`}
+          >
+            <ScanBarcode className="w-3.5 h-3.5" />
+            <span>Scan Barcode NISN</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveSubtab('recap')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              activeSubtab === 'recap'
+                ? 'bg-[#064E3B] text-[#FAF8F2]'
+                : 'bg-[#FCFBF8] text-[#4A5550] border border-[#DDD9CE] hover:bg-[#F5F3EC]'
+            }`}
+          >
+            <ClipboardList className="w-3.5 h-3.5" />
+            <span>Rekapitulasi Bulanan</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveSubtab('links')}
+            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              activeSubtab === 'links'
+                ? 'bg-[#064E3B] text-[#FAF8F2]'
+                : 'bg-[#FCFBF8] text-[#4A5550] border border-[#DDD9CE] hover:bg-[#F5F3EC]'
+            }`}
+          >
+            <Link2 className="w-3.5 h-3.5" />
+            <span>Link Pantau Bulanan ({links.length})</span>
+          </button>
+        </div>
+
+        {onOpenTeachingJournal && (activeSubtab === 'daily' || activeSubtab === 'barcode') && activeClass && (
+          <button
+            type="button"
+            onClick={() => onOpenTeachingJournal(activeClass.id, selectedDate)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#B8D5C6] bg-[#E4EFE9] text-[#064E3B] text-xs font-semibold hover:bg-[#D5E7DD] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            <span>Isi Jurnal Mengajar Tanggal Ini</span>
+          </button>
+        )}
+      </div>
+
+      {activeSubtab === 'barcode' && (
+        <BarcodeAttendancePanel
+          classes={classes}
+          students={students}
+          attendance={attendance}
+          selectedClassId={selectedClassId}
+          onChangeSelectedClassId={(id) => {
+            setSelectedClassId(id);
+            setFeedback(null);
+          }}
+          selectedDate={selectedDate}
+          onChangeSelectedDate={(dt) => {
+            setSelectedDate(dt);
+            setFeedback(null);
+          }}
+          sendNotifications={sendNotifications}
+          onChangeSendNotifications={setSendNotifications}
+          canEdit={canEdit}
+          madrasahName={madrasahName}
+          classTeacherUidsMap={classTeacherUidsMap}
+          onScanDraftUpdate={(studentId, status, notes) => {
+            setDraftMap((prev) => ({
+              ...prev,
+              [studentId]: { status, notes },
+            }));
+          }}
+          onOpenDailyList={() => setActiveSubtab('daily')}
+          onOpenTeachingJournal={onOpenTeachingJournal}
+        />
+      )}
+
+      {activeSubtab === 'links' && (
+        <AbsensiPreviewView
+          links={links}
+          classes={classes}
+          fallbackAbsensiReportUrl={fallbackAbsensiReportUrl}
+          madrasahName={madrasahName}
+          canEdit={canEdit}
+          isAdmin={isAdmin}
+          isScopedTeacherAccount={isScopedTeacherAccount}
+          classTeacherUidsMap={classTeacherUidsMap}
+        />
+      )}
+
+      {activeSubtab === 'daily' && (
+        <div className="space-y-5">
+          {/* Header */}
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+            <div>
+              <h1 className="font-display text-2xl font-bold text-[#111C18]">
+                Absensi Harian Siswa Madrasah
+              </h1>
+              <p className="text-sm text-[#4A5550] mt-1">
+                Catat kehadiran harian (Hadir, Izin, Sakit, Alpha) per kelas. Rekap otomatis tersinkron ke Jurnal Mengajar dan akun Siswa/Orang Tua.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={() => setActiveSubtab('barcode')}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#B8D5C6] bg-[#E4EFE9] text-xs font-semibold text-[#064E3B] hover:bg-[#D5E7DD] transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <ScanBarcode className="w-3.5 h-3.5" />
+                  <span>Scan Barcode NISN</span>
+                </button>
+              )}
+              {canEdit && classStudents.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleMarkAllPresent}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#D4CFC2] bg-white text-xs font-semibold text-[#111C18] hover:bg-[#F5F3EC] transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    <CheckCheck className="w-3.5 h-3.5 text-[#064E3B]" />
+                    <span>Tandai Semua Hadir</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveBatch()}
+                    disabled={saving}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#064E3B] text-[#FAF8F2] text-xs sm:text-sm font-semibold hover:bg-[#04392B] transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60"
+                  >
+                    <CalendarCheck className="w-4 h-4" />
+                    <span>
+                      {saving
+                        ? 'Menyimpan...'
+                        : recordedCount > 0
+                        ? 'Perbarui Absensi Harian'
+                        : 'Simpan Absensi Harian'}
+                    </span>
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+          {feedback && (
+            <div
+              className={`p-3.5 rounded-xl border text-sm flex items-start gap-2.5 ${
+                feedback.type === 'success'
+                  ? 'bg-[#E4EFE9] border-[#B8D5C6] text-[#064E3B]'
+                  : 'bg-red-50 border-red-200 text-red-800'
+              }`}
+            >
+              {feedback.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+              ) : (
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              )}
+              <span>{feedback.text}</span>
+            </div>
+          )}
+
+          {/* Filter & Date Selection Bar */}
+          <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl p-4 space-y-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-12 gap-3 items-end">
+              <div className="xl:col-span-3">
+                <label className="block text-xs font-semibold text-[#3A4540] mb-1">
+                  Pilih Kelas / Rombel
+                </label>
+                <select
+                  value={selectedClassId}
+                  onChange={(e) => {
+                    setSelectedClassId(e.target.value);
+                    setFeedback(null);
+                  }}
+                  className="w-full px-3 py-2 rounded-lg border border-[#D4CFC2] bg-white text-sm text-[#111C18] focus:outline-none focus:ring-2 focus:ring-[#064E3B]/25 focus:border-[#064E3B]"
+                >
+                  {classes.length === 0 ? (
+                    <option value="">Belum ada kelas</option>
+                  ) : (
+                    classes.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        Kelas {c.name} ({c.academicYear})
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
+
+              <div className="xl:col-span-4">
+                <label className="block text-xs font-semibold text-[#3A4540] mb-1">
+                  Tanggal Absensi
+                </label>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <input
+                    type="date"
+                    value={selectedDate}
+                    onChange={(e) => {
+                      setSelectedDate(e.target.value || todayIsoDate());
+                      setFeedback(null);
+                    }}
+                    className="flex-1 min-w-0 px-3 py-2 rounded-lg border border-[#D4CFC2] bg-white text-sm text-[#111C18] font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-[#064E3B]/25 focus:border-[#064E3B]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDate(todayIsoDate())}
+                    className="px-2.5 py-2 rounded-lg border border-[#D4CFC2] bg-white text-xs font-medium text-[#111C18] hover:bg-[#F5F3EC] whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Hari Ini
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDate(shiftIsoDate(selectedDate, -1))}
+                    className="px-2.5 py-2 rounded-lg border border-[#D4CFC2] bg-white text-xs font-medium text-[#111C18] hover:bg-[#F5F3EC] whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    H-1
+                  </button>
+                </div>
+              </div>
+
+              <div className="xl:col-span-2">
+                <label className="block text-xs font-semibold text-[#3A4540] mb-1">
+                  Filter Status
+                </label>
+                <select
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-[#D4CFC2] bg-white text-sm text-[#111C18] focus:outline-none focus:ring-2 focus:ring-[#064E3B]/25 focus:border-[#064E3B]"
+                >
+                  <option value="semua">Semua Status</option>
+                  <option value="Hadir">Hadir</option>
+                  <option value="Izin">Izin</option>
+                  <option value="Sakit">Sakit</option>
+                  <option value="Alpha">Alpha</option>
+                  <option value="belum_diisi">Belum Tersimpan</option>
+                </select>
+              </div>
+
+              <div className="xl:col-span-3">
+                <label className="block text-xs font-semibold text-[#3A4540] mb-1">
+                  Cari Siswa (Nama / NISN)
+                </label>
+                <div className="relative">
+                  <Search className="w-4 h-4 text-[#5C6660] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Cari nama atau NISN siswa..."
+                    className="w-full pl-9 pr-3 py-2 rounded-lg border border-[#D4CFC2] bg-white text-sm text-[#111C18] focus:outline-none focus:ring-2 focus:ring-[#064E3B]/25 focus:border-[#064E3B]"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#EFECE2] text-xs text-[#4A5550]">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="font-semibold text-[#111C18]">
+                  {formatLongIndonesianDate(selectedDate)}
+                </span>
+                <span>·</span>
+                <span
+                  className={`font-semibold ${
+                    recordedCount > 0 ? 'text-[#064E3B]' : 'text-amber-800'
+                  }`}
+                >
+                  {recordedCount > 0
+                    ? `Tersimpan di database (${recordedCount}/${classStudents.length} siswa)`
+                    : 'Belum ada rekaman tersimpan pada tanggal ini'}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={sendNotifications}
+                    onChange={(e) => setSendNotifications(e.target.checked)}
+                    className="rounded border-[#D4CFC2] text-[#064E3B] focus:ring-[#064E3B]"
+                  />
+                  <span>Kirim notifikasi perubahan ke Siswa &amp; Orang Tua</span>
+                </label>
+
+                {canEdit && recordedCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void handleClearDayRecords()}
+                    disabled={clearingDay}
+                    className="inline-flex items-center gap-1 text-red-700 hover:text-red-900 font-medium cursor-pointer disabled:opacity-50"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>{clearingDay ? 'Menghapus...' : 'Hapus Absensi Tanggal Ini'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* 4-Card KPI Summary */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+            <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl p-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#5C6660]">Siswa Aktif Kelas</span>
+                <Users className="w-4 h-4 text-[#064E3B]" />
+              </div>
+              <p className="font-mono text-2xl font-bold text-[#111C18] tabular-nums mt-2">
+                {dailySummary.total}
+              </p>
+              <p className="text-xs text-[#5C6660] mt-0.5">
+                Kelas {activeClass?.name || '-'}
+              </p>
+            </div>
+
+            <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl p-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#5C6660]">Hadir</span>
+                <span className="font-mono text-xs font-bold text-[#064E3B] tabular-nums">
+                  {dailySummary.rate}%
+                </span>
+              </div>
+              <p className="font-mono text-2xl font-bold text-[#064E3B] tabular-nums mt-2">
+                {dailySummary.hadir}
+              </p>
+              <p className="text-xs text-[#5C6660] mt-0.5">Kehadiran tercatat</p>
+            </div>
+
+            <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl p-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#5C6660]">Sakit &amp; Izin</span>
+              </div>
+              <p className="font-mono text-2xl font-bold text-amber-700 tabular-nums mt-2">
+                {dailySummary.sakit + dailySummary.izin}
+              </p>
+              <p className="text-xs text-[#5C6660] font-mono tabular-nums mt-0.5">
+                Sakit {dailySummary.sakit} · Izin {dailySummary.izin}
+              </p>
+            </div>
+
+            <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl p-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#5C6660]">Alpha (Tanpa Ket.)</span>
+              </div>
+              <p className="font-mono text-2xl font-bold text-red-700 tabular-nums mt-2">
+                {dailySummary.alpha}
+              </p>
+              <p className="text-xs text-[#5C6660] mt-0.5">Perlu perhatian wali kelas</p>
+            </div>
+          </div>
+
+          {/* Attendance Roster Table */}
+          <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-[#EAE6DB] bg-[#F5F3EC] text-xs font-semibold text-[#4A5550]">
+                    <th className="py-3 px-4 w-12">No</th>
+                    <th className="py-3 px-4">Nama Siswa &amp; NISN</th>
+                    <th className="py-3 px-4">Status Kehadiran</th>
+                    <th className="py-3 px-4 min-w-[220px]">Keterangan / Alasan</th>
+                    <th className="py-3 px-4 text-right whitespace-nowrap">Status Rekaman</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EFECE2] text-sm">
+                  {classes.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-12 text-center text-[#5C6660]">
+                        Belum ada kelas terdaftar. Hubungi Admin Madrasah untuk menyiapkan rombongan belajar.
+                      </td>
+                    </tr>
+                  ) : classStudents.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-12 text-center text-[#5C6660]">
+                        Belum ada siswa aktif pada Kelas {activeClass?.name || '-'}.
+                      </td>
+                    </tr>
+                  ) : filteredStudents.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-10 text-center text-[#5C6660]">
+                        Tidak ada siswa yang sesuai dengan filter pencarian.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredStudents.map((stu, idx) => {
+                      const draft = draftMap[stu.id] || { status: 'Hadir', notes: '' };
+                      const savedRec = existingForDateByStudentId[stu.id];
+                      const isDirty =
+                        !savedRec ||
+                        savedRec.status !== draft.status ||
+                        (savedRec.notes || '') !== draft.notes;
+
+                      return (
+                        <tr key={stu.id} className="hover:bg-[#F5F3EC]/50 transition-colors">
+                          <td className="py-3 px-4 font-mono text-xs text-[#5C6660] tabular-nums">
+                            {idx + 1}
+                          </td>
+                          <td className="py-3 px-4">
+                            <p className="font-semibold text-[#111C18]">{stu.fullName}</p>
+                            <p className="text-xs font-mono text-[#5C6660] tabular-nums">
+                              NISN {stu.nisn}
+                            </p>
+                          </td>
+                          <td className="py-3 px-4">
+                            <div className="inline-flex flex-wrap items-center gap-1.5">
+                              {ATTENDANCE_STATUSES.map((st) => {
+                                const isSelected = draft.status === st;
+                                return (
+                                  <button
+                                    key={st}
+                                    type="button"
+                                    disabled={!canEdit}
+                                    onClick={() => handleSetStudentStatus(stu.id, st)}
+                                    className={`px-2.5 py-1 rounded-md text-xs font-semibold border transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60 ${
+                                      isSelected
+                                        ? STATUS_ACTIVE_CLASS[st]
+                                        : 'bg-white text-[#4A5550] border-[#D4CFC2] hover:bg-[#F5F3EC]'
+                                    }`}
+                                  >
+                                    {st}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </td>
+                          <td className="py-3 px-4">
+                            <input
+                              type="text"
+                              maxLength={300}
+                              disabled={!canEdit}
+                              value={draft.notes}
+                              onChange={(e) => handleSetStudentNotes(stu.id, e.target.value)}
+                              placeholder={
+                                draft.status === 'Hadir'
+                                  ? 'Catatan opsional...'
+                                  : `Alasan ${draft.status.toLowerCase()} (opsional)...`
+                              }
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-[#D4CFC2] bg-white text-xs text-[#111C18] focus:outline-none focus:ring-2 focus:ring-[#064E3B]/20 focus:border-[#064E3B] disabled:bg-[#F5F3EC]"
+                            />
+                          </td>
+                          <td className="py-3 px-4 text-right whitespace-nowrap text-xs">
+                            {savedRec ? (
+                              <span
+                                className={`font-medium ${
+                                  isDirty ? 'text-amber-700' : 'text-[#064E3B]'
+                                }`}
+                              >
+                                {isDirty ? 'Perubahan belum disimpan' : 'Tersimpan'}
+                              </span>
+                            ) : (
+                              <span className="text-[#6B7280]">Belum direkam</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {activeSubtab === 'recap' && (
+        <div className="space-y-5">
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+            <div>
+              <h1 className="font-display text-2xl font-bold text-[#111C18]">
+                Rekapitulasi Absensi Bulanan Siswa
+              </h1>
+              <p className="text-sm text-[#4A5550] mt-1">
+                Akumulasi kehadiran harian siswa per rombongan belajar dan ekspor Excel resmi madrasah.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleExportRecapExcel}
+                disabled={!activeClass || monthlyRecapRows.rows.length === 0}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#D4CFC2] bg-white text-xs font-semibold text-[#111C18] hover:bg-[#F5F3EC] cursor-pointer disabled:opacity-50"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 text-[#064E3B]" />
+                <span>Unduh Excel</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#D4CFC2] bg-white text-xs font-semibold text-[#111C18] hover:bg-[#F5F3EC] cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Cetak Rekap</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl p-4 grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+            <div>
+              <label className="block text-xs font-semibold text-[#3A4540] mb-1">
+                Kelas / Rombel
+              </label>
+              <select
+                value={selectedClassId}
+                onChange={(e) => setSelectedClassId(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg border border-[#D4CFC2] bg-white text-sm text-[#111C18]"
+              >
+                {classes.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    Kelas {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[#3A4540] mb-1">
+                Periode Bulan
+              </label>
+              <input
+                type="month"
+                value={recapMonth}
+                onChange={(e) => setRecapMonth(e.target.value || todayIsoDate().slice(0, 7))}
+                className="w-full px-3 py-2 rounded-lg border border-[#D4CFC2] bg-white text-sm text-[#111C18] font-mono tabular-nums"
+              />
+            </div>
+
+            <div className="text-xs text-[#4A5550] pb-2">
+              Hari aktif terekam bulan ini:{' '}
+              <span className="font-mono font-bold text-[#111C18] tabular-nums">
+                {monthlyRecapRows.uniqueDays} hari
+              </span>
+            </div>
+          </div>
+
+          <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-[#EAE6DB] bg-[#F5F3EC] text-xs font-semibold text-[#4A5550]">
+                    <th className="py-3 px-4 w-12">No</th>
+                    <th className="py-3 px-4">NISN</th>
+                    <th className="py-3 px-4">Nama Siswa</th>
+                    <th className="py-3 px-4 text-center">Hadir</th>
+                    <th className="py-3 px-4 text-center">Izin</th>
+                    <th className="py-3 px-4 text-center">Sakit</th>
+                    <th className="py-3 px-4 text-center">Alpha</th>
+                    <th className="py-3 px-4 text-center">Total Catatan</th>
+                    <th className="py-3 px-4 text-right">% Hadir</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EFECE2] text-sm">
+                  {monthlyRecapRows.rows.length === 0 ? (
+                    <tr>
+                      <td colSpan={9} className="py-12 text-center text-[#5C6660]">
+                        Belum ada siswa aktif untuk kelas ini.
+                      </td>
+                    </tr>
+                  ) : (
+                    monthlyRecapRows.rows.map((r, idx) => (
+                      <tr key={r.student.id} className="hover:bg-[#F5F3EC]/50 transition-colors">
+                        <td className="py-3 px-4 font-mono text-xs text-[#5C6660] tabular-nums">
+                          {idx + 1}
+                        </td>
+                        <td className="py-3 px-4 font-mono text-xs text-[#4A5550] tabular-nums">
+                          {r.student.nisn}
+                        </td>
+                        <td className="py-3 px-4 font-semibold text-[#111C18]">
+                          {r.student.fullName}
+                        </td>
+                        <td className="py-3 px-4 text-center font-mono font-bold text-[#064E3B] tabular-nums">
+                          {r.hadir}
+                        </td>
+                        <td className="py-3 px-4 text-center font-mono text-sky-700 tabular-nums">
+                          {r.izin}
+                        </td>
+                        <td className="py-3 px-4 text-center font-mono text-amber-700 tabular-nums">
+                          {r.sakit}
+                        </td>
+                        <td className="py-3 px-4 text-center font-mono font-semibold text-red-700 tabular-nums">
+                          {r.alpha}
+                        </td>
+                        <td className="py-3 px-4 text-center font-mono text-[#4A5550] tabular-nums">
+                          {r.total}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono font-bold text-[#111C18] tabular-nums">
+                          {r.total > 0 ? `${r.pct}%` : '-'}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

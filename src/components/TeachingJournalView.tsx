@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   Calendar,
+  CalendarDays,
   CheckCircle2,
   ClipboardCheck,
   Clock,
@@ -11,6 +12,7 @@ import {
   Filter,
   Plus,
   Printer,
+  RefreshCw,
   Search,
   Trash2,
   UserCheck,
@@ -25,12 +27,15 @@ import {
   updateTeachingJournal,
 } from '../services/schoolService';
 import {
+  AttendanceRecord,
+  ClassScheduleRecord,
   SchoolClass,
   SemesterType,
   StudentRecord,
   TeachingJournalRecord,
   TeachingJournalStatus,
 } from '../types/school';
+import { getIndonesianDayFromIsoDate } from './ClassScheduleView';
 
 const DEFAULT_MI_SUBJECTS = [
   'Al-Qur\'an Hadis',
@@ -70,16 +75,26 @@ export function TeachingJournalView({
   classes,
   students,
   journals,
+  schedules = [],
+  attendance = [],
   madrasahName,
   isScopedTeacherAccount = false,
   classTeacherUidsMap = {},
+  initialPrefill,
+  onConsumePrefill,
+  onOpenDailyAttendance,
 }: {
   classes: SchoolClass[];
   students: StudentRecord[];
   journals: TeachingJournalRecord[];
+  schedules?: ClassScheduleRecord[];
+  attendance?: AttendanceRecord[];
   madrasahName?: string;
   isScopedTeacherAccount?: boolean;
   classTeacherUidsMap?: Record<string, string[]>;
+  initialPrefill?: { schedule?: ClassScheduleRecord; classId?: string; date?: string } | null;
+  onConsumePrefill?: () => void;
+  onOpenDailyAttendance?: (classId: string, date: string) => void;
 }) {
   const { firebaseUser, profile } = useAuth();
 
@@ -112,9 +127,72 @@ export function TeachingJournalView({
   const [formAbsentNotes, setFormAbsentNotes] = useState('');
   const [formReflection, setFormReflection] = useState('');
   const [formStatus, setFormStatus] = useState<TeachingJournalStatus>('Terlaksana');
+  const [formScheduleId, setFormScheduleId] = useState('');
 
-  const getActiveStudentCount = (classId: string): number =>
-    students.filter((s) => s.classId === classId && (!s.status || s.status === 'Aktif')).length;
+  const getActiveStudentCount = useCallback(
+    (classId: string): number =>
+      students.filter((s) => s.classId === classId && (!s.status || s.status === 'Aktif')).length,
+    [students]
+  );
+
+  const computeAttendanceSync = useCallback(
+    (classId: string, date: string) => {
+      if (!classId || !date) {
+        return {
+          hasRecords: false,
+          totalRecords: 0,
+          present: 0,
+          absent: 0,
+          absentNotes: '',
+        };
+      }
+      const dayRecords = attendance.filter((a) => a.classId === classId && a.date === date);
+      if (dayRecords.length === 0) {
+        return {
+          hasRecords: false,
+          totalRecords: 0,
+          present: getActiveStudentCount(classId),
+          absent: 0,
+          absentNotes: '',
+        };
+      }
+      const present = dayRecords.filter((r) => r.status === 'Hadir').length;
+      const absentList = dayRecords.filter((r) => r.status !== 'Hadir');
+      const absentNotes = absentList
+        .map((r) => `${r.studentName} (${r.status}${r.notes ? `: ${r.notes}` : ''})`)
+        .join(', ')
+        .slice(0, 300);
+
+      return {
+        hasRecords: true,
+        totalRecords: dayRecords.length,
+        present,
+        absent: absentList.length,
+        absentNotes,
+      };
+    },
+    [attendance, getActiveStudentCount]
+  );
+
+  const activeAttendanceSync = useMemo(
+    () => computeAttendanceSync(formClassId, formDate),
+    [computeAttendanceSync, formClassId, formDate]
+  );
+
+  const formWeekday = useMemo(() => getIndonesianDayFromIsoDate(formDate), [formDate]);
+
+  const matchingDateSchedules = useMemo(() => {
+    if (!formWeekday) return [];
+    const allowedClassIds = new Set(classes.map((c) => c.id));
+    return schedules
+      .filter((s) => s.isActive && s.dayOfWeek === formWeekday && allowedClassIds.has(s.classId))
+      .sort((a, b) => {
+        const aFocus = a.classId === formClassId ? 0 : 1;
+        const bFocus = b.classId === formClassId ? 0 : 1;
+        if (aFocus !== bFocus) return aFocus - bFocus;
+        return (a.startTime || '').localeCompare(b.startTime || '');
+      });
+  }, [schedules, formWeekday, classes, formClassId]);
 
   const subjectOptions = useMemo(() => {
     const set = new Set<string>(DEFAULT_MI_SUBJECTS);
@@ -163,14 +241,70 @@ export function TeachingJournalView({
     return { total, thisMonth, completed, followUp };
   }, [filteredJournals, currentMonthPrefix]);
 
+  const applyAttendanceSync = useCallback(
+    (classId: string, date: string) => {
+      const sync = computeAttendanceSync(classId, date);
+      setFormPresentCount(sync.present);
+      setFormAbsentCount(sync.absent);
+      setFormAbsentNotes(sync.absentNotes);
+    },
+    [computeAttendanceSync]
+  );
+
+  const applyScheduleSlot = useCallback(
+    (slot: ClassScheduleRecord, dateForSync: string) => {
+      setFormClassId(slot.classId);
+      setFormSubject(slot.subject);
+      setFormLessonHours(slot.lessonHours);
+      setFormSemester(slot.semester);
+      setFormScheduleId(slot.id);
+      applyAttendanceSync(slot.classId, dateForSync);
+    },
+    [applyAttendanceSync]
+  );
+
+  useEffect(() => {
+    if (!initialPrefill) return;
+    setErrorFeedback(null);
+    setEditingJournal(null);
+
+    const targetDate =
+      initialPrefill.date && /^\d{4}-\d{2}-\d{2}$/.test(initialPrefill.date)
+        ? initialPrefill.date
+        : new Date().toISOString().slice(0, 10);
+
+    setFormDate(targetDate);
+    setFormTopic('');
+    setFormActivities('');
+    setFormMethod('Penjelasan materi, tanya jawab & tugas terstruktur');
+    setFormReflection('');
+    setFormStatus('Terlaksana');
+
+    if (initialPrefill.schedule) {
+      applyScheduleSlot(initialPrefill.schedule, targetDate);
+    } else {
+      const cid = initialPrefill.classId || selectedClassId || classes[0]?.id || '';
+      const cls = classes.find((c) => c.id === cid);
+      setFormClassId(cid);
+      setFormSemester('Ganjil 2026/2027');
+      setFormSubject(cls?.subjects?.[0] || DEFAULT_MI_SUBJECTS[0]);
+      setFormLessonHours('1-2');
+      setFormScheduleId('');
+      applyAttendanceSync(cid, targetDate);
+    }
+
+    setModalOpen(true);
+    onConsumePrefill?.();
+  }, [initialPrefill, classes, selectedClassId, applyScheduleSlot, applyAttendanceSync, onConsumePrefill]);
+
   const openCreateModal = () => {
     setErrorFeedback(null);
+    const todayStr = new Date().toISOString().slice(0, 10);
     const defaultClassId = selectedClassId || classes[0]?.id || '';
-    const defaultCount = defaultClassId ? getActiveStudentCount(defaultClassId) : 0;
     const selectedClassObj = classes.find((c) => c.id === defaultClassId);
 
     setEditingJournal(null);
-    setFormDate(new Date().toISOString().slice(0, 10));
+    setFormDate(todayStr);
     setFormSemester('Ganjil 2026/2027');
     setFormClassId(defaultClassId);
     setFormSubject(selectedClassObj?.subjects?.[0] || DEFAULT_MI_SUBJECTS[0]);
@@ -178,11 +312,10 @@ export function TeachingJournalView({
     setFormTopic('');
     setFormActivities('');
     setFormMethod('Penjelasan materi, tanya jawab & tugas terstruktur');
-    setFormPresentCount(defaultCount);
-    setFormAbsentCount(0);
-    setFormAbsentNotes('');
     setFormReflection('');
     setFormStatus('Terlaksana');
+    setFormScheduleId('');
+    applyAttendanceSync(defaultClassId, todayStr);
     setModalOpen(true);
   };
 
@@ -202,15 +335,22 @@ export function TeachingJournalView({
     setFormAbsentNotes(journal.absentNotes || '');
     setFormReflection(journal.reflection || '');
     setFormStatus(journal.status);
+    setFormScheduleId(journal.scheduleId || '');
     setModalOpen(true);
+  };
+
+  const handleFormDateChange = (newDate: string) => {
+    setFormDate(newDate);
+    if (!editingJournal && formClassId && newDate) {
+      applyAttendanceSync(formClassId, newDate);
+    }
   };
 
   const handleFormClassChange = (newClassId: string) => {
     setFormClassId(newClassId);
+    setFormScheduleId('');
     if (!editingJournal) {
-      const totalActive = getActiveStudentCount(newClassId);
-      setFormPresentCount(totalActive);
-      setFormAbsentCount(0);
+      applyAttendanceSync(newClassId, formDate);
       const cls = classes.find((c) => c.id === newClassId);
       if (cls?.subjects && cls.subjects.length > 0 && !cls.subjects.includes(formSubject)) {
         setFormSubject(cls.subjects[0]);
@@ -267,6 +407,7 @@ export function TeachingJournalView({
           reflection: formReflection.trim(),
           status: formStatus,
           teacherUids: combinedTeacherUids,
+          scheduleId: formScheduleId,
         });
         setFeedback('Entri jurnal mengajar berhasil diperbarui.');
       } else {
@@ -287,6 +428,7 @@ export function TeachingJournalView({
           teacherUid: firebaseUser.uid,
           teacherName: profile.displayName || 'Guru Madrasah',
           teacherUids: combinedTeacherUids,
+          scheduleId: formScheduleId || undefined,
         });
         setFeedback('Entri jurnal mengajar baru berhasil disimpan.');
       }
@@ -766,7 +908,7 @@ export function TeachingJournalView({
                     type="date"
                     required
                     value={formDate}
-                    onChange={(e) => setFormDate(e.target.value)}
+                    onChange={(e) => handleFormDateChange(e.target.value)}
                     className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs text-slate-900"
                   />
                 </div>
@@ -800,6 +942,39 @@ export function TeachingJournalView({
                   />
                 </div>
               </div>
+
+              {matchingDateSchedules.length > 0 && (
+                <div className="bg-[#E4EFE9]/70 border border-[#B8D5C6] rounded-xl p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#064E3B]">
+                      <CalendarDays className="w-3.5 h-3.5" />
+                      <span>Pilih Cepat dari Jadwal Hari {formWeekday}</span>
+                    </span>
+                    <span className="text-[11px] text-[#4A5550]">
+                      Mengisi kelas, mapel, jam &amp; absensi otomatis
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {matchingDateSchedules.map((slot) => {
+                      const activeSlot = formScheduleId === slot.id;
+                      return (
+                        <button
+                          key={slot.id}
+                          type="button"
+                          onClick={() => applyScheduleSlot(slot, formDate)}
+                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition-colors cursor-pointer ${
+                            activeSlot
+                              ? 'bg-[#064E3B] text-[#FAF8F2] border-[#064E3B]'
+                              : 'bg-white text-[#111C18] border-[#B8D5C6] hover:bg-[#D5E7DD]'
+                          }`}
+                        >
+                          {slot.startTime} · Kelas {slot.className} · {slot.subject}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
@@ -906,45 +1081,87 @@ export function TeachingJournalView({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-[#F5F3EC] p-3.5 rounded-xl border border-[#EAE6DB]">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Siswa Hadir
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={100}
-                    value={formPresentCount}
-                    onChange={(e) => setFormPresentCount(Math.max(0, Number(e.target.value) || 0))}
-                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-mono tabular-nums text-slate-900"
-                  />
+              <div className="bg-[#F5F3EC] p-3.5 rounded-xl border border-[#EAE6DB] space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span
+                    className={`font-semibold ${
+                      activeAttendanceSync.hasRecords ? 'text-[#064E3B]' : 'text-amber-800'
+                    }`}
+                  >
+                    {activeAttendanceSync.hasRecords
+                      ? `Tersinkron dengan Absensi Harian (${activeAttendanceSync.present} Hadir · ${activeAttendanceSync.absent} Tidak Hadir)`
+                      : 'Belum ada catatan Absensi Harian untuk kelas & tanggal ini'}
+                  </span>
+
+                  <div className="flex items-center gap-2">
+                    {activeAttendanceSync.hasRecords && (
+                      <button
+                        type="button"
+                        onClick={() => applyAttendanceSync(formClassId, formDate)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[#B8D5C6] bg-white text-[11px] font-semibold text-[#064E3B] hover:bg-[#E4EFE9] cursor-pointer"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        <span>Sinkron Ulang Absensi</span>
+                      </button>
+                    )}
+
+                    {onOpenDailyAttendance && formClassId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setModalOpen(false);
+                          onOpenDailyAttendance(formClassId, formDate);
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[#D4CFC2] bg-white text-[11px] font-semibold text-[#111C18] hover:bg-[#FAF8F2] cursor-pointer"
+                      >
+                        <span>
+                          {activeAttendanceSync.hasRecords ? 'Lihat Absensi' : 'Isi Absensi Harian'}
+                        </span>
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Tidak Hadir
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={100}
-                    value={formAbsentCount}
-                    onChange={(e) => setFormAbsentCount(Math.max(0, Number(e.target.value) || 0))}
-                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-mono tabular-nums text-slate-900"
-                  />
-                </div>
-                <div className="col-span-2">
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Catatan Ketidakhadiran (Opsional)
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={300}
-                    value={formAbsentNotes}
-                    onChange={(e) => setFormAbsentNotes(e.target.value)}
-                    placeholder="Misal: Ahmad (Sakit), Siti (Izin)"
-                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-900"
-                  />
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Siswa Hadir
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={formPresentCount}
+                      onChange={(e) => setFormPresentCount(Math.max(0, Number(e.target.value) || 0))}
+                      className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-mono tabular-nums text-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Tidak Hadir
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={formAbsentCount}
+                      onChange={(e) => setFormAbsentCount(Math.max(0, Number(e.target.value) || 0))}
+                      className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-mono tabular-nums text-slate-900"
+                    />
+                  </div>
+                  <div className="col-span-2">
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Catatan Ketidakhadiran (Opsional)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={300}
+                      value={formAbsentNotes}
+                      onChange={(e) => setFormAbsentNotes(e.target.value)}
+                      placeholder="Misal: Ahmad (Sakit), Siti (Izin)"
+                      className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-900"
+                    />
+                  </div>
                 </div>
               </div>
 

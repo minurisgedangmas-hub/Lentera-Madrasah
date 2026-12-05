@@ -6,6 +6,7 @@ import {
   Award,
   BookOpen,
   CalendarCheck,
+  CalendarDays,
   CheckCircle2,
   Download,
   ExternalLink,
@@ -17,19 +18,28 @@ import {
   ShieldAlert,
   ShieldCheck,
   User,
+  FileText,
 } from 'lucide-react';
+import { useAuth } from '../contexts/AuthContext';
+import { todayIsoDate } from '../lib/validation';
+import { AttendancePermitRequestRecord } from '../types/chatAndPermit';
+import { submitParentPermitRequest } from '../services/chatAndPermitService';
+import { collection, onSnapshot, query, orderBy } from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import * as XLSX from 'xlsx';
 import {
   AnnouncementRecord,
   AssessmentType,
   AttendanceRecord,
   AttendanceReportLink,
+  ClassScheduleRecord,
   GradeRecord,
   SchoolClass,
   SemesterType,
   StudentRecord,
   StudentViolationRecord,
 } from '../types/school';
+import { ClassScheduleView } from './ClassScheduleView';
 import {
   AttendanceClassRombelPicker,
   AttendanceReportIframeBox,
@@ -62,6 +72,7 @@ export function StudentParentPortalView({
   studentViolations = [],
   attendanceReportLinks = [],
   classes = [],
+  classSchedules = [],
   fallbackAbsensiReportUrl,
   initialTab = 'overview',
 }: {
@@ -73,12 +84,75 @@ export function StudentParentPortalView({
   studentViolations?: StudentViolationRecord[];
   attendanceReportLinks?: AttendanceReportLink[];
   classes?: SchoolClass[];
+  classSchedules?: ClassScheduleRecord[];
   fallbackAbsensiReportUrl?: string;
-  initialTab?: 'overview' | 'attendance_monitor' | 'grades' | 'violations';
+  initialTab?: 'overview' | 'schedule' | 'attendance_monitor' | 'grades' | 'violations' | 'permits';
 }) {
-  const [activeTab, setActiveTab] = useState<'overview' | 'attendance_monitor' | 'grades' | 'violations'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'overview' | 'schedule' | 'attendance_monitor' | 'grades' | 'violations' | 'permits'>(initialTab as any);
+  const { firebaseUser, profile } = useAuth();
+  const [permits, setPermits] = useState<AttendancePermitRequestRecord[]>([]);
+  const [permitDate, setPermitDate] = useState<string>(() => todayIsoDate());
+  const [permitStatus, setPermitStatus] = useState<'Izin' | 'Sakit'>('Izin');
+  const [permitReason, setPermitReason] = useState('');
+  const [submittingPermit, setSubmittingPermit] = useState(false);
+  const [permitFeedback, setPermitFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  useEffect(() => {
+    const q = query(collection(db, 'attendancePermitRequests'), orderBy('createdAt', 'desc'));
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const rows = snap.docs.map((d) => ({ ...(d.data() as AttendancePermitRequestRecord), id: d.id }));
+        setPermits(rows);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'attendancePermitRequests')
+    );
+    return () => unsub();
+  }, []);
+
   const [selectedStudentId, setSelectedStudentId] = useState<string>('');
   const [showAllClassLinks, setShowAllClassLinks] = useState(false);
+
+  useEffect(() => {
+    if (students.length > 0 && !students.some((s) => s.id === selectedStudentId)) {
+      setSelectedStudentId(students[0].id);
+    }
+  }, [students, selectedStudentId]);
+
+  const activeStudent = students.find((s) => s.id === selectedStudentId) || null;
+
+  const studentPermits = useMemo(
+    () => permits.filter((p) => p.studentId === activeStudent?.id),
+    [permits, activeStudent]
+  );
+
+  const handleSubmitPermit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!firebaseUser || !profile || !activeStudent) return;
+    const cleanReason = permitReason.trim();
+    if (!cleanReason || cleanReason.length < 3) {
+      setPermitFeedback({ type: 'error', text: 'Kolom alasan wajib diisi (minimal 3 karakter).' });
+      return;
+    }
+    setSubmittingPermit(true);
+    setPermitFeedback(null);
+    try {
+      await submitParentPermitRequest({
+        student: activeStudent,
+        parentUid: profile.uid,
+        parentName: profile.displayName || (mode === 'siswa' ? activeStudent.fullName : 'Orang Tua Murid'),
+        date: permitDate,
+        status: permitStatus,
+        reason: cleanReason,
+      });
+      setPermitReason('');
+      setPermitFeedback({ type: 'success', text: 'Pengajuan izin / sakit berhasil dikirim dan menunggu verifikasi guru.' });
+    } catch (err) {
+      setPermitFeedback({ type: 'error', text: err instanceof Error ? err.message : 'Gagal mengirim pengajuan.' });
+    } finally {
+      setSubmittingPermit(false);
+    }
+  };
 
   // Sync initial tab if parent navigation changes
   useEffect(() => {
@@ -89,13 +163,7 @@ export function StudentParentPortalView({
   const [selectedSemester, setSelectedSemester] = useState<string>('semua');
   const [selectedAssessmentType, setSelectedAssessmentType] = useState<string>('semua');
 
-  useEffect(() => {
-    if (students.length > 0 && !students.some((s) => s.id === selectedStudentId)) {
-      setSelectedStudentId(students[0].id);
-    }
-  }, [students, selectedStudentId]);
 
-  const activeStudent = students.find((s) => s.id === selectedStudentId) || null;
 
   // Filtered student attendance
   const studentAttendance = useMemo(
@@ -305,6 +373,19 @@ export function StudentParentPortalView({
 
         <button
           type="button"
+          onClick={() => setActiveTab('schedule')}
+          className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-2 ${
+            activeTab === 'schedule'
+              ? 'bg-[#064E3B] text-white shadow-sm'
+              : 'bg-white text-[#5C6660] border border-[#DDD9CE] hover:bg-[#FAF8F2]'
+          }`}
+        >
+          <CalendarDays className="w-3.5 h-3.5" />
+          <span>Jadwal Pelajaran</span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveTab('attendance_monitor')}
           className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-2 ${
             activeTab === 'attendance_monitor'
@@ -346,7 +427,29 @@ export function StudentParentPortalView({
           <ShieldAlert className="w-3.5 h-3.5" />
           <span>Buku Kedisiplinan &amp; Pelanggaran ({studentVioList.length})</span>
         </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('permits')}
+          className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-2 ${
+            activeTab === 'permits'
+              ? 'bg-[#064E3B] text-white shadow-sm'
+              : 'bg-white text-[#5C6660] border border-[#DDD9CE] hover:bg-[#FAF8F2]'
+          }`}
+        >
+          <FileText className="w-3.5 h-3.5" />
+          <span>Pengajuan Izin / Sakit ({studentPermits.length})</span>
+        </button>
       </div>
+
+      {activeTab === 'schedule' && (
+        <ClassScheduleView
+          classes={classes}
+          schedules={classSchedules}
+          readOnly
+          lockedClassId={activeStudent?.classId}
+        />
+      )}
 
       {/* TAB 1: RINGKASAN & PRESENSI */}
       {activeTab === 'overview' && (
@@ -824,6 +927,140 @@ export function StudentParentPortalView({
                           </span>
                         </td>
                         <td className="py-3 px-4 text-xs text-[#4A5550]">{v.reportedByName}</td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'permits' && (
+        <div className="space-y-6">
+          <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl p-6">
+            <h3 className="font-display text-base font-bold text-[#111C18] mb-1">
+              Formulir Pengajuan Izin / Sakit
+            </h3>
+            <p className="text-xs text-[#5C6660] mb-4">
+              Kirimkan pengajuan izin atau sakit untuk siswa. Kolom alasan wajib diisi (minimal 3 karakter) agar dapat diverifikasi oleh guru.
+            </p>
+
+            {permitFeedback && (
+              <div
+                className={`p-3 rounded-lg text-xs font-medium mb-4 ${
+                  permitFeedback.type === 'success'
+                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                    : 'bg-red-50 text-red-800 border border-red-200'
+                }`}
+              >
+                {permitFeedback.text}
+              </div>
+            )}
+
+            <form onSubmit={handleSubmitPermit} className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-[#111C18] mb-1">
+                  Tanggal Pengajuan Izin
+                </label>
+                <input
+                  type="date"
+                  value={permitDate}
+                  onChange={(e) => setPermitDate(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-[#D4CFC2] bg-white text-sm"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#111C18] mb-1">
+                  Status Keterangan
+                </label>
+                <select
+                  value={permitStatus}
+                  onChange={(e) => setPermitStatus(e.target.value as 'Izin' | 'Sakit')}
+                  className="w-full px-3 py-2 rounded-lg border border-[#D4CFC2] bg-white text-sm"
+                >
+                  <option value="Izin">Izin (Keperluan Keluarga/Lainnya)</option>
+                  <option value="Sakit">Sakit (Berhalangan Hadir)</option>
+                </select>
+              </div>
+
+              <div className="md:col-span-3">
+                <label className="block text-xs font-semibold text-[#111C18] mb-1">
+                  Alasan / Keterangan <span className="text-red-600">* (Wajib diisi)</span>
+                </label>
+                <textarea
+                  value={permitReason}
+                  onChange={(e) => setPermitReason(e.target.value)}
+                  placeholder="Tuliskan alasan izin atau sakit secara jelas (contoh: Mengikuti acara keluarga di luar kota / Sakit demam)..."
+                  rows={3}
+                  className="w-full px-3 py-2 rounded-lg border border-[#D4CFC2] bg-white text-sm"
+                  required
+                />
+              </div>
+
+              <div>
+                <button
+                  type="submit"
+                  disabled={submittingPermit}
+                  className="px-5 py-2.5 rounded-lg bg-[#064E3B] text-[#FAF8F2] text-xs font-semibold hover:bg-[#04392B] transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {submittingPermit ? 'Mengirim...' : 'Kirim Pengajuan Izin'}
+                </button>
+              </div>
+            </form>
+          </div>
+
+          <div className="space-y-3">
+            <h3 className="font-display text-base font-bold text-[#111C18]">
+              Riwayat Pengajuan Izin / Sakit
+            </h3>
+            <div className="overflow-x-auto border border-[#DDD9CE] rounded-xl bg-white shadow-sm">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-[#EAE6DB] bg-[#F5F3EC]/70 text-xs font-semibold text-[#5C6660]">
+                    <th className="py-3 px-4">Tanggal</th>
+                    <th className="py-3 px-4">Status</th>
+                    <th className="py-3 px-4">Alasan</th>
+                    <th className="py-3 px-4 text-center">Persetujuan</th>
+                    <th className="py-3 px-4">Ditinjau Oleh</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EFECE2] text-sm">
+                  {studentPermits.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-8 text-center text-[#5C6660]">
+                        Belum ada riwayat pengajuan izin atau sakit untuk siswa ini.
+                      </td>
+                    </tr>
+                  ) : (
+                    studentPermits.map((p) => (
+                      <tr key={p.id} className="hover:bg-[#FAF8F2]">
+                        <td className="py-3 px-4 font-mono text-xs tabular-nums text-[#4A5550]">
+                          {p.date}
+                        </td>
+                        <td className="py-3 px-4 font-semibold text-xs text-[#111C18]">
+                          {p.status}
+                        </td>
+                        <td className="py-3 px-4 text-xs text-[#4A5550] max-w-xs">{p.reason}</td>
+                        <td className="py-3 px-4 text-center">
+                          <span
+                            className={`px-2 py-0.5 rounded text-[11px] font-bold ${
+                              p.approvalStatus === 'Disetujui'
+                                ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                                : p.approvalStatus === 'Ditolak'
+                                ? 'bg-red-50 text-red-800 border border-red-200'
+                                : 'bg-amber-50 text-amber-800 border border-amber-200'
+                            }`}
+                          >
+                            {p.approvalStatus}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-xs text-[#4A5550]">
+                          {p.reviewedByName || 'Menunggu verifikasi guru'}
+                        </td>
                       </tr>
                     ))
                   )}

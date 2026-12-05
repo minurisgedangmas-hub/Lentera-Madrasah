@@ -881,209 +881,206 @@ export async function parseLmsQuestionsFile(file: File): Promise<LmsQuestionUplo
 
   const buffer = await file.arrayBuffer();
 
-  // Modern .xlsx upload using ExcelJS (supports embedded pasted images!)
+  // Modern .xlsx upload using ExcelJS (supports embedded pasted images) with SheetJS fallback
   if (lowerName.endsWith('.xlsx')) {
-    const workbook = new ExcelJS.Workbook();
-    await workbook.xlsx.load(buffer);
+    try {
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.load(buffer);
 
-    const sheet =
-      workbook.worksheets.find((ws) => !ws.name.toLowerCase().includes('panduan')) ||
-      workbook.worksheets[0];
+      const sheet =
+        workbook.worksheets.find((ws) => !ws.name.toLowerCase().includes('panduan')) ||
+        workbook.worksheets[0];
 
-    if (!sheet) {
-      throw new Error('File Excel (.xlsx) tidak memiliki lembar kerja (sheet).');
-    }
+      if (sheet) {
+        const rowValuesMap = new Map<number, Map<number, string>>();
+        sheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
+          const cols = new Map<number, string>();
+          row.eachCell({ includeEmpty: false }, (cell, colNumber) => {
+            const valText =
+              typeof cell.text === 'string'
+                ? cell.text.trim()
+                : String(cell.value ?? '').trim();
+            if (valText) {
+              cols.set(colNumber, valText);
+            }
+          });
+          if (cols.size > 0) {
+            rowValuesMap.set(rowNumber, cols);
+          }
+        });
 
-    const rowValuesMap = new Map<number, Map<number, string>>();
-    sheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
-      const cols = new Map<number, string>();
-      row.eachCell({ includeEmpty: false }, (cell, colNumber) => {
-        const valText =
-          typeof cell.text === 'string'
-            ? cell.text.trim()
-            : String(cell.value ?? '').trim();
-        if (valText) {
-          cols.set(colNumber, valText);
-        }
-      });
-      if (cols.size > 0) {
-        rowValuesMap.set(rowNumber, cols);
-      }
-    });
+        let headerRowNum = -1;
+        let colMap = new Map<number, UploadColKey>();
+        let imageColNumber = -1;
 
-    let headerRowNum = -1;
-    let colMap = new Map<number, UploadColKey>();
-    let imageColNumber = -1;
-
-    for (let r = 1; r <= Math.min(6, sheet.rowCount || 6); r++) {
-      const rowCells = rowValuesMap.get(r);
-      if (!rowCells) continue;
-      const candidateMap = new Map<number, UploadColKey>();
-      rowCells.forEach((cellVal, colNumber) => {
-        const mapped = mapUploadColumn(normalizeHeader(cellVal));
-        if (mapped && !Array.from(candidateMap.values()).includes(mapped)) {
-          candidateMap.set(colNumber, mapped);
-        }
-      });
-      if (candidateMap.size >= 2 && Array.from(candidateMap.values()).includes('questionText')) {
-        headerRowNum = r;
-        colMap = candidateMap;
-        for (const [colIdx, key] of candidateMap.entries()) {
-          if (key === 'imageUrl') {
-            imageColNumber = colIdx;
+        for (let r = 1; r <= Math.min(6, sheet.rowCount || 6); r++) {
+          const rowCells = rowValuesMap.get(r);
+          if (!rowCells) continue;
+          const candidateMap = new Map<number, UploadColKey>();
+          rowCells.forEach((cellVal, colNumber) => {
+            const mapped = mapUploadColumn(normalizeHeader(cellVal));
+            if (mapped && !Array.from(candidateMap.values()).includes(mapped)) {
+              candidateMap.set(colNumber, mapped);
+            }
+          });
+          if (candidateMap.size >= 2 && Array.from(candidateMap.values()).includes('questionText')) {
+            headerRowNum = r;
+            colMap = candidateMap;
+            for (const [colIdx, key] of candidateMap.entries()) {
+              if (key === 'imageUrl') {
+                imageColNumber = colIdx;
+                break;
+              }
+            }
             break;
           }
         }
-        break;
-      }
-    }
 
-    if (headerRowNum < 0) {
-      throw new Error(
-        'Header kolom tidak dikenali. Gunakan tombol "Download Template Excel" untuk melihat format kolom yang didukung.'
-      );
-    }
+        if (headerRowNum > 0) {
+          const rowEmbeddedImageMap = new Map<number, { value: string; priority: number }>();
+          const embeddedImages = sheet.getImages() || [];
 
-    // Extract pasted/embedded images anchored inside rows below header
-    const rowEmbeddedImageMap = new Map<number, { value: string; priority: number }>();
-    const embeddedImages = sheet.getImages();
+          for (const imgEntry of embeddedImages) {
+            try {
+              const range = imgEntry.range as {
+                tl?: { row?: number; nativeRow?: number; col?: number; nativeCol?: number };
+                br?: { row?: number; nativeRow?: number; col?: number; nativeCol?: number };
+              };
+              const tlRow0 =
+                typeof range?.tl?.row === 'number'
+                  ? range.tl.row
+                  : Number(range?.tl?.nativeRow ?? -1);
+              const brRow0 =
+                typeof range?.br?.row === 'number'
+                  ? range.br.row
+                  : typeof range?.br?.nativeRow === 'number'
+                  ? range.br.nativeRow
+                  : tlRow0;
+              if (tlRow0 < 0) continue;
 
-    for (const imgEntry of embeddedImages) {
-      try {
-        const range = imgEntry.range as {
-          tl?: { row?: number; nativeRow?: number; col?: number; nativeCol?: number };
-          br?: { row?: number; nativeRow?: number; col?: number; nativeCol?: number };
-        };
-        const tlRow0 =
-          typeof range?.tl?.row === 'number'
-            ? range.tl.row
-            : Number(range?.tl?.nativeRow ?? -1);
-        const brRow0 =
-          typeof range?.br?.row === 'number'
-            ? range.br.row
-            : typeof range?.br?.nativeRow === 'number'
-            ? range.br.nativeRow
-            : tlRow0;
-        if (tlRow0 < 0) continue;
+              const centerRow0 = (tlRow0 + brRow0) / 2;
+              const targetRow1Based = Math.floor(centerRow0) + 1;
+              if (targetRow1Based <= headerRowNum) continue;
 
-        const centerRow0 = (tlRow0 + brRow0) / 2;
-        const targetRow1Based = Math.floor(centerRow0) + 1;
-        if (targetRow1Based <= headerRowNum) continue;
+              const tlCol0 =
+                typeof range?.tl?.col === 'number'
+                  ? range.tl.col
+                  : Number(range?.tl?.nativeCol ?? 0);
+              const brCol0 =
+                typeof range?.br?.col === 'number'
+                  ? range.br.col
+                  : typeof range?.br?.nativeCol === 'number'
+                  ? range.br.nativeCol
+                  : tlCol0;
+              const targetCol1Based = Math.floor((tlCol0 + brCol0) / 2) + 1;
 
-        const tlCol0 =
-          typeof range?.tl?.col === 'number'
-            ? range.tl.col
-            : Number(range?.tl?.nativeCol ?? 0);
-        const brCol0 =
-          typeof range?.br?.col === 'number'
-            ? range.br.col
-            : typeof range?.br?.nativeCol === 'number'
-            ? range.br.nativeCol
-            : tlCol0;
-        const targetCol1Based = Math.floor((tlCol0 + brCol0) / 2) + 1;
+              const imgData = workbook.getImage(Number(imgEntry.imageId));
+              if (!imgData || !imgData.buffer) continue;
 
-        const imgData = workbook.getImage(Number(imgEntry.imageId));
-        if (!imgData || !imgData.buffer) continue;
+              const rawBuf = imgData.buffer as Uint8Array | ArrayBuffer;
+              const bytes = rawBuf instanceof Uint8Array ? rawBuf : new Uint8Array(rawBuf);
+              if (bytes.byteLength < 32) continue;
 
-        const rawBuf = imgData.buffer as Uint8Array | ArrayBuffer;
-        const bytes = rawBuf instanceof Uint8Array ? rawBuf : new Uint8Array(rawBuf);
-        if (bytes.byteLength < 32) continue;
+              const matchedPreset = await matchPresetImageByBytes(bytes);
+              const resolvedImgVal =
+                matchedPreset || (await compressExcelImageToDataUrl(bytes, imgData.extension));
 
-        const matchedPreset = await matchPresetImageByBytes(bytes);
-        const resolvedImgVal =
-          matchedPreset || (await compressExcelImageToDataUrl(bytes, imgData.extension));
+              const priority = imageColNumber > 0 && targetCol1Based === imageColNumber ? 2 : 1;
+              const prev = rowEmbeddedImageMap.get(targetRow1Based);
+              if (!prev || priority > prev.priority) {
+                rowEmbeddedImageMap.set(targetRow1Based, { value: resolvedImgVal, priority });
+              }
+            } catch (imgErr) {
+              console.warn('Gambar pada baris Excel dilewati:', imgErr);
+            }
+          }
 
-        const priority = imageColNumber > 0 && targetCol1Based === imageColNumber ? 2 : 1;
-        const prev = rowEmbeddedImageMap.get(targetRow1Based);
-        if (!prev || priority > prev.priority) {
-          rowEmbeddedImageMap.set(targetRow1Based, { value: resolvedImgVal, priority });
-        }
-      } catch (err) {
-        console.warn('Gambar tempel pada baris Excel dilewati:', err);
-      }
-    }
+          const maxCandidateRow = Math.max(
+            sheet.rowCount || 0,
+            ...Array.from(rowValuesMap.keys()),
+            ...Array.from(rowEmbeddedImageMap.keys())
+          );
 
-    const maxCandidateRow = Math.max(
-      sheet.rowCount || 0,
-      ...Array.from(rowValuesMap.keys()),
-      ...Array.from(rowEmbeddedImageMap.keys())
-    );
+          const activeRowNumbers: number[] = [];
+          for (let r = headerRowNum + 1; r <= maxCandidateRow; r++) {
+            const cells = rowValuesMap.get(r);
+            const hasText = Boolean(cells && cells.size > 0);
+            const hasImg = rowEmbeddedImageMap.has(r);
+            if (hasText || hasImg) {
+              activeRowNumbers.push(r);
+            }
+          }
 
-    const activeRowNumbers: number[] = [];
-    for (let r = headerRowNum + 1; r <= maxCandidateRow; r++) {
-      const cells = rowValuesMap.get(r);
-      const hasText = Boolean(cells && cells.size > 0);
-      const hasImg = rowEmbeddedImageMap.has(r);
-      if (hasText || hasImg) {
-        activeRowNumbers.push(r);
-      }
-    }
+          if (activeRowNumbers.length > 0) {
+            const limitedRowNums = activeRowNumbers.slice(0, MAX_LMS_QUESTIONS);
+            const rows: ParsedUploadedQuestionRow[] = [];
+            const validQuestions: Array<Omit<LmsQuestion, 'id'>> = [];
 
-    if (activeRowNumbers.length === 0) {
-      throw new Error('Tidak ditemukan baris soal di bawah baris header.');
-    }
+            for (const rowNum of limitedRowNums) {
+              const rowCells = rowValuesMap.get(rowNum) || new Map<number, string>();
+              const getCol = (key: UploadColKey): string => {
+                for (const [colIdx, mappedKey] of colMap.entries()) {
+                  if (mappedKey === key) {
+                    return rowCells.get(colIdx) || '';
+                  }
+                }
+                return '';
+              };
 
-    const limitedRowNums = activeRowNumbers.slice(0, MAX_LMS_QUESTIONS);
-    const rows: ParsedUploadedQuestionRow[] = [];
-    const validQuestions: Array<Omit<LmsQuestion, 'id'>> = [];
+              const rawType = getCol('questionType');
+              const qText = getCol('questionText');
+              const embeddedImg = rowEmbeddedImageMap.get(rowNum)?.value || '';
+              const textImgUrl = getCol('imageUrl');
+              const imgUrl = embeddedImg || textImgUrl;
 
-    for (const rowNum of limitedRowNums) {
-      const rowCells = rowValuesMap.get(rowNum) || new Map<number, string>();
-      const getCol = (key: UploadColKey): string => {
-        for (const [colIdx, mappedKey] of colMap.entries()) {
-          if (mappedKey === key) {
-            return rowCells.get(colIdx) || '';
+              const optionsRaw = [
+                getCol('optA'),
+                getCol('optB'),
+                getCol('optC'),
+                getCol('optD'),
+                getCol('optE'),
+                getCol('optF'),
+              ];
+              const answerKeyRaw = getCol('answerKey');
+              const matchingRaw = getCol('matchingPairs');
+              const pointsRaw = getCol('points');
+
+              const rowRes = validateStructuredQuestion(
+                rowNum,
+                rawType,
+                qText,
+                imgUrl,
+                optionsRaw,
+                answerKeyRaw,
+                matchingRaw,
+                pointsRaw
+              );
+              rows.push(rowRes);
+              if (rowRes.isValid && rowRes.question) {
+                validQuestions.push(rowRes.question);
+                typeCounts[rowRes.questionType] += 1;
+              }
+            }
+
+            if (validQuestions.length > 0 || rows.length > 0) {
+              return {
+                fileName: file.name,
+                rows,
+                validQuestions,
+                invalidCount: rows.filter((r) => !r.isValid).length,
+                typeCounts,
+                truncatedWarning:
+                  activeRowNumbers.length > MAX_LMS_QUESTIONS
+                    ? `File memiliki ${activeRowNumbers.length} baris soal; hanya ${MAX_LMS_QUESTIONS} soal pertama yang diproses.`
+                    : undefined,
+              };
+            }
           }
         }
-        return '';
-      };
-
-      const rawType = getCol('questionType');
-      const qText = getCol('questionText');
-      const embeddedImg = rowEmbeddedImageMap.get(rowNum)?.value || '';
-      const textImgUrl = getCol('imageUrl');
-      const imgUrl = embeddedImg || textImgUrl;
-
-      const optionsRaw = [
-        getCol('optA'),
-        getCol('optB'),
-        getCol('optC'),
-        getCol('optD'),
-        getCol('optE'),
-        getCol('optF'),
-      ];
-      const answerKeyRaw = getCol('answerKey');
-      const matchingRaw = getCol('matchingPairs');
-      const pointsRaw = getCol('points');
-
-      const rowRes = validateStructuredQuestion(
-        rowNum,
-        rawType,
-        qText,
-        imgUrl,
-        optionsRaw,
-        answerKeyRaw,
-        matchingRaw,
-        pointsRaw
-      );
-      rows.push(rowRes);
-      if (rowRes.isValid && rowRes.question) {
-        validQuestions.push(rowRes.question);
-        typeCounts[rowRes.questionType] += 1;
       }
+    } catch (excelJsErr) {
+      console.warn('ExcelJS load/parse fallback to SheetJS triggered:', excelJsErr);
     }
-
-    return {
-      fileName: file.name,
-      rows,
-      validQuestions,
-      invalidCount: rows.filter((r) => !r.isValid).length,
-      typeCounts,
-      truncatedWarning:
-        activeRowNumbers.length > MAX_LMS_QUESTIONS
-          ? `File memiliki ${activeRowNumbers.length} baris soal; hanya ${MAX_LMS_QUESTIONS} soal pertama yang diproses.`
-          : undefined,
-    };
   }
 
   // Legacy Excel (.xls) or CSV fallback via SheetJS

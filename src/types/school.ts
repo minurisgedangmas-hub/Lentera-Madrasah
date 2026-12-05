@@ -584,6 +584,30 @@ export interface TeachingJournalRecord {
   teacherUid: string;
   teacherName: string;
   teacherUids?: string[];
+  scheduleId?: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export type ScheduleDay = 'Senin' | 'Selasa' | 'Rabu' | 'Kamis' | 'Jumat' | 'Sabtu';
+
+export interface ClassScheduleRecord {
+  id: string;
+  classId: string;
+  className: string;
+  dayOfWeek: ScheduleDay;
+  lessonHours: string;
+  startTime: string; // HH:MM
+  endTime: string; // HH:MM
+  subject: string;
+  teacherUid: string;
+  teacherName: string;
+  teacherUids?: string[];
+  room: string;
+  academicYear: string;
+  semester: SemesterType;
+  isActive: boolean;
+  createdBy: string;
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }
@@ -597,6 +621,21 @@ export interface LmsMediaRecord {
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }
+
+export interface ManagedCredentialRecord {
+  id: string;
+  uid: string;
+  identifier: string;
+  authEmail: string;
+  role: 'guru' | 'siswa';
+  fullName: string;
+  currentPassword: string;
+  classId?: string;
+  className?: string;
+  updatedBy?: string;
+  updatedAt: Timestamp;
+}
+
 
 
 
