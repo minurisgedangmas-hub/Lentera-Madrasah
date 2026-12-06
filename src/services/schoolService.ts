@@ -3654,7 +3654,7 @@ class PasswordApiError extends Error {
 
 function shouldFallbackToClientProvisioning(err: unknown): boolean {
   if (err instanceof PasswordApiError) {
-    return err.status === 403 || err.status === 404 || err.status >= 500 || err.status === 0;
+    return err.status === 403 || err.status === 404 || err.status === 405 || err.status >= 500 || err.status === 0;
   }
   return true;
 }
