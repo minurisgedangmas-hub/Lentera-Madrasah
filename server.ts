@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express, { type Request, type Response } from 'express';
@@ -150,7 +151,11 @@ function formatBackendError(err: unknown): { status: number; message: string } {
         'Penyedia login Email/Password belum diaktifkan di Firebase Console → Authentication → Sign-in method.',
     };
   }
-  return { status: 500, message: msg };
+  console.error('Unexpected backend error:', err);
+  return {
+    status: 500,
+    message: 'Terjadi kesalahan internal pada server. Silakan coba beberapa saat lagi.',
+  };
 }
 
 async function authenticateCaller(req: Request): Promise<CallerContext> {
@@ -184,8 +189,9 @@ async function authenticateCaller(req: Request): Promise<CallerContext> {
     isBootstrapAdmin || adminSnap.exists || (userData && userData.role === 'admin');
   const isGuru =
     !isAdmin &&
-    ((userData && userData.role === 'guru') ||
-      /^[a-z0-9_-]{4,30}@guru\.lenteramadrasah\.id$/.test(email));
+    (userSnap.exists
+      ? userData?.role === 'guru'
+      : /^[a-z0-9_-]{4,30}@guru\.lenteramadrasah\.id$/.test(email));
 
   if (!isAdmin && !isGuru) {
     throw new HttpError(403, 'Hanya Admin Madrasah atau Guru yang berwenang mengelola password akun.');
@@ -1106,6 +1112,58 @@ async function clearSingleStudentAuthAndLinks(input: {
 
 function createApp() {
   const app = express();
+  app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()');
+    next();
+  });
+
+  const apiRateBuckets = new Map<string, { count: number; resetAt: number }>();
+  const API_RATE_WINDOW_MS = 60_000;
+  const API_RATE_MAX_REQUESTS = 90;
+
+  app.use('/api', (req, res, next) => {
+    const now = Date.now();
+    const forwardedFor = req.headers['x-forwarded-for'];
+    const rawIp = Array.isArray(forwardedFor)
+      ? forwardedFor[0]
+      : typeof forwardedFor === 'string'
+      ? forwardedFor.split(',')[0]
+      : req.socket.remoteAddress || 'unknown';
+    const authKey =
+      typeof req.headers.authorization === 'string' && req.headers.authorization.length >= 16
+        ? req.headers.authorization.slice(-16)
+        : 'anon';
+    const key = `${rawIp.trim()}:${authKey}`;
+
+    if (apiRateBuckets.size > 2000) {
+      for (const [k, v] of apiRateBuckets) {
+        if (v.resetAt <= now) apiRateBuckets.delete(k);
+      }
+    }
+
+    const current = apiRateBuckets.get(key);
+    if (!current || current.resetAt <= now) {
+      apiRateBuckets.set(key, { count: 1, resetAt: now + API_RATE_WINDOW_MS });
+      next();
+      return;
+    }
+
+    if (current.count >= API_RATE_MAX_REQUESTS) {
+      const retrySec = Math.max(1, Math.ceil((current.resetAt - now) / 1000));
+      res.setHeader('Retry-After', String(retrySec));
+      res.status(429).json({
+        error: `Terlalu banyak permintaan ke server. Silakan tunggu ${retrySec} detik lalu coba lagi.`,
+      });
+      return;
+    }
+
+    current.count += 1;
+    next();
+  });
+
   app.use(express.json({ limit: '1mb' }));
 
   app.post('/api/passwords/reset', async (req: Request, res: Response) => {
@@ -1484,6 +1542,7 @@ function createApp() {
 
 async function startServer() {
   const app = createApp();
+  const httpServer = http.createServer(app);
   const port = Number(process.env.PORT) || 3000;
   const distDir = path.resolve(__dirname, 'dist');
   const distIndex = path.join(distDir, 'index.html');
@@ -1495,15 +1554,42 @@ async function startServer() {
       res.sendFile(distIndex);
     });
   } else {
+    const hmrDisabled = process.env.DISABLE_HMR === 'true';
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      plugins: hmrDisabled
+        ? [
+            {
+              name: 'disable-vite-client-ws-when-hmr-off',
+              transform(code: string, id: string) {
+                if (id.endsWith('/dist/client/client.mjs')) {
+                  return code
+                    .replace(
+                      'createConnection: () => new WebSocket(`${socketProtocol}://${socketHost}?token=${wsToken}`, "vite-hmr"),',
+                      'createConnection: () => ({ readyState: 1, OPEN: 1, addEventListener() {}, send() {}, close() {} }),'
+                    )
+                    .replace(
+                      'createConnection: () => new WebSocket(`${socketProtocol}://${directSocketHost}?token=${wsToken}`, "vite-hmr"),',
+                      'createConnection: () => ({ readyState: 1, OPEN: 1, addEventListener() {}, send() {}, close() {} }),'
+                    )
+                    .replace(
+                      'pingInterval: hmrTimeout',
+                      'pingInterval: 2147483647'
+                    );
+                }
+              },
+            },
+          ]
+        : [],
+      server: hmrDisabled
+        ? { middlewareMode: true, hmr: false, ws: false }
+        : { middlewareMode: true, ws: { server: httpServer } },
       appType: 'spa',
     });
     app.use(vite.middlewares);
   }
 
-  app.listen(port, '0.0.0.0', () => {
+  httpServer.listen(port, '0.0.0.0', () => {
     console.log(`Server listening on http://0.0.0.0:${port}`);
   });
 }

@@ -308,10 +308,11 @@ service cloud.firestore {
 
     function isValidAttendancePermitRequest(data) {
       return data.keys().hasAll(['id', 'studentId', 'studentName', 'classId', 'className', 'parentUid', 'parentName', 'date', 'status', 'reason', 'approvalStatus', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'studentId', 'studentName', 'classId', 'className', 'parentUid', 'parentName', 'date', 'status', 'reason', 'approvalStatus', 'reviewedByUid', 'reviewedByName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'studentId', 'studentName', 'studentUid', 'classId', 'className', 'parentUid', 'parentName', 'date', 'status', 'reason', 'approvalStatus', 'reviewedByUid', 'reviewedByName', 'createdAt', 'updatedAt']) &&
         isValidId(data.id) &&
         isValidId(data.studentId) &&
         isBoundedString(data.studentName, 2, 100) &&
+        (!('studentUid' in data) || isBoundedString(data.studentUid, 0, 128)) &&
         isValidId(data.classId) &&
         isBoundedString(data.className, 1, 60) &&
         isValidId(data.parentUid) &&
@@ -372,7 +373,7 @@ service cloud.firestore {
         isBoundedString(data.studentName, 0, 100) &&
         isBoundedString(data.relatedId, 1, 128) &&
         data.isRead is bool &&
-        isBoundedStringList(data.readByUids, 100) &&
+        isBoundedStringList(data.readByUids, 1000) &&
         isValidId(data.senderUid) &&
         isBoundedString(data.senderName, 1, 100) &&
         data.createdAt is timestamp &&
@@ -748,6 +749,24 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidMadrasahRegistration(data) {
+      return data.keys().hasAll(['id', 'npsn', 'nsm', 'namaMadrasah', 'namaYayasan', 'alamat', 'namaKepalaMadrasah', 'adminEmail', 'adminName', 'status', 'adminUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'npsn', 'nsm', 'namaMadrasah', 'namaYayasan', 'alamat', 'namaKepalaMadrasah', 'adminEmail', 'adminName', 'status', 'adminUid', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isBoundedString(data.npsn, 0, 20) &&
+        isBoundedString(data.nsm, 0, 30) &&
+        isBoundedString(data.namaMadrasah, 2, 140) &&
+        isBoundedString(data.namaYayasan, 0, 140) &&
+        isBoundedString(data.alamat, 0, 300) &&
+        isBoundedString(data.namaKepalaMadrasah, 0, 120) &&
+        isBoundedString(data.adminEmail, 3, 160) &&
+        isBoundedString(data.adminName, 1, 100) &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        isValidId(data.adminUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // =========================================================================
     // Collection Rules
     // =========================================================================
@@ -776,8 +795,8 @@ service cloud.firestore {
     }
 
     match /teachers/{teacherId} {
-      allow get: if isValidId(teacherId) && isSignedIn();
-      allow list: if isSignedIn();
+      allow get: if isValidId(teacherId) && isSignedIn() && (isAdmin() || (resource != null && ('teacherUid' in existing()) && existing().teacherUid == request.auth.uid));
+      allow list: if isSignedIn() && (isAdmin() || resource.data.teacherUid == request.auth.uid);
       allow create: if isValidId(teacherId) &&
         isAdmin() &&
         isValidTeacher(incoming()) &&
@@ -996,8 +1015,8 @@ service cloud.firestore {
     }
 
     match /studentMutations/{mutationId} {
-      allow get: if isValidId(mutationId) && isSignedIn();
-      allow list: if isSignedIn();
+      allow get: if isValidId(mutationId) && isAdmin();
+      allow list: if isAdmin();
       allow create: if isValidId(mutationId) &&
         isAdmin() &&
         isValidStudentMutation(incoming()) &&
@@ -1097,7 +1116,7 @@ service cloud.firestore {
         existing().isPublished == true ||
         (isSignedIn() && isAdmin())
       );
-      allow list: if isSignedIn();
+      allow list: if isAdmin() || resource.data.isPublished == true;
       allow create: if isValidId(announcementId) &&
         isAdmin() &&
         isValidAnnouncement(incoming()) &&
@@ -1168,8 +1187,8 @@ service cloud.firestore {
     }
 
     match /financeTransactions/{transactionId} {
-      allow get: if isValidId(transactionId) && isSignedIn();
-      allow list: if isSignedIn();
+      allow get: if isValidId(transactionId) && isAdmin();
+      allow list: if isAdmin();
       allow create: if isValidId(transactionId) &&
         isAdmin() &&
         isValidFinanceTransaction(incoming()) &&
@@ -1305,22 +1324,25 @@ service cloud.firestore {
     }
 
     match /madrasahRegistrations/{regId} {
-      allow get: if isValidId(regId) && isSignedIn() && (isAdmin() || (('adminUid' in existing()) && existing().adminUid == request.auth.uid));
+      allow get: if isValidId(regId) && isSignedIn() && (isAdmin() || (resource != null && ('adminUid' in existing()) && existing().adminUid == request.auth.uid));
       allow list: if isAdmin();
       allow create: if isValidId(regId) &&
+        isSignedIn() &&
+        isValidMadrasahRegistration(incoming()) &&
         incoming().id == regId &&
+        incoming().adminUid == request.auth.uid &&
         incoming().status == 'pending' &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time &&
-        isBoundedString(incoming().namaMadrasah, 2, 140) &&
-        isBoundedString(incoming().adminEmail, 3, 160) &&
-        (!('adminUid' in incoming()) || incoming().adminUid == '' || (isSignedIn() && incoming().adminUid == request.auth.uid));
+        incoming().updatedAt == request.time;
       allow update: if isValidId(regId) &&
         isAdmin() &&
-        (!('id' in existing()) || incoming().id == existing().id) &&
-        (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
+        isValidMadrasahRegistration(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().adminUid == existing().adminUid &&
         incoming().updatedAt == request.time &&
-        incoming().status in ['pending', 'approved', 'rejected'];
+        incoming().status in ['pending', 'approved', 'rejected'] &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
       allow delete: if isValidId(regId) && isAdmin();
     }
 
@@ -1450,7 +1472,10 @@ service cloud.firestore {
         isAdmin() ||
         (isTeacher() && (existing().teacherUid == request.auth.uid || (('teacherUids' in existing()) && (request.auth.uid in existing().teacherUids))))
       );
-      allow list: if isSignedIn();
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        (isTeacher() && (resource.data.teacherUid == request.auth.uid || (('teacherUids' in resource.data) && (request.auth.uid in resource.data.teacherUids))))
+      );
       allow create: if isValidId(journalId) &&
         isVerifiedOrNikTeacher() &&
         isValidTeachingJournal(incoming()) &&
@@ -1572,11 +1597,13 @@ service cloud.firestore {
       allow get: if isValidId(permitId) && isSignedIn() && (
         isAdmin() ||
         existing().parentUid == request.auth.uid ||
+        (('studentUid' in existing()) && existing().studentUid == request.auth.uid) ||
         (isTeacher() && isAssignedToClass(existing().classId))
       );
       allow list: if isSignedIn() && (
         isAdmin() ||
         resource.data.parentUid == request.auth.uid ||
+        (('studentUid' in resource.data) && resource.data.studentUid == request.auth.uid) ||
         resource.data.reviewedByUid == request.auth.uid ||
         isTeacher()
       );
@@ -1584,7 +1611,10 @@ service cloud.firestore {
         isSignedIn() &&
         isValidAttendancePermitRequest(incoming()) &&
         incoming().id == permitId &&
-        incoming().parentUid == request.auth.uid &&
+        (
+          incoming().parentUid == request.auth.uid ||
+          (('studentUid' in incoming()) && incoming().studentUid == request.auth.uid)
+        ) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
         exists(/databases/$(database)/documents/students/$(incoming().studentId));
@@ -1594,11 +1624,12 @@ service cloud.firestore {
         incoming().id == existing().id &&
         incoming().studentId == existing().studentId &&
         incoming().parentUid == existing().parentUid &&
+        (!('studentUid' in existing()) || incoming().studentUid == existing().studentUid) &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
           (
-            existing().parentUid == request.auth.uid &&
+            (existing().parentUid == request.auth.uid || (('studentUid' in existing()) && existing().studentUid == request.auth.uid)) &&
             existing().approvalStatus == 'Menunggu' &&
             incoming().approvalStatus == 'Menunggu' &&
             incoming().diff(existing()).affectedKeys().hasOnly(['date', 'status', 'reason', 'updatedAt'])
@@ -1608,12 +1639,34 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['approvalStatus', 'reviewedByUid', 'reviewedByName', 'updatedAt'])
           )
         );
-      allow delete: if isValidId(permitId) && (isAdmin() || existing().parentUid == request.auth.uid);
+      allow delete: if isValidId(permitId) && (
+        isAdmin() ||
+        existing().parentUid == request.auth.uid ||
+        (('studentUid' in existing()) && existing().studentUid == request.auth.uid)
+      );
     }
 
     match /classChatMessages/{msgId} {
-      allow get: if isValidId(msgId) && isSignedIn();
-      allow list: if isSignedIn();
+      allow get: if isValidId(msgId) && isSignedIn() && (
+        isAdmin() ||
+        existing().senderUid == request.auth.uid ||
+        (isTeacher() && isAssignedToClass(existing().classId)) ||
+        (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.classIds is list &&
+          existing().classId in get(/databases/$(database)/documents/users/$(request.auth.uid)).data.classIds
+        )
+      );
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        isTeacher() ||
+        resource.data.senderUid == request.auth.uid ||
+        (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.classIds is list &&
+          resource.data.classId in get(/databases/$(database)/documents/users/$(request.auth.uid)).data.classIds
+        )
+      );
       allow create: if isValidId(msgId) &&
         isSignedIn() &&
         isValidClassChatMessage(incoming()) &&
@@ -1621,9 +1674,22 @@ service cloud.firestore {
         incoming().senderUid == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        exists(/databases/$(database)/documents/classes/$(incoming().classId));
+        exists(/databases/$(database)/documents/classes/$(incoming().classId)) &&
+        (
+          isAdmin() ||
+          (isTeacher() && isAssignedToClass(incoming().classId)) ||
+          (
+            exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.classIds is list &&
+            incoming().classId in get(/databases/$(database)/documents/users/$(request.auth.uid)).data.classIds
+          )
+        );
       allow update: if false;
-      allow delete: if isValidId(msgId) && (isAdmin() || existing().senderUid == request.auth.uid);
+      allow delete: if isValidId(msgId) && isSignedIn() && (
+        isAdmin() ||
+        existing().senderUid == request.auth.uid ||
+        (isTeacher() && isAssignedToClass(existing().classId))
+      );
     }
 
     match /systemMigrations/{migrationId} {

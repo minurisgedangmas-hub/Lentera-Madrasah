@@ -539,6 +539,10 @@
           "minLength": 1,
           "maxLength": 100
         },
+        "studentUid": {
+          "type": "string",
+          "maxLength": 128
+        },
         "date": {
           "type": "string",
           "minLength": 10,
