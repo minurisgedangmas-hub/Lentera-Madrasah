@@ -510,8 +510,17 @@ export async function parseStudentExcelFile(
   file: File,
   classes: SchoolClass[]
 ): Promise<StudentExcelParseResult> {
+  if (file.size > 5 * 1024 * 1024) {
+    return {
+      sheetName: '',
+      rows: [],
+      validCount: 0,
+      invalidCount: 0,
+      missingColumns: ['Ukuran file Excel melebihi batas maksimal 5 MB.'],
+    };
+  }
   const buffer = await file.arrayBuffer();
-  const wb = XLSX.read(buffer, { type: 'array', cellDates: false });
+  const wb = XLSX.read(buffer, { type: 'array', cellDates: false, cellFormula: false, cellHTML: false });
   const targetSheetName =
     wb.SheetNames.find((name) => name.toLowerCase().includes('siswa')) || wb.SheetNames[0];
 

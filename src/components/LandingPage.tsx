@@ -33,6 +33,7 @@ import {
 import {
   normalizeWhatsAppUrl,
   resolveMadrasahLogoCandidates,
+  sanitizeExternalHttpUrl,
 } from '../lib/validation';
 import { AnnouncementsView } from './AnnouncementsView';
 import { MadrasahLogo } from './MadrasahEmblem';
@@ -198,10 +199,12 @@ export function LandingPage() {
     madrasahIdentity?.heroPhotoCaption?.trim() || 'Madrasah Ibtidaiyah Unggulan';
   const telHref = `tel:${kontakPhone.replace(/[^0-9+]/g, '')}`;
 
-  const youtubeUrl = madrasahIdentity?.youtubeUrl?.trim() || '';
-  const instagramUrl = madrasahIdentity?.instagramUrl?.trim() || '';
+  const youtubeUrl = sanitizeExternalHttpUrl(madrasahIdentity?.youtubeUrl);
+  const instagramUrl = sanitizeExternalHttpUrl(madrasahIdentity?.instagramUrl);
   const whatsappHref =
-    madrasahIdentity?.whatsappUrl?.trim() || normalizeWhatsAppUrl(kontakPhone);
+    sanitizeExternalHttpUrl(madrasahIdentity?.whatsappUrl) || normalizeWhatsAppUrl(kontakPhone);
+  const spmbHref = sanitizeExternalHttpUrl(madrasahIdentity?.spmbUrl);
+  const googleMapsHref = sanitizeExternalHttpUrl(madrasahIdentity?.googleMapsUrl);
 
   const scheduledAnnouncements = useMemo(
     () => announcements.filter((a) => Boolean(a.eventDate)),
@@ -1081,9 +1084,9 @@ export function LandingPage() {
               </div>
 
               <div className="flex flex-wrap items-center gap-3">
-                {madrasahIdentity?.spmbUrl && (
+                {spmbHref && (
                   <a
-                    href={madrasahIdentity.spmbUrl}
+                    href={spmbHref}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#064E3B] text-[#FAF8F2] text-xs sm:text-sm font-semibold hover:bg-[#04392B] transition-colors"
@@ -1171,9 +1174,9 @@ export function LandingPage() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5">
-                {madrasahIdentity?.googleMapsUrl && (
+                {googleMapsHref && (
                   <a
-                    href={madrasahIdentity.googleMapsUrl}
+                    href={googleMapsHref}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#064E3B] text-[#FAF8F2] text-xs font-semibold hover:bg-[#04392B] transition-colors"
@@ -1330,10 +1333,10 @@ export function LandingPage() {
                 </a>
               </li>
             </ul>
-            {madrasahIdentity?.googleMapsUrl && (
+            {googleMapsHref && (
               <div className="mt-3">
                 <a
-                  href={madrasahIdentity.googleMapsUrl}
+                  href={googleMapsHref}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 text-xs text-[#F3D88B] hover:underline"

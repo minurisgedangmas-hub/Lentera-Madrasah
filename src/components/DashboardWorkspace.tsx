@@ -37,7 +37,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import { extractNikFromAuthEmail, extractNisnFromAuthEmail } from '../lib/validation';
+import { extractNikFromAuthEmail, extractNisnFromAuthEmail, todayIsoDate } from '../lib/validation';
 import { useSchoolData } from '../hooks/useSchoolData';
 import {
   clearLegacyStudentPasswordsOnce,
@@ -46,13 +46,12 @@ import {
 import {
   ClassScheduleRecord,
   FinanceTransactionRecord,
-  GradeLevel,
   MadrasahIdentity,
   OutgoingMailRecord,
   PortalPreviewMode,
   TeacherRecord,
 } from '../types/school';
-import { normalizeClassKey } from '../utils/studentExcel';
+import { detectIndonesiaHoliday } from '../utils/indonesiaHolidays';
 import {
   AdministrationMailView,
   AdministrasiSubmenu,
@@ -105,6 +104,8 @@ type NavTab =
   | 'backup_restore'
   | 'admin'
   | 'reset_password'
+  | 'change_own_password'
+  | 'perizinan'
   | 'ruang_guru'
   | 'ruang_guru_chat';
 
@@ -202,7 +203,6 @@ export function DashboardWorkspace() {
     madrasahRegistrations,
     lmsExams,
     lmsSubmissions,
-    attendanceReportLinks,
     grades,
     studentViolations,
     teachingJournals,
@@ -212,10 +212,26 @@ export function DashboardWorkspace() {
     dismissToast,
   } = useSchoolData();
 
+  const [chatInitialSubtab, setChatInitialSubtab] = useState<'chat' | 'permits'>(() => {
+    if (typeof window !== 'undefined') {
+      const subParam = new URLSearchParams(window.location.search).get('sub');
+      if (subParam === 'permits') return 'permits';
+    }
+    return 'chat';
+  });
+
   const [activeTab, setActiveTab] = useState<NavTab>(() => {
     if (typeof window !== 'undefined') {
       const tabParam = new URLSearchParams(window.location.search).get('tab');
       if (tabParam === 'notifikasi') return 'notifikasi';
+      if (tabParam === 'absensi') return 'absensi_pantau';
+      if (tabParam === 'pengumuman') return 'pengumuman';
+      if (tabParam === 'perizinan') return 'perizinan';
+      if (tabParam === 'ruang_guru_chat') {
+        return profile?.role === 'siswa' || profile?.role === 'orangtua'
+          ? 'perizinan'
+          : 'ruang_guru_chat';
+      }
     }
     return 'overview';
   });
@@ -243,24 +259,73 @@ export function DashboardWorkspace() {
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
+    const isParentOrStudentRole = effectiveRole === 'siswa' || effectiveRole === 'orangtua';
+    const applyRouteFromSearch = (searchParams: URLSearchParams) => {
+      const tab = searchParams.get('tab');
+      const sub = searchParams.get('sub');
+      if (sub === 'permits' || sub === 'chat') {
+        setChatInitialSubtab(sub);
+      }
+      if (tab === 'notifikasi') {
+        setActiveTab('notifikasi');
+        return true;
+      }
+      if (tab === 'absensi') {
+        setActiveTab('absensi_pantau');
+        return true;
+      }
+      if (tab === 'pengumuman') {
+        setActiveTab('pengumuman');
+        return true;
+      }
+      if (tab === 'perizinan') {
+        setActiveTab(isParentOrStudentRole ? 'perizinan' : 'ruang_guru_chat');
+        if (!isParentOrStudentRole) {
+          setChatInitialSubtab('permits');
+          setRuangGuruMenuOpen(true);
+        }
+        return true;
+      }
+      if (tab === 'ruang_guru_chat') {
+        if (isParentOrStudentRole) {
+          setActiveTab('perizinan');
+        } else {
+          setActiveTab('ruang_guru_chat');
+          setRuangGuruMenuOpen(true);
+        }
+        return true;
+      }
+      return false;
+    };
+
     const url = new URL(window.location.href);
-    if (url.searchParams.get('tab') === 'notifikasi') {
-      setActiveTab('notifikasi');
+    if (applyRouteFromSearch(url.searchParams)) {
       url.searchParams.delete('tab');
+      url.searchParams.delete('sub');
       window.history.replaceState({}, '', url.toString());
     }
 
     if (!('serviceWorker' in navigator)) return;
     const handleSwMessage = (event: MessageEvent) => {
-      if (event.data && event.data.type === 'OPEN_NOTIFICATIONS') {
+      if (!event.data) return;
+      if (event.data.type === 'OPEN_NOTIFICATIONS') {
         setActiveTab('notifikasi');
+      } else if (event.data.type === 'OPEN_TAB') {
+        try {
+          const targetUrl = new URL(String(event.data.url || '/'), window.location.origin);
+          if (!applyRouteFromSearch(targetUrl.searchParams)) {
+            setActiveTab('notifikasi');
+          }
+        } catch {
+          setActiveTab('notifikasi');
+        }
       }
     };
     navigator.serviceWorker.addEventListener('message', handleSwMessage);
     return () => {
       navigator.serviceWorker.removeEventListener('message', handleSwMessage);
     };
-  }, []);
+  }, [effectiveRole]);
 
   const [guruSubmenu, setGuruSubmenu] = useState<GuruSubmenu>('direktori');
   const [siswaSubmenu, setSiswaSubmenu] = useState<SiswaSubmenu>('daftar');
@@ -460,33 +525,6 @@ export function DashboardWorkspace() {
     [lmsSubmissions, assignedClassIdsSet, scopedStudentIdSet, scopedExamIdSet]
   );
 
-  const scopedAttendanceReportLinks = useMemo(() => {
-    if (!assignedClassIdsSet || !profile) return attendanceReportLinks;
-    const gradeToAttLevel: Partial<Record<GradeLevel, string>> = {
-      I: 'Kelas 1',
-      II: 'Kelas 2',
-      III: 'Kelas 3',
-      IV: 'Kelas 4',
-      V: 'Kelas 5',
-      VI: 'Kelas 6',
-    };
-    return attendanceReportLinks.filter((link) => {
-      if ((link.teacherUids || []).includes(profile.uid)) return true;
-      return scopedClasses.some((cls) => {
-        const expectedLevel = gradeToAttLevel[cls.gradeLevel];
-        if (expectedLevel && link.classLevel !== expectedLevel) return false;
-        const clsNorm = normalizeClassKey(cls.name);
-        const rombelNorm = normalizeClassKey(link.rombel);
-        const combinedNorm = normalizeClassKey(`${cls.gradeLevel} ${link.rombel}`);
-        return (
-          Boolean(clsNorm && rombelNorm && clsNorm === rombelNorm) ||
-          Boolean(clsNorm && combinedNorm && clsNorm === combinedNorm) ||
-          link.rombel.trim().toLowerCase() === cls.name.trim().toLowerCase()
-        );
-      });
-    });
-  }, [assignedClassIdsSet, profile, attendanceReportLinks, scopedClasses]);
-
   const pendingApprovalsCount = useMemo(() => {
     if (!isAdminAccount) return 0;
     const pendingUsers = allUsers.filter((u) => u.role === 'pending').length;
@@ -512,7 +550,7 @@ export function DashboardWorkspace() {
       },
       {
         id: 'absensi_pantau',
-        label: 'Absensi Harian & Pantau',
+        label: 'Absensi Harian Siswa',
         icon: CalendarCheck,
         iconIdleClass: 'bg-teal-500/20 text-teal-300',
       },
@@ -599,10 +637,17 @@ export function DashboardWorkspace() {
         },
         {
           id: 'absensi_pantau',
-          label: 'Pantau Absensi Bulanan',
+          label: 'Absensi & Rekap Kehadiran',
           section: 'utama',
           icon: CalendarCheck,
           iconIdleClass: 'bg-teal-500/20 text-teal-300',
+        },
+        {
+          id: 'perizinan' as NavTab,
+          label: 'Pengajuan Izin / Sakit',
+          section: 'utama',
+          icon: FileText,
+          iconIdleClass: 'bg-cyan-500/20 text-cyan-300',
         },
         {
           id: 'buku_nilai',
@@ -652,7 +697,7 @@ export function DashboardWorkspace() {
             ]
           : []),
         {
-          id: 'reset_password' as NavTab,
+          id: 'change_own_password' as NavTab,
           label: 'Ganti Password Akun',
           section: 'utama' as NavSectionId,
           icon: KeyRound,
@@ -696,6 +741,13 @@ export function DashboardWorkspace() {
               },
             ]
           : []),
+        {
+          id: 'change_own_password' as NavTab,
+          label: 'Ganti Password Akun',
+          section: 'utama' as NavSectionId,
+          icon: KeyRound,
+          iconIdleClass: 'bg-emerald-500/20 text-emerald-300',
+        },
       ];
     }
 
@@ -1499,6 +1551,7 @@ export function DashboardWorkspace() {
               {(activeTab === 'overview' ||
                 activeTab === 'jadwal_pelajaran' ||
                 activeTab === 'absensi_pantau' ||
+                activeTab === 'perizinan' ||
                 activeTab === 'buku_nilai' ||
                 activeTab === 'kedisiplinan') &&
                 (effectiveRole === 'siswa' || effectiveRole === 'orangtua') && (
@@ -1509,15 +1562,15 @@ export function DashboardWorkspace() {
                     announcements={announcements}
                     grades={grades}
                     studentViolations={studentViolations}
-                    attendanceReportLinks={attendanceReportLinks}
                     classes={classes}
                     classSchedules={classSchedules}
-                    fallbackAbsensiReportUrl={madrasahIdentity?.absensiReportUrl}
                     initialTab={
                       activeTab === 'jadwal_pelajaran'
                         ? 'schedule'
                         : activeTab === 'absensi_pantau'
                         ? 'attendance_monitor'
+                        : activeTab === 'perizinan'
+                        ? 'permits'
                         : activeTab === 'buku_nilai'
                         ? 'grades'
                         : activeTab === 'kedisiplinan'
@@ -1535,7 +1588,7 @@ export function DashboardWorkspace() {
                   teachers={teachers}
                   financeTransactions={financeTransactions}
                   outgoingMails={outgoingMails}
-                  attendanceReportLinksCount={scopedAttendanceReportLinks.length}
+                  todayAttendanceCount={scopedAttendance.filter((a) => a.date === todayIsoDate()).length}
                   lmsExamsCount={scopedLmsExams.length}
                   announcements={announcements}
                   isAdmin={isAdminView}
@@ -1603,12 +1656,8 @@ export function DashboardWorkspace() {
                   classes={scopedClasses}
                   students={scopedStudents}
                   attendance={scopedAttendance}
-                  links={scopedAttendanceReportLinks}
-                  fallbackAbsensiReportUrl={madrasahIdentity?.absensiReportUrl}
                   madrasahName={madrasahIdentity?.namaMadrasah}
                   canEdit={canTeach}
-                  isAdmin={isAdminView}
-                  isScopedTeacherAccount={isScopedTeacherAccount}
                   classTeacherUidsMap={classTeacherUidsMap}
                   initialTarget={attendanceJumpTarget}
                   onConsumeInitialTarget={() => setAttendanceJumpTarget(null)}
@@ -1686,13 +1735,14 @@ export function DashboardWorkspace() {
                 />
               )}
 
-              {activeTab === 'ruang_guru_chat' && (
+              {activeTab === 'ruang_guru_chat' && canTeach && (
                 <ClassChatAndPermitView
                   classes={scopedClasses}
                   students={scopedStudents}
                   canTeach={canTeach}
                   isAdmin={isAdminView}
                   isParentOrStudent={false}
+                  initialSubtab={chatInitialSubtab}
                 />
               )}
 
@@ -1765,7 +1815,7 @@ export function DashboardWorkspace() {
                 />
               )}
 
-              {activeTab === 'reset_password' && (
+              {(activeTab === 'reset_password' || activeTab === 'change_own_password') && (
                 <ResetPasswordManagementView
                   teachers={teachers}
                   students={scopedStudents}
@@ -1776,7 +1826,9 @@ export function DashboardWorkspace() {
                   isScopedTeacher={isScopedTeacherAccount || effectiveRole === 'guru'}
                   assignedClassIds={assignedClassIdsSet}
                   defaultTab={
-                    effectiveRole === 'siswa' || effectiveRole === 'orangtua'
+                    activeTab === 'change_own_password' ||
+                    effectiveRole === 'siswa' ||
+                    effectiveRole === 'orangtua'
                       ? 'sendiri'
                       : isAdminView
                       ? 'guru'
@@ -1792,7 +1844,24 @@ export function DashboardWorkspace() {
       <NotificationToast
         notification={latestToast}
         onDismiss={dismissToast}
-        onOpenCenter={() => setActiveTab('notifikasi')}
+        onOpenCenter={() => {
+          const relatedId = latestToast?.relatedId || '';
+          if (relatedId.startsWith('chat_') && canTeach) {
+            setChatInitialSubtab('chat');
+            handleNavigateTab('ruang_guru_chat');
+          } else if (relatedId.startsWith('permit_')) {
+            if (canTeach) {
+              setChatInitialSubtab('permits');
+              handleNavigateTab('ruang_guru_chat');
+            } else {
+              handleNavigateTab('perizinan');
+            }
+          } else if (latestToast?.id?.startsWith('ann_toast_')) {
+            handleNavigateTab('pengumuman');
+          } else {
+            handleNavigateTab('notifikasi');
+          }
+        }}
       />
 
       {changePwModalOpen && (
@@ -1892,7 +1961,7 @@ function TeacherOverview({
   teachers,
   financeTransactions,
   outgoingMails,
-  attendanceReportLinksCount,
+  todayAttendanceCount,
   lmsExamsCount,
   announcements,
   isAdmin,
@@ -1910,7 +1979,7 @@ function TeacherOverview({
   teachers: TeacherRecord[];
   financeTransactions: FinanceTransactionRecord[];
   outgoingMails: OutgoingMailRecord[];
-  attendanceReportLinksCount: number;
+  todayAttendanceCount: number;
   lmsExamsCount: number;
   announcements: ReturnType<typeof useSchoolData>['announcements'];
   isAdmin: boolean;
@@ -1952,7 +2021,7 @@ function TeacherOverview({
   );
 
   const recentAnnouncements = useMemo(() => announcements.slice(0, 3), [announcements]);
-  const absensiUrl = (madrasahIdentity?.absensiReportUrl || '').trim();
+  const todayHolidayInfo = useMemo(() => detectIndonesiaHoliday(todayIsoDate()), []);
 
   return (
     <div className="space-y-6">
@@ -2027,13 +2096,9 @@ function TeacherOverview({
         (madrasahIdentity ? (
           <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <p className="text-xs text-slate-600 truncate">
-              Berdiri Tahun <span className="font-mono font-semibold text-slate-900 tabular-nums">{madrasahIdentity.tahunBerdiri}</span> · {madrasahIdentity.alamat} · Laporan Absensi:{' '}
-              <span className="font-semibold text-[#064E3B]">
-                {attendanceReportLinksCount > 0
-                  ? `${attendanceReportLinksCount} Rombel Terhubung`
-                  : absensiUrl
-                  ? 'Terhubung'
-                  : 'Belum Diatur'}
+              Berdiri Tahun <span className="font-mono font-semibold text-slate-900 tabular-nums">{madrasahIdentity.tahunBerdiri}</span> · {madrasahIdentity.alamat} · Kalender Hari Ini:{' '}
+              <span className={`font-semibold ${todayHolidayInfo.isHoliday ? 'text-amber-800' : 'text-[#064E3B]'}`}>
+                {todayHolidayInfo.isHoliday ? todayHolidayInfo.title : `Hari Aktif (${todayHolidayInfo.dayName})`}
               </span>
             </p>
             <div className="flex flex-wrap items-center gap-4 shrink-0">
@@ -2042,7 +2107,7 @@ function TeacherOverview({
                 onClick={() => onNavigate('absensi_pantau')}
                 className="text-xs font-semibold text-teal-800 hover:text-teal-950 whitespace-nowrap cursor-pointer"
               >
-                Kelola Link Absensi Kelas
+                Buka Absensi Harian
               </button>
               <button
                 type="button"
@@ -2200,15 +2265,26 @@ function TeacherOverview({
             className="text-left bg-[#FCFBF8] border border-[#DDD9CE] hover:border-[#064E3B]/40 rounded-xl p-5 transition-colors cursor-pointer"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-slate-600">Link Absensi Kelas</span>
+              <span className="text-xs font-semibold text-slate-600">Absensi Hari Ini</span>
               <span className="w-8 h-8 rounded-lg bg-teal-50 border border-teal-200/70 text-teal-700 flex items-center justify-center shrink-0">
                 <CalendarCheck className="w-4 h-4" />
               </span>
             </div>
             <p className="font-mono text-2xl font-bold text-slate-900 tabular-nums mt-2.5">
-              {attendanceReportLinksCount} <span className="text-xs font-sans font-medium text-slate-500">Link</span>
+              {todayHolidayInfo.isHoliday ? (
+                <span className="text-amber-700">Libur</span>
+              ) : (
+                <>
+                  {todayAttendanceCount}{' '}
+                  <span className="text-xs font-sans font-medium text-slate-500">Siswa</span>
+                </>
+              )}
             </p>
-            <p className="text-xs text-slate-500 mt-1">Tautan absensi bulan berjalan</p>
+            <p className="text-xs text-slate-500 mt-1 truncate">
+              {todayHolidayInfo.isHoliday
+                ? todayHolidayInfo.nationalHolidayName || 'Hari Minggu'
+                : 'Kehadiran tercatat hari ini'}
+            </p>
           </button>
 
           <button
@@ -2247,7 +2323,7 @@ function TeacherOverview({
         </div>
       )}
 
-      {/* Akses Cepat Akademik: Pantau Absensi, Jurnal Mengajar, Buku Nilai & Kedisiplinan */}
+      {/* Akses Cepat Akademik: Absensi Harian, Jurnal Mengajar, Buku Nilai & Kedisiplinan */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <button
           type="button"
@@ -2260,10 +2336,10 @@ function TeacherOverview({
             </div>
             <div>
               <p className="text-sm font-bold text-slate-900 group-hover:text-teal-800 transition-colors">
-                Pantau Absensi Bulanan
+                Absensi Harian &amp; Barcode
               </p>
               <p className="text-xs text-slate-500 mt-0.5">
-                Link absensi 1 bulan berjalan per kelas
+                Input kehadiran harian, scan NISN &amp; libur otomatis
               </p>
             </div>
           </div>

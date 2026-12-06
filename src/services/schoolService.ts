@@ -1,3 +1,11 @@
+import { getApp, getApps, initializeApp } from 'firebase/app';
+import {
+  createUserWithEmailAndPassword,
+  getAuth,
+  signInWithEmailAndPassword,
+  signOut as firebaseSignOut,
+  updateProfile,
+} from 'firebase/auth';
 import {
   arrayRemove,
   arrayUnion,
@@ -13,6 +21,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
+import firebaseConfig from '../../firebase-applet-config.json';
 import {
   auth,
   db,
@@ -22,8 +31,13 @@ import {
 import {
   clampString,
   DATE_PATTERN,
+  extractNikFromAuthEmail,
   generateStudentInitialPassword,
   generateTeacherInitialPassword,
+  getCandidateNikAuthEmails,
+  getCandidateNisnAuthEmails,
+  isValidNikUsername,
+  isValidNisnUsername,
   LIMITS,
   makeDocId,
   normalizeEmailKey,
@@ -1487,6 +1501,8 @@ export async function updateAnnouncementRecord(
     driveUrl?: string;
     isPinned: boolean;
     isPublished: boolean;
+    updaterUid?: string;
+    updaterName?: string;
   }
 ) {
   const path = `announcements/${ann.id}`;
@@ -1495,19 +1511,59 @@ export async function updateAnnouncementRecord(
       ? clampString(input.driveUrl, LIMITS.DRIVE_URL_MAX)
       : clampString(ann.driveUrl || '', LIMITS.DRIVE_URL_MAX);
 
+  const cleanTitle = clampString(input.title, LIMITS.ANNOUNCEMENT_TITLE_MAX);
+  const cleanContent = clampString(input.content, LIMITS.ANNOUNCEMENT_CONTENT_MAX);
+
   try {
-    await updateDoc(doc(db, 'announcements', ann.id), {
-      title: clampString(input.title, LIMITS.ANNOUNCEMENT_TITLE_MAX),
-      content: clampString(input.content, LIMITS.ANNOUNCEMENT_CONTENT_MAX),
-      category: input.category,
-      targetAudience: input.targetAudience,
-      eventDate: clampString(input.eventDate, LIMITS.EVENT_DATE_MAX),
-      location: clampString(input.location, LIMITS.ANNOUNCEMENT_LOCATION_MAX),
-      driveUrl: cleanDriveUrl,
-      isPinned: input.isPinned,
-      isPublished: input.isPublished,
-      updatedAt: serverTimestamp(),
-    });
+    if (input.isPublished && input.updaterUid) {
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'announcements', ann.id), {
+        title: cleanTitle,
+        content: cleanContent,
+        category: input.category,
+        targetAudience: input.targetAudience,
+        eventDate: clampString(input.eventDate, LIMITS.EVENT_DATE_MAX),
+        location: clampString(input.location, LIMITS.ANNOUNCEMENT_LOCATION_MAX),
+        driveUrl: cleanDriveUrl,
+        isPinned: input.isPinned,
+        isPublished: input.isPublished,
+        updatedAt: serverTimestamp(),
+      });
+
+      const notifId = makeDocId('ntf');
+      const authorName = clampString(input.updaterName || 'Madrasah', LIMITS.DISPLAY_NAME_MAX);
+      batch.set(doc(db, 'notifications', notifId), {
+        id: notifId,
+        recipientUid: 'ALL_SCHOOL',
+        isBroadcast: true,
+        type: 'pengumuman',
+        title: `Pembaruan Info: ${cleanTitle}`.slice(0, LIMITS.NOTIFICATION_TITLE_MAX),
+        message: cleanContent.slice(0, LIMITS.NOTIFICATION_MESSAGE_MAX),
+        studentId: '',
+        studentName: '',
+        relatedId: ann.id,
+        isRead: false,
+        readByUids: [],
+        senderUid: input.updaterUid,
+        senderName: authorName,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      await batch.commit();
+    } else {
+      await updateDoc(doc(db, 'announcements', ann.id), {
+        title: cleanTitle,
+        content: cleanContent,
+        category: input.category,
+        targetAudience: input.targetAudience,
+        eventDate: clampString(input.eventDate, LIMITS.EVENT_DATE_MAX),
+        location: clampString(input.location, LIMITS.ANNOUNCEMENT_LOCATION_MAX),
+        driveUrl: cleanDriveUrl,
+        isPinned: input.isPinned,
+        isPublished: input.isPublished,
+        updatedAt: serverTimestamp(),
+      });
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
@@ -1517,6 +1573,8 @@ export async function markNotificationRead(notif: NotificationRecord, currentUid
   const path = `notifications/${notif.id}`;
   try {
     if (notif.isBroadcast) {
+      if ((notif.readByUids || []).includes(currentUid)) return;
+      if ((notif.readByUids || []).length >= LIMITS.READ_BY_MAX) return;
       await updateDoc(doc(db, 'notifications', notif.id), {
         readByUids: arrayUnion(currentUid),
         updatedAt: serverTimestamp(),
@@ -1528,6 +1586,10 @@ export async function markNotificationRead(notif: NotificationRecord, currentUid
       });
     }
   } catch (err) {
+    if (notif.isBroadcast) {
+      console.warn(`Broadcast notification read sync skipped for ${path}:`, err);
+      return;
+    }
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
@@ -3582,20 +3644,519 @@ export async function rejectMadrasahRegistration(regId: string) {
   }
 }
 
+class PasswordApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function shouldFallbackToClientProvisioning(err: unknown): boolean {
+  if (err instanceof PasswordApiError) {
+    return err.status === 403 || err.status === 404 || err.status >= 500 || err.status === 0;
+  }
+  return true;
+}
+
+const SECONDARY_PROVISION_APP_NAME = 'portal-account-provisioner';
+
+function getSecondaryPortalAuth() {
+  const secondaryApp = getApps().some((a) => a.name === SECONDARY_PROVISION_APP_NAME)
+    ? getApp(SECONDARY_PROVISION_APP_NAME)
+    : initializeApp(firebaseConfig, SECONDARY_PROVISION_APP_NAME);
+  return getAuth(secondaryApp);
+}
+
+async function provisionOrRotateAuthUser(input: {
+  candidateEmails: string[];
+  password: string;
+  displayName: string;
+  expectedExistingUid?: string;
+}): Promise<{ uid: string; email: string }> {
+  const secondaryAuth = getSecondaryPortalAuth();
+  const cleanPassword = input.password.trim();
+  const safeDisplayName = clampString(
+    input.displayName || 'Pengguna Madrasah',
+    LIMITS.DISPLAY_NAME_MAX
+  );
+  let lastErr: unknown = null;
+
+  for (const candidateEmail of input.candidateEmails) {
+    try {
+      const cred = await createUserWithEmailAndPassword(
+        secondaryAuth,
+        candidateEmail,
+        cleanPassword
+      );
+      await updateProfile(cred.user, { displayName: safeDisplayName }).catch(() => undefined);
+      const uid = cred.user.uid;
+      await firebaseSignOut(secondaryAuth).catch(() => undefined);
+      return { uid, email: candidateEmail };
+    } catch (createErr: unknown) {
+      lastErr = createErr;
+      const code =
+        typeof createErr === 'object' && createErr !== null && 'code' in createErr
+          ? String((createErr as { code?: string }).code)
+          : '';
+      if (code === 'auth/operation-not-allowed') {
+        throw new Error(
+          'Penyedia login Email/Password belum diaktifkan di Firebase Console → Authentication → Sign-in method.'
+        );
+      }
+      if (code === 'auth/email-already-in-use') {
+        try {
+          const cred = await signInWithEmailAndPassword(
+            secondaryAuth,
+            candidateEmail,
+            cleanPassword
+          );
+          const uid = cred.user.uid;
+          let occupiedByOther = false;
+          try {
+            const existingProfileSnap = await getDoc(doc(db, 'users', uid));
+            if (existingProfileSnap.exists()) {
+              if (!input.expectedExistingUid || uid !== input.expectedExistingUid) {
+                occupiedByOther = true;
+              }
+            }
+          } catch {
+            // Ignore check errors
+          }
+          if (!occupiedByOther) {
+            await updateProfile(cred.user, { displayName: safeDisplayName }).catch(() => undefined);
+            await firebaseSignOut(secondaryAuth).catch(() => undefined);
+            return { uid, email: candidateEmail };
+          }
+          await firebaseSignOut(secondaryAuth).catch(() => undefined);
+          continue;
+        } catch (signInErr: unknown) {
+          lastErr = signInErr;
+          await firebaseSignOut(secondaryAuth).catch(() => undefined);
+          continue;
+        }
+      }
+      throw createErr;
+    }
+  }
+
+  const errMsg = lastErr instanceof Error ? lastErr.message : String(lastErr || '');
+  throw new Error(
+    `Semua slot login untuk akun ini sudah terpakai dengan password berbeda (${errMsg || 'batas revisi tercapai'}).`
+  );
+}
+
+async function clientResetOrProvisionStudent(input: {
+  student: StudentRecord;
+  password: string;
+}): Promise<ProvisionedStudentCredential> {
+  const cleanNisn = normalizeNisnUsername(input.student.nisn);
+  if (!isValidNisnUsername(cleanNisn)) {
+    throw new Error(
+      `NISN siswa "${input.student.fullName}" tidak valid (minimal 4 karakter alfanumerik).`
+    );
+  }
+  const cleanPassword = input.password.trim();
+  if (cleanPassword.length < 6) {
+    throw new Error('Password awal siswa minimal 6 karakter.');
+  }
+
+  // Reload latest student document when available
+  let stu = input.student;
+  try {
+    const stuSnap = await getDoc(doc(db, 'students', input.student.id));
+    if (stuSnap.exists()) {
+      stu = { ...(stuSnap.data() as StudentRecord), id: stuSnap.id };
+    }
+  } catch {
+    // Use provided student object
+  }
+
+  const oldUid = (stu.studentUid || '').trim();
+  const safeName = clampString(stu.fullName || 'Siswa', LIMITS.DISPLAY_NAME_MAX);
+  const { uid: newUid, email } = await provisionOrRotateAuthUser({
+    candidateEmails: getCandidateNisnAuthEmails(cleanNisn),
+    password: cleanPassword,
+    displayName: safeName,
+    expectedExistingUid: oldUid || undefined,
+  });
+
+  if (oldUid && oldUid !== newUid) {
+    await deleteDoc(doc(db, 'users', oldUid)).catch(() => undefined);
+    await deleteDoc(doc(db, 'publicProfiles', oldUid)).catch(() => undefined);
+  }
+
+  const [newUserSnap, newPubSnap] = await Promise.all([
+    getDoc(doc(db, 'users', newUid)).catch(() => null),
+    getDoc(doc(db, 'publicProfiles', newUid)).catch(() => null),
+  ]);
+
+  const batch = writeBatch(db);
+  if (newUserSnap && newUserSnap.exists()) {
+    batch.update(doc(db, 'users', newUid), {
+      displayName: safeName,
+      role: 'siswa',
+      linkedStudentIds: [stu.id],
+      classIds: stu.classId ? [stu.classId] : [],
+      assignedSubjects: [],
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    batch.set(doc(db, 'users', newUid), {
+      uid: newUid,
+      email,
+      displayName: safeName,
+      role: 'siswa',
+      linkedStudentIds: [stu.id],
+      classIds: stu.classId ? [stu.classId] : [],
+      assignedSubjects: [],
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  const deptClass = clampString(stu.className || '', 80);
+  if (newPubSnap && newPubSnap.exists()) {
+    batch.update(doc(db, 'publicProfiles', newUid), {
+      displayName: safeName,
+      departmentOrClass: deptClass,
+      isPublic: true,
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    batch.set(doc(db, 'publicProfiles', newUid), {
+      uid: newUid,
+      displayName: safeName,
+      roleLabel: 'Siswa',
+      departmentOrClass: deptClass,
+      isPublic: true,
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  batch.update(doc(db, 'students', stu.id), {
+    studentUid: newUid,
+    updatedAt: serverTimestamp(),
+  });
+
+  await batch.commit();
+  await backfillStudentRecordsWithUid(stu.id, newUid);
+
+  return {
+    studentId: stu.id,
+    studentUid: newUid,
+    nisn: cleanNisn,
+    fullName: safeName,
+    className: stu.className || '',
+    password: cleanPassword,
+  };
+}
+
+async function clientClearStudentPasswordAccount(student: StudentRecord): Promise<boolean> {
+  let targetUid = (student.studentUid || '').trim();
+  try {
+    const stuSnap = await getDoc(doc(db, 'students', student.id));
+    if (stuSnap.exists()) {
+      const fresh = stuSnap.data() as StudentRecord;
+      if (fresh.studentUid) targetUid = fresh.studentUid.trim();
+    }
+  } catch {
+    // Fallback to passed uid
+  }
+
+  if (targetUid) {
+    await deleteDoc(doc(db, 'users', targetUid)).catch(() => undefined);
+    await deleteDoc(doc(db, 'publicProfiles', targetUid)).catch(() => undefined);
+  }
+
+  await updateDoc(doc(db, 'students', student.id), {
+    studentUid: '',
+    updatedAt: serverTimestamp(),
+  });
+  return true;
+}
+
+async function clientProvisionOrResetTeacher(input: {
+  teacher?: TeacherRecord;
+  teacherId?: string;
+  fullName?: string;
+  nik?: string;
+  position?: string;
+  gender?: TeacherGender;
+  phone?: string;
+  nextOrderNo?: number;
+  password: string;
+  classIds?: string[];
+  classes?: SchoolClass[];
+  setAsHomeroom?: boolean;
+  actorUid?: string;
+}): Promise<ProvisionedTeacherCredential> {
+  const actorUid = input.actorUid || auth.currentUser?.uid || '';
+  if (!actorUid) {
+    throw new Error('Sesi Admin tidak ditemukan. Silakan masuk ulang.');
+  }
+
+  let teacherDoc: TeacherRecord | undefined = input.teacher;
+  const requestedTeacherId = (input.teacherId || input.teacher?.id || '').trim();
+  if (!teacherDoc && requestedTeacherId) {
+    const tSnap = await getDoc(doc(db, 'teachers', requestedTeacherId));
+    if (!tSnap.exists()) {
+      throw new Error('Data guru tidak ditemukan di database.');
+    }
+    teacherDoc = { ...(tSnap.data() as TeacherRecord), id: tSnap.id };
+  }
+
+  const rawNik = input.nik || teacherDoc?.nik || teacherDoc?.nuptkNpkPegId || '';
+  const cleanNik = normalizeNikUsername(rawNik);
+  if (!isValidNikUsername(cleanNik)) {
+    throw new Error(
+      `NIK guru "${input.fullName || teacherDoc?.fullName || ''}" tidak valid (minimal 4 karakter huruf/angka, maksimal 30 karakter).`
+    );
+  }
+
+  const cleanPassword = input.password.trim();
+  if (cleanPassword.length < 6) {
+    throw new Error('Password awal guru minimal 6 karakter.');
+  }
+
+  const safeName = clampString(
+    (input.fullName || teacherDoc?.fullName || '').trim(),
+    LIMITS.DISPLAY_NAME_MAX
+  );
+  if (safeName.length < 2) {
+    throw new Error('Nama lengkap guru minimal 2 karakter.');
+  }
+
+  let classList = input.classes || [];
+  if (classList.length === 0) {
+    const clsSnap = await getDocs(collection(db, 'classes'));
+    classList = clsSnap.docs.map((d) => ({ ...(d.data() as SchoolClass), id: d.id }));
+  }
+  const classMap = new Map(classList.map((c) => [c.id, c]));
+
+  let oldUid = (teacherDoc?.teacherUid || '').trim();
+  let preservedClassIds: string[] = [];
+  let preservedAssignedSubjects: string[] = [];
+
+  if (!oldUid) {
+    try {
+      const guruUsersSnap = await getDocs(
+        query(collection(db, 'users'), where('role', '==', 'guru'))
+      );
+      const matched = guruUsersSnap.docs.find(
+        (d) => extractNikFromAuthEmail(String(d.data().email || '')) === cleanNik
+      );
+      if (matched) {
+        oldUid = matched.id;
+      }
+    } catch {
+      // Ignore user lookup failure
+    }
+  }
+
+  if (oldUid) {
+    try {
+      const oldUserSnap = await getDoc(doc(db, 'users', oldUid));
+      if (oldUserSnap.exists()) {
+        const oldData = oldUserSnap.data() as UserProfile;
+        if (Array.isArray(oldData.classIds)) {
+          preservedClassIds = oldData.classIds.filter((cid) => classMap.has(cid));
+        }
+        if (Array.isArray(oldData.assignedSubjects)) {
+          preservedAssignedSubjects = oldData.assignedSubjects;
+        }
+      }
+    } catch {
+      // Ignore read failure
+    }
+  }
+
+  const homeroomClassIds = oldUid
+    ? classList.filter((c) => c.homeroomTeacherUid === oldUid).map((c) => c.id)
+    : [];
+
+  const cleanClassIds =
+    input.classIds && input.classIds.length > 0
+      ? Array.from(new Set(input.classIds))
+          .filter((cid) => classMap.has(cid))
+          .slice(0, LIMITS.CLASS_IDS_MAX)
+      : Array.from(new Set([...preservedClassIds, ...homeroomClassIds])).slice(
+          0,
+          LIMITS.CLASS_IDS_MAX
+        );
+
+  const classNames = cleanClassIds.map((cid) => classMap.get(cid)?.name || '').filter(Boolean);
+  const deptLabel = classNames.join(', ').slice(0, 80);
+
+  const { uid: newUid, email } = await provisionOrRotateAuthUser({
+    candidateEmails: getCandidateNikAuthEmails(cleanNik),
+    password: cleanPassword,
+    displayName: safeName,
+    expectedExistingUid: oldUid || undefined,
+  });
+
+  if (oldUid && oldUid !== newUid) {
+    await deleteDoc(doc(db, 'users', oldUid)).catch(() => undefined);
+    await deleteDoc(doc(db, 'publicProfiles', oldUid)).catch(() => undefined);
+  }
+
+  const [newUserSnap, newPubSnap] = await Promise.all([
+    getDoc(doc(db, 'users', newUid)).catch(() => null),
+    getDoc(doc(db, 'publicProfiles', newUid)).catch(() => null),
+  ]);
+
+  const targetTeacherId = teacherDoc?.id || makeDocId('tch');
+  const isHomeroom = Boolean(input.setAsHomeroom) || homeroomClassIds.length > 0;
+  const resolvedPosition = clampString(
+    input.position ||
+      teacherDoc?.position ||
+      (input.setAsHomeroom && classNames[0] ? `Wali Kelas ${classNames[0]}` : 'Guru Kelas'),
+    LIMITS.TEACHER_POSITION_MAX
+  );
+
+  const batch = writeBatch(db);
+  if (newUserSnap && newUserSnap.exists()) {
+    batch.update(doc(db, 'users', newUid), {
+      displayName: safeName,
+      role: 'guru',
+      linkedStudentIds: [],
+      classIds: cleanClassIds,
+      assignedSubjects: preservedAssignedSubjects,
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    batch.set(doc(db, 'users', newUid), {
+      uid: newUid,
+      email,
+      displayName: safeName,
+      role: 'guru',
+      linkedStudentIds: [],
+      classIds: cleanClassIds,
+      assignedSubjects: preservedAssignedSubjects,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  if (newPubSnap && newPubSnap.exists()) {
+    batch.update(doc(db, 'publicProfiles', newUid), {
+      displayName: safeName,
+      departmentOrClass: deptLabel,
+      isPublic: true,
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    batch.set(doc(db, 'publicProfiles', newUid), {
+      uid: newUid,
+      displayName: safeName,
+      roleLabel: 'Guru',
+      departmentOrClass: deptLabel,
+      isPublic: true,
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  if (teacherDoc) {
+    batch.update(doc(db, 'teachers', teacherDoc.id), {
+      nik: cleanNik,
+      teacherUid: newUid,
+      position: resolvedPosition,
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    batch.set(doc(db, 'teachers', targetTeacherId), {
+      id: targetTeacherId,
+      orderNo: Math.max(0, Math.min(LIMITS.TEACHER_ORDER_MAX, Math.trunc(input.nextOrderNo || 1))),
+      fullName: safeName,
+      birthPlace: '',
+      birthDate: '',
+      gender: input.gender || 'Laki-laki',
+      nik: cleanNik,
+      nuptkNpkPegId: '',
+      tmt: '',
+      position: resolvedPosition,
+      phone: clampString(input.phone || '', LIMITS.TEACHER_PHONE_MAX),
+      address: '',
+      teacherUid: newUid,
+      isActive: true,
+      createdBy: actorUid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  if (oldUid && oldUid !== newUid) {
+    for (const cid of homeroomClassIds) {
+      batch.update(doc(db, 'classes', cid), {
+        homeroomTeacherUid: newUid,
+        homeroomTeacherName: safeName,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  }
+  if (input.setAsHomeroom && cleanClassIds.length > 0) {
+    for (const cid of cleanClassIds) {
+      batch.update(doc(db, 'classes', cid), {
+        homeroomTeacherUid: newUid,
+        homeroomTeacherName: safeName,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  }
+
+  await batch.commit();
+
+  if (cleanClassIds.length > 0) {
+    await syncTeacherUidAcrossClassCollections({
+      teacherUid: newUid,
+      addClassIds: cleanClassIds,
+      removeClassIds: [],
+      classes: classList,
+    });
+    if (oldUid && oldUid !== newUid) {
+      await syncTeacherUidAcrossClassCollections({
+        teacherUid: oldUid,
+        addClassIds: [],
+        removeClassIds: cleanClassIds,
+        classes: classList,
+      });
+    }
+  }
+
+  return {
+    teacherId: targetTeacherId,
+    teacherUid: newUid,
+    nik: cleanNik,
+    fullName: safeName,
+    classIds: cleanClassIds,
+    classNames,
+    isHomeroom,
+    password: cleanPassword,
+  };
+}
+
 async function postPasswordApi<T>(endpoint: string, payload: unknown): Promise<T> {
   const user = auth.currentUser;
   if (!user) {
-    throw new Error('Sesi autentikasi tidak ditemukan. Silakan masuk ulang.');
+    throw new PasswordApiError('Sesi autentikasi tidak ditemukan. Silakan masuk ulang.', 401);
   }
   const token = await user.getIdToken();
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify(payload),
-  });
+  let response: Response;
+  try {
+    response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    });
+  } catch (networkErr) {
+    throw new PasswordApiError(
+      networkErr instanceof Error ? networkErr.message : 'Gagal menghubungi server API.',
+      0
+    );
+  }
 
   const text = await response.text();
   let parsed: Record<string, unknown> | null = null;
@@ -3610,7 +4171,7 @@ async function postPasswordApi<T>(endpoint: string, payload: unknown): Promise<T
       parsed && typeof parsed.error === 'string' && parsed.error.trim()
         ? parsed.error.trim()
         : `Permintaan ke server gagal (${response.status}).`;
-    throw new Error(serverMessage);
+    throw new PasswordApiError(serverMessage, response.status);
   }
 
   return (parsed || {}) as T;
@@ -3645,10 +4206,18 @@ export async function provisionStudentNisnAccount(input: {
     throw new Error('Password awal siswa minimal 6 karakter.');
   }
 
-  return postPasswordApi<ProvisionedStudentCredential>('/api/passwords/provision-student', {
-    studentId: input.student.id,
-    password: cleanPassword,
-  });
+  try {
+    return await postPasswordApi<ProvisionedStudentCredential>('/api/passwords/provision-student', {
+      studentId: input.student.id,
+      password: cleanPassword,
+    });
+  } catch (err) {
+    if (!shouldFallbackToClientProvisioning(err)) throw err;
+    return clientResetOrProvisionStudent({
+      student: input.student,
+      password: cleanPassword,
+    });
+  }
 }
 
 export async function provisionStudentNisnAccountsBatch(input: {
@@ -3660,6 +4229,7 @@ export async function provisionStudentNisnAccountsBatch(input: {
   failed: ProvisionStudentBatchFailure[];
 }> {
   const items = input.students.map((stu) => ({
+    student: stu,
     studentId: stu.id,
     nisn: stu.nisn,
     fullName: stu.fullName,
@@ -3674,30 +4244,52 @@ export async function provisionStudentNisnAccountsBatch(input: {
 
   for (let i = 0; i < items.length; i += 250) {
     const chunk = items.slice(i, i + 250);
-    const res = await postPasswordApi<{
-      results: Array<{
-        newPassword: string;
-        identifier: string;
-        fullName: string;
-        studentId: string;
-        studentUid: string;
-        className: string;
-      }>;
-      failures: ProvisionStudentBatchFailure[];
-    }>('/api/passwords/batch-students', { items: chunk });
-
-    for (const item of res.results || []) {
-      created.push({
-        studentId: item.studentId,
-        studentUid: item.studentUid,
-        nisn: item.identifier,
-        fullName: item.fullName,
-        className: item.className,
-        password: item.newPassword,
+    try {
+      const res = await postPasswordApi<{
+        results: Array<{
+          newPassword: string;
+          identifier: string;
+          fullName: string;
+          studentId: string;
+          studentUid: string;
+          className: string;
+        }>;
+        failures: ProvisionStudentBatchFailure[];
+      }>('/api/passwords/batch-students', {
+        items: chunk.map(({ student: _s, ...rest }) => rest),
       });
-    }
-    for (const fail of res.failures || []) {
-      failed.push(fail);
+
+      for (const item of res.results || []) {
+        created.push({
+          studentId: item.studentId,
+          studentUid: item.studentUid,
+          nisn: item.identifier,
+          fullName: item.fullName,
+          className: item.className,
+          password: item.newPassword,
+        });
+      }
+      for (const fail of res.failures || []) {
+        failed.push(fail);
+      }
+    } catch (err) {
+      if (!shouldFallbackToClientProvisioning(err)) throw err;
+      for (const entry of chunk) {
+        try {
+          const cred = await clientResetOrProvisionStudent({
+            student: entry.student,
+            password: entry.password,
+          });
+          created.push(cred);
+        } catch (itemErr) {
+          failed.push({
+            studentId: entry.studentId,
+            nisn: entry.nisn,
+            fullName: entry.fullName,
+            reason: itemErr instanceof Error ? itemErr.message : 'Gagal membuat akun siswa.',
+          });
+        }
+      }
     }
   }
 
@@ -3758,18 +4350,28 @@ export async function provisionTeacherNikAccount(input: {
     throw new Error('Pilih minimal 1 kelas yang diampu guru agar akses kelas aktif.');
   }
 
-  return postPasswordApi<ProvisionedTeacherCredential>('/api/passwords/provision-teacher', {
-    teacherId: input.teacher?.id,
-    fullName: safeName,
-    nik: cleanNik,
-    position: input.position,
-    gender: input.gender,
-    phone: input.phone,
-    nextOrderNo: input.nextOrderNo,
-    password: cleanPassword,
-    classIds: input.classIds,
-    setAsHomeroom: Boolean(input.setAsHomeroom),
-  });
+  try {
+    return await postPasswordApi<ProvisionedTeacherCredential>('/api/passwords/provision-teacher', {
+      teacherId: input.teacher?.id,
+      fullName: safeName,
+      nik: cleanNik,
+      position: input.position,
+      gender: input.gender,
+      phone: input.phone,
+      nextOrderNo: input.nextOrderNo,
+      password: cleanPassword,
+      classIds: input.classIds,
+      setAsHomeroom: Boolean(input.setAsHomeroom),
+    });
+  } catch (err) {
+    if (!shouldFallbackToClientProvisioning(err)) throw err;
+    return clientProvisionOrResetTeacher({
+      ...input,
+      fullName: safeName,
+      nik: cleanNik,
+      password: cleanPassword,
+    });
+  }
 }
 
 export async function provisionTeacherNikAccountsBatch(input: {
@@ -3787,6 +4389,7 @@ export async function provisionTeacherNikAccountsBatch(input: {
   failed: ProvisionTeacherBatchFailure[];
 }> {
   const entriesPayload = input.entries.map((item) => ({
+    teacher: item.teacher,
     teacherId: item.teacher.id,
     fullName: item.teacher.fullName,
     nik: item.teacher.nik || '',
@@ -3803,13 +4406,42 @@ export async function provisionTeacherNikAccountsBatch(input: {
 
   for (let i = 0; i < entriesPayload.length; i += 250) {
     const chunk = entriesPayload.slice(i, i + 250);
-    const res = await postPasswordApi<{
-      created: ProvisionedTeacherCredential[];
-      failed: ProvisionTeacherBatchFailure[];
-    }>('/api/passwords/provision-teacher-batch', { entries: chunk });
+    try {
+      const res = await postPasswordApi<{
+        created: ProvisionedTeacherCredential[];
+        failed: ProvisionTeacherBatchFailure[];
+      }>('/api/passwords/provision-teacher-batch', {
+        entries: chunk.map(({ teacher: _t, ...rest }) => rest),
+      });
 
-    for (const c of res.created || []) created.push(c);
-    for (const f of res.failed || []) failed.push(f);
+      for (const c of res.created || []) created.push(c);
+      for (const f of res.failed || []) failed.push(f);
+    } catch (err) {
+      if (!shouldFallbackToClientProvisioning(err)) throw err;
+      for (const item of chunk) {
+        try {
+          const cred = await clientProvisionOrResetTeacher({
+            teacher: item.teacher,
+            teacherId: item.teacherId,
+            fullName: item.fullName,
+            nik: item.nik,
+            password: item.password,
+            classIds: item.classIds,
+            classes: input.classes,
+            setAsHomeroom: item.setAsHomeroom,
+            actorUid: input.actorUid,
+          });
+          created.push(cred);
+        } catch (itemErr) {
+          failed.push({
+            teacherId: item.teacherId,
+            nik: item.nik,
+            fullName: item.fullName,
+            reason: itemErr instanceof Error ? itemErr.message : 'Gagal membuat akun guru.',
+          });
+        }
+      }
+    }
   }
 
   return { created, failed };
@@ -4494,12 +5126,57 @@ export async function resetManagedAccountPassword(input: {
     throw new Error('Password baru minimal 6 karakter.');
   }
 
-  return postPasswordApi<ResetManagedPasswordResult>('/api/passwords/reset', {
-    role: input.role,
-    studentId: input.studentId,
-    teacherId: input.teacherId,
-    newPassword: cleanNewPassword,
-  });
+  try {
+    return await postPasswordApi<ResetManagedPasswordResult>('/api/passwords/reset', {
+      role: input.role,
+      studentId: input.studentId,
+      teacherId: input.teacherId,
+      newPassword: cleanNewPassword,
+    });
+  } catch (err) {
+    if (!shouldFallbackToClientProvisioning(err)) throw err;
+
+    if (input.role === 'guru') {
+      if (!input.teacherId) {
+        throw new Error('ID guru wajib dipilih untuk reset password.');
+      }
+      const cred = await clientProvisionOrResetTeacher({
+        teacherId: input.teacherId,
+        password: cleanNewPassword,
+      });
+      return {
+        success: true,
+        message: `Password baru untuk ${cred.fullName} (NIK ${cred.nik}) berhasil disimpan.`,
+        newPassword: cred.password,
+        authUpdated: true,
+        identifier: cred.nik,
+        fullName: cred.fullName,
+        role: 'guru',
+      };
+    }
+
+    if (!input.studentId) {
+      throw new Error('ID siswa wajib dipilih untuk reset password.');
+    }
+    const stuSnap = await getDoc(doc(db, 'students', input.studentId));
+    if (!stuSnap.exists()) {
+      throw new Error('Data siswa tidak ditemukan di database.');
+    }
+    const stu = { ...(stuSnap.data() as StudentRecord), id: stuSnap.id };
+    const cred = await clientResetOrProvisionStudent({
+      student: stu,
+      password: cleanNewPassword,
+    });
+    return {
+      success: true,
+      message: `Password baru untuk ${cred.fullName} (NISN ${cred.nisn}) berhasil disimpan.`,
+      newPassword: cred.password,
+      authUpdated: true,
+      identifier: cred.nisn,
+      fullName: cred.fullName,
+      role: 'siswa',
+    };
+  }
 }
 
 export async function batchResetStudentPasswords(input: {
@@ -4513,6 +5190,7 @@ export async function batchResetStudentPasswords(input: {
   const items = input.students
     .filter((stu) => Boolean(normalizeNisnUsername(stu.nisn)))
     .map((stu) => ({
+      student: stu,
       studentId: stu.id,
       nisn: normalizeNisnUsername(stu.nisn),
       fullName: stu.fullName,
@@ -4527,13 +5205,42 @@ export async function batchResetStudentPasswords(input: {
 
   for (let i = 0; i < items.length; i += 250) {
     const chunk = items.slice(i, i + 250);
-    const res = await postPasswordApi<{
-      results: ResetManagedPasswordResult[];
-      failures: Array<{ studentId: string; fullName: string; reason: string }>;
-    }>('/api/passwords/batch-students', { items: chunk });
+    try {
+      const res = await postPasswordApi<{
+        results: ResetManagedPasswordResult[];
+        failures: Array<{ studentId: string; fullName: string; reason: string }>;
+      }>('/api/passwords/batch-students', {
+        items: chunk.map(({ student: _s, ...rest }) => rest),
+      });
 
-    for (const r of res.results || []) results.push(r);
-    for (const f of res.failures || []) failures.push(f);
+      for (const r of res.results || []) results.push(r);
+      for (const f of res.failures || []) failures.push(f);
+    } catch (err) {
+      if (!shouldFallbackToClientProvisioning(err)) throw err;
+      for (const entry of chunk) {
+        try {
+          const cred = await clientResetOrProvisionStudent({
+            student: entry.student,
+            password: entry.password,
+          });
+          results.push({
+            success: true,
+            message: `Password siswa ${cred.fullName} berhasil diperbarui.`,
+            newPassword: cred.password,
+            authUpdated: true,
+            identifier: cred.nisn,
+            fullName: cred.fullName,
+            role: 'siswa',
+          });
+        } catch (itemErr) {
+          failures.push({
+            studentId: entry.studentId,
+            fullName: entry.fullName,
+            reason: itemErr instanceof Error ? itemErr.message : 'Gagal reset password siswa.',
+          });
+        }
+      }
+    }
   }
 
   return { results, failures };
@@ -4542,10 +5249,15 @@ export async function batchResetStudentPasswords(input: {
 export async function clearStudentPassword(input: {
   student: StudentRecord;
 }): Promise<boolean> {
-  const res = await postPasswordApi<{ cleared: boolean }>('/api/passwords/clear-student', {
-    studentId: input.student.id,
-  });
-  return Boolean(res.cleared);
+  try {
+    const res = await postPasswordApi<{ cleared: boolean }>('/api/passwords/clear-student', {
+      studentId: input.student.id,
+    });
+    return Boolean(res.cleared);
+  } catch (err) {
+    if (!shouldFallbackToClientProvisioning(err)) throw err;
+    return clientClearStudentPasswordAccount(input.student);
+  }
 }
 
 export async function clearStudentPasswordsBatch(input: {
@@ -4556,13 +5268,26 @@ export async function clearStudentPasswordsBatch(input: {
   let failedCount = 0;
 
   for (let i = 0; i < studentIds.length; i += 250) {
-    const chunk = studentIds.slice(i, i + 250);
-    const res = await postPasswordApi<{ clearedCount: number; failedCount: number }>(
-      '/api/passwords/clear-student-batch',
-      { studentIds: chunk }
-    );
-    clearedCount += Number(res.clearedCount) || 0;
-    failedCount += Number(res.failedCount) || 0;
+    const chunk = input.students.slice(i, i + 250);
+    const chunkIds = chunk.map((s) => s.id).filter(Boolean);
+    try {
+      const res = await postPasswordApi<{ clearedCount: number; failedCount: number }>(
+        '/api/passwords/clear-student-batch',
+        { studentIds: chunkIds }
+      );
+      clearedCount += Number(res.clearedCount) || 0;
+      failedCount += Number(res.failedCount) || 0;
+    } catch (err) {
+      if (!shouldFallbackToClientProvisioning(err)) throw err;
+      for (const stu of chunk) {
+        try {
+          await clientClearStudentPasswordAccount(stu);
+          clearedCount += 1;
+        } catch {
+          failedCount += 1;
+        }
+      }
+    }
   }
 
   return { clearedCount, failedCount };

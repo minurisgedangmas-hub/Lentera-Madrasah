@@ -25,6 +25,7 @@ import {
   LIMITS,
   normalizeWhatsAppUrl,
   resolveJadwalDownloadUrl,
+  sanitizeExternalHttpUrl,
   YEAR_PATTERN,
 } from '../lib/validation';
 import { saveMadrasahIdentity } from '../services/schoolService';
@@ -58,7 +59,6 @@ export function IdentitasMadrasahView({ identity, canEdit }: IdentitasMadrasahVi
   const [heroDescription, setHeroDescription] = useState('');
   const [heroPhotoCaption, setHeroPhotoCaption] = useState('');
   const [jadwalPelajaranUrl, setJadwalPelajaranUrl] = useState('');
-  const [absensiReportUrl, setAbsensiReportUrl] = useState('');
   const [galeriDriveUrl, setGaleriDriveUrl] = useState('');
   const [agendaContent, setAgendaContent] = useState('');
   const [programContent, setProgramContent] = useState('');
@@ -93,7 +93,6 @@ export function IdentitasMadrasahView({ identity, canEdit }: IdentitasMadrasahVi
     setHeroDescription(data.heroDescription || '');
     setHeroPhotoCaption(data.heroPhotoCaption || '');
     setJadwalPelajaranUrl(data.jadwalPelajaranUrl || '');
-    setAbsensiReportUrl(data.absensiReportUrl || '');
     setGaleriDriveUrl(data.galeriDriveUrl || '');
     setAgendaContent(data.agendaContent || '');
     setProgramContent(data.programContent || '');
@@ -155,7 +154,6 @@ export function IdentitasMadrasahView({ identity, canEdit }: IdentitasMadrasahVi
     const cleanHeroDescription = heroDescription.trim();
     const cleanHeroPhotoCaption = heroPhotoCaption.trim();
     const cleanScheduleUrl = jadwalPelajaranUrl.trim();
-    const cleanAbsensiReportUrl = absensiReportUrl.trim();
     const cleanGaleriUrl = galeriDriveUrl.trim();
     const cleanAgenda = agendaContent.trim();
     const cleanProgram = programContent.trim();
@@ -215,13 +213,6 @@ export function IdentitasMadrasahView({ identity, canEdit }: IdentitasMadrasahVi
       setFeedback({
         type: 'error',
         text: 'Link Google Drive Jadwal Ujian harus diawali https:// dengan panjang maksimal 500 karakter.',
-      });
-      return;
-    }
-    if (!isValidHttpsUrl(cleanAbsensiReportUrl)) {
-      setFeedback({
-        type: 'error',
-        text: 'Link Laporan Absensi harus diawali https:// dengan panjang maksimal 500 karakter.',
       });
       return;
     }
@@ -294,7 +285,6 @@ export function IdentitasMadrasahView({ identity, canEdit }: IdentitasMadrasahVi
         heroDescription: cleanHeroDescription,
         heroPhotoCaption: cleanHeroPhotoCaption,
         jadwalPelajaranUrl: cleanScheduleUrl,
-        absensiReportUrl: cleanAbsensiReportUrl,
         galeriDriveUrl: cleanGaleriUrl,
         agendaContent: cleanAgenda,
         programContent: cleanProgram,
@@ -1096,26 +1086,6 @@ export function IdentitasMadrasahView({ identity, canEdit }: IdentitasMadrasahVi
             </div>
           )}
 
-          {identity.absensiReportUrl && (
-            <div className="px-6 py-4 bg-[#FAF9F5] border-t border-[#EAE6DB] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <p className="text-xs font-medium text-slate-500">Laporan Absensi Eksternal</p>
-                <p className="text-sm font-semibold text-slate-900 mt-0.5">
-                  Tautan Preview Aplikasi Absensi Madrasah
-                </p>
-              </div>
-              <a
-                href={identity.absensiReportUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#064E3B] text-[#FAF8F2] text-xs font-semibold hover:bg-[#04392B] transition-colors whitespace-nowrap shrink-0"
-              >
-                <ExternalLink className="w-3.5 h-3.5 text-[#F3D88B]" />
-                <span>Buka Laporan Absensi</span>
-              </a>
-            </div>
-          )}
-
           {/* Ringkasan Pengaturan Menu Halaman Depan, Kontak & Media Sosial */}
           <div className="border-t border-[#EAE6DB] bg-[#FAF9F5] p-6 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1153,9 +1123,9 @@ export function IdentitasMadrasahView({ identity, canEdit }: IdentitasMadrasahVi
                   <Mail className="w-3 h-3 text-slate-400 shrink-0" />
                   <span className="truncate">{identity.kontakEmail || 'Belum diisi'}</span>
                 </p>
-                {identity.googleMapsUrl && (
+                {sanitizeExternalHttpUrl(identity.googleMapsUrl) && (
                   <a
-                    href={identity.googleMapsUrl}
+                    href={sanitizeExternalHttpUrl(identity.googleMapsUrl)}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline"

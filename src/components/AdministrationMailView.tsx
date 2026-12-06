@@ -27,7 +27,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import { LIMITS, todayIsoDate } from '../lib/validation';
+import { LIMITS, sanitizeExternalHttpUrl, todayIsoDate } from '../lib/validation';
 import {
   createOutgoingMail,
   deleteOutgoingMail,
@@ -1315,9 +1315,9 @@ export function AdministrationMailView({
                                     <span>Edit Surat</span>
                                   </button>
 
-                                  {mail.driveUrl && (
+                                  {sanitizeExternalHttpUrl(mail.driveUrl) && (
                                     <a
-                                      href={mail.driveUrl}
+                                      href={sanitizeExternalHttpUrl(mail.driveUrl)}
                                       target="_blank"
                                       rel="noopener noreferrer"
                                       onClick={() => setOpenActionMenuId(null)}

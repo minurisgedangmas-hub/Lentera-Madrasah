@@ -159,6 +159,8 @@ export function AnnouncementsView({
           driveUrl: cleanDriveUrl,
           isPinned,
           isPublished,
+          updaterUid: firebaseUser.uid,
+          updaterName: profile.displayName,
         });
         setFeedback({
           type: 'success',

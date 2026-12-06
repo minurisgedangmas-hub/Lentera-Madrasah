@@ -1084,7 +1084,7 @@ export async function parseLmsQuestionsFile(file: File): Promise<LmsQuestionUplo
   }
 
   // Legacy Excel (.xls) or CSV fallback via SheetJS
-  const workbook = XLSX.read(buffer, { type: 'array' });
+  const workbook = XLSX.read(buffer, { type: 'array', cellFormula: false, cellHTML: false });
   const sheetName =
     workbook.SheetNames.find((n) => !n.toLowerCase().includes('panduan')) ||
     workbook.SheetNames[0];

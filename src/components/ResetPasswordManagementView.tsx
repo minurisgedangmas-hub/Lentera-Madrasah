@@ -1,4 +1,4 @@
-import { FormEvent, useMemo, useState } from 'react';
+import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { jsPDF } from 'jspdf';
 import * as XLSX from 'xlsx';
 import {
@@ -75,12 +75,22 @@ export function ResetPasswordManagementView({
 
   const canManageStudents = isAdmin || isScopedTeacher;
 
-  // Active Tab: teachers default to 'siswa', students/parents default to 'sendiri', admin defaults to 'guru'
+  // Active Tab: sync with defaultTab when navigating between Kelola Password and Ganti Password Akun
   const [activeTab, setActiveTab] = useState<ResetPasswordTab>(() => {
     if (!canManageStudents) return 'sendiri';
-    if (!isAdmin && isScopedTeacher) return 'siswa';
+    if (!isAdmin && isScopedTeacher && defaultTab !== 'sendiri') return 'siswa';
     return defaultTab;
   });
+
+  useEffect(() => {
+    if (!canManageStudents) {
+      setActiveTab('sendiri');
+    } else if (!isAdmin && isScopedTeacher) {
+      setActiveTab(defaultTab === 'sendiri' ? 'sendiri' : 'siswa');
+    } else {
+      setActiveTab(defaultTab);
+    }
+  }, [defaultTab, canManageStudents, isAdmin, isScopedTeacher]);
 
   // ---------------------------------------------------------------------------
   // Tab 1: Guru (NIK) State

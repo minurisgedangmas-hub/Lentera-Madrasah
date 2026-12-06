@@ -7,11 +7,10 @@ import {
   BookOpen,
   CalendarCheck,
   CalendarDays,
+  CalendarOff,
   CheckCircle2,
   Download,
-  ExternalLink,
   GraduationCap,
-  Link2,
   Megaphone,
   Printer,
   Shield,
@@ -19,33 +18,43 @@ import {
   ShieldCheck,
   User,
   FileText,
+  Bell,
+  BellRing,
+  Smartphone,
+  Volume2,
+  VolumeX,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { todayIsoDate } from '../lib/validation';
+import {
+  getBrowserNotificationPermission,
+  isExternalSoundEnabled,
+  playNotificationChime,
+  requestBrowserNotificationPermission,
+  setExternalSoundEnabled,
+  showExternalSystemNotification,
+} from '../utils/externalNotifications';
+import {
+  detectIndonesiaHoliday,
+  getMonthlyHolidaySummary,
+} from '../utils/indonesiaHolidays';
 import { AttendancePermitRequestRecord } from '../types/chatAndPermit';
 import { submitParentPermitRequest } from '../services/chatAndPermitService';
-import { collection, onSnapshot, query, orderBy } from 'firebase/firestore';
+import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import * as XLSX from 'xlsx';
 import {
   AnnouncementRecord,
   AssessmentType,
   AttendanceRecord,
-  AttendanceReportLink,
   ClassScheduleRecord,
   GradeRecord,
   SchoolClass,
-  SemesterType,
   StudentRecord,
   StudentViolationRecord,
 } from '../types/school';
 import { ClassScheduleView } from './ClassScheduleView';
-import {
-  AttendanceClassRombelPicker,
-  AttendanceReportIframeBox,
-  formatCurrentMonthIndonesian,
-  matchAttendanceLinkForStudent,
-} from './TeacherPortalViews';
 
 const ASSESSMENT_TYPE_LABELS: Record<AssessmentType, string> = {
   UH: 'Ulangan Harian (UH)',
@@ -70,10 +79,8 @@ export function StudentParentPortalView({
   announcements,
   grades = [],
   studentViolations = [],
-  attendanceReportLinks = [],
   classes = [],
   classSchedules = [],
-  fallbackAbsensiReportUrl,
   initialTab = 'overview',
 }: {
   mode: 'siswa' | 'orangtua';
@@ -82,13 +89,11 @@ export function StudentParentPortalView({
   announcements: AnnouncementRecord[];
   grades?: GradeRecord[];
   studentViolations?: StudentViolationRecord[];
-  attendanceReportLinks?: AttendanceReportLink[];
   classes?: SchoolClass[];
   classSchedules?: ClassScheduleRecord[];
-  fallbackAbsensiReportUrl?: string;
   initialTab?: 'overview' | 'schedule' | 'attendance_monitor' | 'grades' | 'violations' | 'permits';
 }) {
-  const [activeTab, setActiveTab] = useState<'overview' | 'schedule' | 'attendance_monitor' | 'grades' | 'violations' | 'permits'>(initialTab as any);
+  const [activeTab, setActiveTab] = useState<'overview' | 'schedule' | 'attendance_monitor' | 'grades' | 'violations' | 'permits'>(initialTab);
   const { firebaseUser, profile } = useAuth();
   const [permits, setPermits] = useState<AttendancePermitRequestRecord[]>([]);
   const [permitDate, setPermitDate] = useState<string>(() => todayIsoDate());
@@ -98,20 +103,107 @@ export function StudentParentPortalView({
   const [permitFeedback, setPermitFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
-    const q = query(collection(db, 'attendancePermitRequests'), orderBy('createdAt', 'desc'));
-    const unsub = onSnapshot(
-      q,
-      (snap) => {
-        const rows = snap.docs.map((d) => ({ ...(d.data() as AttendancePermitRequestRecord), id: d.id }));
-        setPermits(rows);
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'attendancePermitRequests')
+    if (!firebaseUser || !profile) {
+      setPermits([]);
+      return;
+    }
+    const uid = firebaseUser.uid;
+    const isStaff = profile.role === 'admin' || profile.role === 'guru';
+    const queries = isStaff
+      ? [collection(db, 'attendancePermitRequests')]
+      : [
+          query(collection(db, 'attendancePermitRequests'), where('parentUid', '==', uid)),
+          query(collection(db, 'attendancePermitRequests'), where('studentUid', '==', uid)),
+        ];
+
+    const buckets = new Map<number, AttendancePermitRequestRecord[]>();
+    const sortDesc = (rows: AttendancePermitRequestRecord[]) =>
+      [...rows].sort((a, b) => {
+        const ta = a.createdAt?.toMillis ? a.createdAt.toMillis() : 0;
+        const tb = b.createdAt?.toMillis ? b.createdAt.toMillis() : 0;
+        if (tb !== ta) return tb - ta;
+        return (b.date || '').localeCompare(a.date || '');
+      });
+
+    const unsubs = queries.map((qRef, idx) =>
+      onSnapshot(
+        qRef,
+        (snap) => {
+          buckets.set(
+            idx,
+            snap.docs.map((d) => ({ ...(d.data() as AttendancePermitRequestRecord), id: d.id }))
+          );
+          const merged = new Map<string, AttendancePermitRequestRecord>();
+          for (const rows of buckets.values()) {
+            for (const row of rows) {
+              merged.set(row.id, row);
+            }
+          }
+          setPermits(sortDesc(Array.from(merged.values())));
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'attendancePermitRequests')
+      )
     );
-    return () => unsub();
-  }, []);
+
+    return () => {
+      for (const unsub of unsubs) unsub();
+    };
+  }, [firebaseUser, profile]);
+
+  const [notifPermission, setNotifPermission] = useState(() => getBrowserNotificationPermission());
+  const [soundEnabled, setSoundEnabled] = useState(() => isExternalSoundEnabled());
+  const [testingNotif, setTestingNotif] = useState(false);
+  const [notifStatusText, setNotifStatusText] = useState<string | null>(null);
+
+  const handleRequestNotif = async () => {
+    const res = await requestBrowserNotificationPermission();
+    setNotifPermission(res);
+    if (res === 'granted') {
+      await showExternalSystemNotification({
+        title: 'Lentera Madrasah — Notifikasi Aktif',
+        message: 'Notifikasi luar aplikasi untuk absensi harian & pengumuman madrasah berhasil diaktifkan.',
+        url: '/?tab=absensi',
+        soundKind: 'absensi',
+      });
+      setNotifStatusText('Notifikasi & suara peringatan aktif! Pembaruan absensi dan pengumuman baru akan muncul langsung di layar HP Anda.');
+    } else if (res === 'denied') {
+      setNotifStatusText('Izin notifikasi ditolak oleh browser. Buka setelan browser atau info situs untuk mengizinkan.');
+    } else {
+      setNotifStatusText('Browser Anda membatasi izin notifikasi. Coba buka di tab penuh browser atau pasang aplikasi PWA.');
+    }
+  };
+
+  const handleTestParentNotif = async () => {
+    setTestingNotif(true);
+    setNotifStatusText(null);
+    try {
+      const ok = await showExternalSystemNotification({
+        title: '📋 Uji Coba Notifikasi Absensi & Info',
+        message: 'Tes berhasil! Pemberitahuan absensi harian dan pengumuman akan muncul di luar aplikasi disertai suara.',
+        url: '/?tab=absensi',
+        soundKind: 'absensi',
+      });
+      if (ok) {
+        setNotifStatusText('Notifikasi uji coba & nada suara berhasil dikirim ke layar perangkat Anda!');
+      } else {
+        setNotifStatusText('Tidak dapat memunculkan popup sistem di jendela ini, namun suara peringatan sudah diuji. Pastikan izin notifikasi diizinkan di browser.');
+      }
+    } finally {
+      setTestingNotif(false);
+    }
+  };
+
+  const handleToggleSound = (next: boolean) => {
+    setSoundEnabled(next);
+    setExternalSoundEnabled(next);
+    if (next) {
+      playNotificationChime('absensi');
+    }
+    setNotifStatusText(next ? 'Suara nada notifikasi luar aplikasi aktif.' : 'Suara nada notifikasi luar aplikasi dibisukan.');
+  };
 
   const [selectedStudentId, setSelectedStudentId] = useState<string>('');
-  const [showAllClassLinks, setShowAllClassLinks] = useState(false);
+  const [recapMonth, setRecapMonth] = useState<string>(() => todayIsoDate().slice(0, 7));
 
   useEffect(() => {
     if (students.length > 0 && !students.some((s) => s.id === selectedStudentId)) {
@@ -139,6 +231,7 @@ export function StudentParentPortalView({
     try {
       await submitParentPermitRequest({
         student: activeStudent,
+        studentUid: activeStudent.studentUid || (mode === 'siswa' ? firebaseUser.uid : ''),
         parentUid: profile.uid,
         parentName: profile.displayName || (mode === 'siswa' ? activeStudent.fullName : 'Orang Tua Murid'),
         date: permitDate,
@@ -231,12 +324,33 @@ export function StudentParentPortalView({
     [announcements, mode]
   );
 
-  const currentMonthLabel = useMemo(() => formatCurrentMonthIndonesian(), []);
+  const todayIso = todayIsoDate();
+  const todayHolidayInfo = useMemo(() => detectIndonesiaHoliday(todayIso), [todayIso]);
+  const permitHolidayInfo = useMemo(() => detectIndonesiaHoliday(permitDate), [permitDate]);
+  const monthlyHolidaySummary = useMemo(() => getMonthlyHolidaySummary(recapMonth), [recapMonth]);
 
-  const classAttendanceMatch = useMemo(
-    () => matchAttendanceLinkForStudent(activeStudent, classes, attendanceReportLinks),
-    [activeStudent, classes, attendanceReportLinks]
+  const todayAttendance = useMemo(
+    () => studentAttendance.find((a) => a.date === todayIso) || null,
+    [studentAttendance, todayIso]
   );
+
+  const monthlyStudentAttendance = useMemo(
+    () =>
+      studentAttendance
+        .filter((a) => a.date.startsWith(recapMonth))
+        .sort((a, b) => b.date.localeCompare(a.date)),
+    [studentAttendance, recapMonth]
+  );
+
+  const monthlyStats = useMemo(() => {
+    const hadir = monthlyStudentAttendance.filter((a) => a.status === 'Hadir').length;
+    const izin = monthlyStudentAttendance.filter((a) => a.status === 'Izin').length;
+    const sakit = monthlyStudentAttendance.filter((a) => a.status === 'Sakit').length;
+    const alpha = monthlyStudentAttendance.filter((a) => a.status === 'Alpha').length;
+    const total = monthlyStudentAttendance.length;
+    const rate = total > 0 ? Math.round((hadir / total) * 100) : 0;
+    return { hadir, izin, sakit, alpha, total, rate };
+  }, [monthlyStudentAttendance]);
 
   if (students.length === 0) {
     return (
@@ -393,13 +507,8 @@ export function StudentParentPortalView({
               : 'bg-white text-[#5C6660] border border-[#DDD9CE] hover:bg-[#FAF8F2]'
           }`}
         >
-          <Link2 className="w-3.5 h-3.5" />
-          <span>Pantau Absensi Bulanan</span>
-          {classAttendanceMatch.matchedLink && (
-            <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-[#064E3B] text-[10px] font-bold">
-              Aktif
-            </span>
-          )}
+          <CalendarCheck className="w-3.5 h-3.5" />
+          <span>Rekap Absensi Bulanan ({studentAttendance.length})</span>
         </button>
 
         <button
@@ -454,37 +563,149 @@ export function StudentParentPortalView({
       {/* TAB 1: RINGKASAN & PRESENSI */}
       {activeTab === 'overview' && (
         <div className="space-y-6">
-          {(classAttendanceMatch.matchedLink || attendanceReportLinks.length > 0 || fallbackAbsensiReportUrl) && (
-            <div className="bg-[#FCFBF8] border border-[#B8D5C6] rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-start gap-3">
-                <div className="w-10 h-10 rounded-lg bg-[#064E3B] text-[#F3D88B] flex items-center justify-center shrink-0">
-                  <CalendarCheck className="w-5 h-5" />
+          {/* Card Notifikasi Luar Aplikasi untuk Wali Murid & Siswa */}
+          <div className="bg-[#062C21] text-[#FAF8F2] border border-[#144D3C] rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+              <div className="flex items-start gap-3.5">
+                <div className="w-11 h-11 rounded-xl bg-amber-400/20 border border-amber-300/40 flex items-center justify-center shrink-0">
+                  <BellRing className="w-5 h-5 text-[#F3D88B]" />
                 </div>
                 <div>
-                  <p className="text-xs font-semibold text-[#064E3B]">
-                    Pantau Absensi Bulan Berjalan · {currentMonthLabel}
-                  </p>
-                  <p className="text-sm font-bold text-[#111C18] mt-0.5">
-                    {classAttendanceMatch.matchedLink
-                      ? `Rekap Kehadiran Kelas ${activeStudent?.className} (${classAttendanceMatch.matchedLink.classLevel} · Rombel ${classAttendanceMatch.matchedLink.rombel}) Tersedia`
-                      : `Pantauan Absensi Bulanan Madrasah (${attendanceReportLinks.length} Kelas Terhubung)`}
-                  </p>
-                  <p className="text-xs text-[#5C6660] mt-0.5">
-                    Pantau kehadiran harian selama 1 bulan berjalan secara langsung dari tautan kelas Anda.
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="font-display text-base font-bold text-[#FAF8F2]">
+                      Notifikasi Luar Aplikasi (HP &amp; Desktop)
+                    </h3>
+                    <span
+                      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
+                        notifPermission === 'granted'
+                          ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40'
+                          : notifPermission === 'denied'
+                          ? 'bg-rose-500/20 text-rose-300 border-rose-400/40'
+                          : 'bg-amber-500/20 text-amber-300 border-amber-400/40'
+                      }`}
+                    >
+                      {notifPermission === 'granted'
+                        ? '● Notifikasi Aktif'
+                        : notifPermission === 'denied'
+                        ? '● Izin Diblokir'
+                        : '● Belum Diaktifkan'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#C6DDD4] mt-1 leading-relaxed max-w-2xl">
+                    Dapatkan pemberitahuan langsung di layar HP atau komputer Anda saat ada pengumuman kegiatan,
+                    pembaruan info madrasah, atau rekap kehadiran harian siswa—bahkan saat aplikasi sedang ditutup.
                   </p>
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setActiveTab('attendance_monitor')}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#064E3B] text-[#FAF8F2] text-xs font-semibold hover:bg-[#04392B] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <span>Buka Pantauan Absensi</span>
-                <ArrowRight className="w-3.5 h-3.5 text-[#F3D88B]" />
-              </button>
+              <div className="flex flex-wrap items-center gap-2.5 sm:self-center shrink-0">
+                {notifPermission !== 'granted' ? (
+                  <button
+                    type="button"
+                    onClick={handleRequestNotif}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#D4A74A] hover:bg-[#C2963B] text-[#062C21] text-xs font-bold transition-colors shadow-sm cursor-pointer"
+                  >
+                    <Smartphone className="w-4 h-4 text-[#062C21]" />
+                    <span>Aktifkan Notifikasi di HP</span>
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      disabled={testingNotif}
+                      onClick={handleTestParentNotif}
+                      className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-[#FAF8F2] text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      <Bell className="w-3.5 h-3.5 text-[#F3D88B]" />
+                      <span>{testingNotif ? 'Mengirim...' : 'Uji Coba Notifikasi'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleToggleSound(!soundEnabled)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+                        soundEnabled
+                          ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300'
+                          : 'bg-white/5 border-white/15 text-[#C6DDD4]'
+                      }`}
+                      title={soundEnabled ? 'Suara notifikasi aktif' : 'Suara notifikasi senyap'}
+                    >
+                      {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+                      <span>{soundEnabled ? 'Suara Aktif' : 'Senyap'}</span>
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
-          )}
+
+            {notifStatusText && (
+              <div className="p-3 rounded-lg bg-black/30 border border-white/10 text-xs text-[#FAF8F2] flex items-center justify-between gap-2">
+                <span>{notifStatusText}</span>
+                <button
+                  type="button"
+                  onClick={() => setNotifStatusText(null)}
+                  className="text-slate-400 hover:text-white p-0.5 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            <div className="pt-2 border-t border-white/10 flex flex-col sm:flex-row sm:items-center justify-between text-[11px] text-[#A3C7B9] gap-2">
+              <span className="flex items-center gap-1.5">
+                <Smartphone className="w-3.5 h-3.5 text-[#F3D88B] shrink-0" />
+                <span>
+                  <strong>Untuk pengguna aplikasi di HP:</strong> Notifikasi absensi harian dan pengumuman madrasah akan otomatis muncul di layar HP disertai nada suara.
+                </span>
+              </span>
+            </div>
+          </div>
+
+          <div className="bg-[#FCFBF8] border border-[#B8D5C6] rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <div
+                className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 ${
+                  todayHolidayInfo.isHoliday
+                    ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                    : 'bg-[#064E3B] text-[#F3D88B]'
+                }`}
+              >
+                {todayHolidayInfo.isHoliday ? (
+                  <CalendarOff className="w-5 h-5" />
+                ) : (
+                  <CalendarCheck className="w-5 h-5" />
+                )}
+              </div>
+              <div>
+                <p className="text-xs font-semibold text-[#064E3B]">
+                  Absensi Harian Madrasah · {todayIso}
+                </p>
+                <p className="text-sm font-bold text-[#111C18] mt-0.5">
+                  {todayHolidayInfo.isHoliday
+                    ? todayHolidayInfo.title
+                    : todayAttendance
+                    ? `Kehadiran Hari Ini: ${todayAttendance.status}${
+                        todayAttendance.notes ? ` (${todayAttendance.notes})` : ''
+                      }`
+                    : `Belum ada catatan absensi hari ini untuk ${activeStudent?.fullName}`}
+                </p>
+                <p className="text-xs text-[#5C6660] mt-0.5">
+                  {todayHolidayInfo.isHoliday
+                    ? todayHolidayInfo.description
+                    : 'Data kehadiran langsung disinkronkan dari absensi guru & scan barcode di Lentera Madrasah.'}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('attendance_monitor')}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#064E3B] text-[#FAF8F2] text-xs font-semibold hover:bg-[#04392B] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <span>Buka Rekap Absensi Bulanan</span>
+              <ArrowRight className="w-3.5 h-3.5 text-[#F3D88B]" />
+            </button>
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl p-5">
               <p className="text-xs font-medium text-[#5C6660]">Tingkat Kehadiran</p>
@@ -613,77 +834,163 @@ export function StudentParentPortalView({
         </div>
       )}
 
-      {/* TAB 1b: PANTAU ABSENSI BULAN BERJALAN PER KELAS */}
+      {/* TAB 1b: REKAP ABSENSI HARIAN & BULANAN INTERNAL */}
       {activeTab === 'attendance_monitor' && (
         <div className="space-y-5">
           <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-[#064E3B] text-xs font-semibold mb-1.5">
                 <CalendarCheck className="w-3.5 h-3.5" />
-                <span>Bulan Berjalan: {currentMonthLabel}</span>
+                <span>Rekap Internal Lentera Madrasah</span>
               </div>
               <h2 className="font-display text-lg font-bold text-[#111C18]">
-                Pantau Absensi Siswa — Kelas {activeStudent?.className}
+                Rekap Absensi Bulanan — {activeStudent?.fullName} (Kelas {activeStudent?.className})
               </h2>
               <p className="text-xs text-[#5C6660] mt-1">
-                {classAttendanceMatch.matchedLink
-                  ? `Menampilkan tautan rekap absensi resmi untuk ${classAttendanceMatch.matchedLink.classLevel} · Rombel ${classAttendanceMatch.matchedLink.rombel}.`
-                  : 'Menampilkan tautan pantauan absensi siswa untuk 1 bulan berjalan.'}
+                Kalender efektif {monthlyHolidaySummary.effectiveSchoolDays} hari · {monthlyHolidaySummary.sundays.length} hari Minggu &amp; {monthlyHolidaySummary.nationalHolidays.length} Libur Nasional.
               </p>
             </div>
 
-            {attendanceReportLinks.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                {classAttendanceMatch.matchedLink && (
-                  <a
-                    href={classAttendanceMatch.matchedLink.reportUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#064E3B] text-[#FAF8F2] text-xs font-semibold hover:bg-[#04392B] transition-colors"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5 text-[#F3D88B]" />
-                    <span>Buka Link Absensi Kelas</span>
-                  </a>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setShowAllClassLinks((prev) => !prev)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#D4CFC2] bg-white text-xs font-semibold text-[#111C18] hover:bg-[#F5F3EC] cursor-pointer"
-                >
-                  <span>{showAllClassLinks ? 'Fokus Kelas Saya' : 'Pilih Kelas Lain'}</span>
-                </button>
-              </div>
-            )}
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <input
+                type="month"
+                value={recapMonth}
+                onChange={(e) => setRecapMonth(e.target.value || todayIsoDate().slice(0, 7))}
+                className="px-3 py-2 rounded-lg border border-[#D4CFC2] bg-white text-sm text-[#111C18] font-mono tabular-nums"
+              />
+              <button
+                type="button"
+                onClick={() => setActiveTab('permits')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#064E3B] text-[#FAF8F2] text-xs font-semibold hover:bg-[#04392B] transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <FileText className="w-3.5 h-3.5 text-[#F3D88B]" />
+                <span>Ajukan Izin / Sakit</span>
+              </button>
+            </div>
           </div>
 
-          {!showAllClassLinks && classAttendanceMatch.matchedLink ? (
-            <AttendanceReportIframeBox
-              reportUrl={classAttendanceMatch.matchedLink.reportUrl}
-              titleLabel={`Pantau Absensi ${currentMonthLabel} · ${classAttendanceMatch.matchedLink.classLevel} — Rombel ${classAttendanceMatch.matchedLink.rombel}`}
-            />
-          ) : attendanceReportLinks.length > 0 ? (
-            <AttendanceClassRombelPicker
-              links={attendanceReportLinks}
-              preferredLinkId={classAttendanceMatch.matchedLink?.id}
-            />
-          ) : fallbackAbsensiReportUrl ? (
-            <AttendanceReportIframeBox
-              reportUrl={fallbackAbsensiReportUrl}
-              titleLabel={`Pantau Absensi ${currentMonthLabel} · Madrasah`}
-            />
-          ) : (
-            <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl p-8 text-center">
-              <div className="w-12 h-12 mx-auto rounded-xl bg-[#062C21] text-[#F3D88B] flex items-center justify-center mb-3">
-                <CalendarCheck className="w-6 h-6" />
-              </div>
-              <h3 className="font-display text-base font-bold text-[#111C18]">
-                Link Pantau Absensi Kelas {activeStudent?.className} Belum Tersedia
-              </h3>
-              <p className="text-xs text-[#4A5550] max-w-md mx-auto mt-1.5 leading-relaxed">
-                Wali Kelas atau Admin Madrasah belum menempelkan tautan pantauan absensi bulan {currentMonthLabel} untuk kelas Anda. Silakan hubungi Wali Kelas Anda.
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+            <div className="p-4 rounded-xl border border-[#DDD9CE] bg-[#FCFBF8]">
+              <p className="text-xs text-[#5C6660]">Persentase Hadir</p>
+              <p className="font-mono tabular-nums text-2xl font-bold text-[#064E3B] mt-1">
+                {monthlyStats.total > 0 ? `${monthlyStats.rate}%` : '-'}
               </p>
             </div>
+            <div className="p-4 rounded-xl border border-[#DDD9CE] bg-[#FCFBF8]">
+              <p className="text-xs text-[#5C6660]">Hadir</p>
+              <p className="font-mono tabular-nums text-2xl font-bold text-[#064E3B] mt-1">
+                {monthlyStats.hadir}
+              </p>
+            </div>
+            <div className="p-4 rounded-xl border border-[#DDD9CE] bg-[#FCFBF8]">
+              <p className="text-xs text-[#5C6660]">Izin</p>
+              <p className="font-mono tabular-nums text-2xl font-bold text-sky-700 mt-1">
+                {monthlyStats.izin}
+              </p>
+            </div>
+            <div className="p-4 rounded-xl border border-[#DDD9CE] bg-[#FCFBF8]">
+              <p className="text-xs text-[#5C6660]">Sakit</p>
+              <p className="font-mono tabular-nums text-2xl font-bold text-amber-700 mt-1">
+                {monthlyStats.sakit}
+              </p>
+            </div>
+            <div className="p-4 rounded-xl border border-[#DDD9CE] bg-[#FCFBF8] col-span-2 sm:col-span-1">
+              <p className="text-xs text-[#5C6660]">Alpha</p>
+              <p className="font-mono tabular-nums text-2xl font-bold text-red-700 mt-1">
+                {monthlyStats.alpha}
+              </p>
+            </div>
+          </div>
+
+          {monthlyHolidaySummary.nationalHolidays.length > 0 && (
+            <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-xs text-amber-950 space-y-2">
+              <p className="font-bold flex items-center gap-1.5">
+                <CalendarOff className="w-4 h-4 text-amber-800" />
+                <span>Hari Libur Nasional Terdeteksi Bulan {recapMonth}</span>
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {monthlyHolidaySummary.nationalHolidays.map((h) => (
+                  <span
+                    key={h.isoDate}
+                    className="px-2.5 py-1 rounded-md bg-white border border-amber-200 text-amber-900 font-medium"
+                  >
+                    <span className="font-mono tabular-nums">{h.isoDate}</span> ({h.dayName}) — {h.name}
+                  </span>
+                ))}
+              </div>
+            </div>
           )}
+
+          <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl overflow-hidden">
+            <div className="px-5 py-3.5 bg-[#F5F3EC] border-b border-[#EAE6DB] flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-[#111C18]">
+                Catatan Absensi Harian ({monthlyStudentAttendance.length} hari tercatat)
+              </h3>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-[#EAE6DB] bg-[#F5F3EC]/70 text-xs font-medium text-[#5C6660]">
+                    <th className="py-3 px-4">Tanggal</th>
+                    <th className="py-3 px-4">Hari</th>
+                    <th className="py-3 px-4">Status</th>
+                    <th className="py-3 px-4">Dicatat Oleh</th>
+                    <th className="py-3 px-4">Keterangan</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EFECE2] text-sm">
+                  {monthlyStudentAttendance.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-10 text-center text-[#5C6660]">
+                        Belum ada catatan absensi pada bulan {recapMonth}.
+                      </td>
+                    </tr>
+                  ) : (
+                    monthlyStudentAttendance.map((a) => {
+                      const dInfo = detectIndonesiaHoliday(a.date);
+                      return (
+                        <tr key={a.id} className="hover:bg-[#F5F3EC]/70">
+                          <td className="py-3 px-4 font-mono text-xs tabular-nums text-[#111C18]">
+                            {a.date}
+                          </td>
+                          <td className="py-3 px-4 text-xs text-[#4A5550]">
+                            {dInfo.dayName}
+                            {dInfo.isHoliday && (
+                              <span className="ml-1.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-semibold">
+                                {dInfo.isNationalHoliday ? 'Libur Nasional' : 'Minggu'}
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-3 px-4">
+                            <span
+                              className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
+                                a.status === 'Hadir'
+                                  ? 'text-[#064E3B]'
+                                  : a.status === 'Alpha'
+                                  ? 'text-red-700'
+                                  : a.status === 'Izin'
+                                  ? 'text-sky-700'
+                                  : 'text-amber-700'
+                              }`}
+                            >
+                              {a.status === 'Hadir' ? (
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                              ) : (
+                                <AlertCircle className="w-3.5 h-3.5" />
+                              )}
+                              <span>{a.status}</span>
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-xs text-[#4A5550]">{a.teacherName}</td>
+                          <td className="py-3 px-4 text-xs text-[#4A5550]">{a.notes || '-'}</td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
       )}
 
@@ -971,6 +1278,11 @@ export function StudentParentPortalView({
                   className="w-full px-3 py-2 rounded-lg border border-[#D4CFC2] bg-white text-sm"
                   required
                 />
+                {permitHolidayInfo.isHoliday && (
+                  <p className="text-[11px] text-amber-800 font-medium mt-1">
+                    Catatan: Tanggal ini adalah {permitHolidayInfo.title}.
+                  </p>
+                )}
               </div>
 
               <div>

@@ -4,6 +4,7 @@ export interface AttendancePermitRequestRecord {
   id: string;
   studentId: string;
   studentName: string;
+  studentUid?: string;
   classId: string;
   className: string;
   parentUid: string;

@@ -88,8 +88,6 @@ function reviveSerializedValues(value: unknown): unknown {
 export function BackupRestoreView({ madrasahName }: { madrasahName?: string }) {
   const { firebaseUser, profile } = useAuth();
   const isAdmin = profile?.role === 'admin';
-  const isTokenAdmin =
-    firebaseUser?.email?.toLowerCase() === 'hagoyalitu@gmail.com';
 
   const [loading, setLoading] = useState(false);
   const [exportStats, setExportStats] = useState<Record<string, number> | null>(null);
@@ -118,7 +116,7 @@ export function BackupRestoreView({ madrasahName }: { madrasahName?: string }) {
     const uid = firebaseUser.uid;
     const emailLower = (firebaseUser.email || '').toLowerCase();
 
-    if (isTokenAdmin) {
+    if (isAdmin) {
       const snap = await getDocs(collection(db, colName));
       return snap.docs.map((d) => ({ __id: d.id, ...d.data() }));
     }

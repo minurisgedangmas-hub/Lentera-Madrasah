@@ -7,6 +7,8 @@ import {
   Check,
   Megaphone,
   Smartphone,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
@@ -16,8 +18,11 @@ import {
   getBrowserNotificationPermission,
   isAppBadgeSupported,
   isExternalNotifEnabled,
+  isExternalSoundEnabled,
+  playNotificationChime,
   requestBrowserNotificationPermission,
   setExternalNotifEnabled,
+  setExternalSoundEnabled,
   showExternalSystemNotification,
   syncAppBadge,
 } from '../utils/externalNotifications';
@@ -113,7 +118,11 @@ export function NotificationToast({
             }}
             className="mt-2 text-xs font-medium text-[#064E3B] hover:text-[#04392B] cursor-pointer"
           >
-            Lihat Semua Notifikasi
+            {notification.relatedId?.startsWith('chat_')
+              ? 'Buka Obrolan Grup'
+              : notification.relatedId?.startsWith('permit_')
+              ? 'Buka Pengajuan Izin'
+              : 'Lihat Semua Notifikasi'}
           </button>
         </div>
       </div>
@@ -256,6 +265,7 @@ export function NotificationCenterPage({
   const [filterType, setFilterType] = useState<'semua' | NotificationType>('semua');
   const [permission, setPermission] = useState(() => getBrowserNotificationPermission());
   const [externalEnabled, setExternalEnabled] = useState(() => isExternalNotifEnabled());
+  const [soundEnabled, setSoundEnabled] = useState(() => isExternalSoundEnabled());
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const badgeSupported = isAppBadgeSupported();
   const uid = firebaseUser?.uid || '';
@@ -284,12 +294,13 @@ export function NotificationCenterPage({
           message:
             unreadTotal > 0
               ? `Notifikasi aktif! Saat ini ada ${unreadTotal} pemberitahuan belum dibaca.`
-              : 'Notifikasi perangkat aktif. Pemberitahuan baru akan muncul di luar aplikasi.',
+              : 'Notifikasi perangkat aktif. Pemberitahuan absensi & info baru akan muncul di luar aplikasi.',
+          soundKind: 'absensi',
         },
         unreadTotal
       );
       setStatusMessage(
-        'Izin notifikasi perangkat aktif! Angka lencana ikon aplikasi & judul tab otomatis mengikuti jumlah notifikasi yang belum dibaca.'
+        'Izin notifikasi perangkat & suara peringatan aktif! Notifikasi absensi harian, nilai, dan pengumuman akan muncul di luar aplikasi.'
       );
     } else if (result === 'denied') {
       setStatusMessage(
@@ -307,8 +318,21 @@ export function NotificationCenterPage({
     setExternalNotifEnabled(next);
     setStatusMessage(
       next
-        ? 'Notifikasi perangkat otomatis saat ada pemberitahuan baru diaktifkan.'
+        ? 'Notifikasi perangkat otomatis saat ada absensi / info baru diaktifkan.'
         : 'Notifikasi popup perangkat dimatikan (angka lencana ikon tetap disinkronkan).'
+    );
+  };
+
+  const handleToggleSound = (next: boolean) => {
+    setSoundEnabled(next);
+    setExternalSoundEnabled(next);
+    if (next) {
+      playNotificationChime('absensi');
+    }
+    setStatusMessage(
+      next
+        ? 'Suara nada notifikasi absensi & pengumuman luar aplikasi diaktifkan.'
+        : 'Suara nada notifikasi luar aplikasi dibisukan (notifikasi tetap muncul senyap).'
     );
   };
 
@@ -317,14 +341,16 @@ export function NotificationCenterPage({
     await syncAppBadge(testCount);
     const shown = await showExternalSystemNotification(
       {
-        title: 'Tes Notifikasi Lentera Madrasah',
-        message: `Terdapat ${testCount} pemberitahuan baru dari madrasah.`,
+        title: '📋 Uji Notifikasi Absensi & Info Madrasah',
+        message: `Contoh notifikasi absensi siswa dengan suara (${testCount} pemberitahuan aktif).`,
+        url: '/?tab=absensi',
+        soundKind: 'absensi',
       },
       testCount
     );
     setStatusMessage(
       shown
-        ? `Notifikasi perangkat & angka lencana (${testCount}) berhasil dikirim! Jika sebelumnya 0 belum dibaca, angka lencana akan kembali ke ${unreadTotal} saat data disinkronkan.`
+        ? `Notifikasi absensi luar aplikasi & nada suara (${testCount}) berhasil dikirim!`
         : 'Tidak dapat menampilkan notifikasi perangkat dari konteks ini. Pastikan izin notifikasi browser aktif dan aplikasi dibuka di tab penuh / terinstal (PWA).'
     );
   };
@@ -382,12 +408,25 @@ export function NotificationCenterPage({
                 </span>
               </div>
               <p className="text-xs sm:text-sm text-[#D4E7E0] mt-1 leading-relaxed">
-                Saat aplikasi sudah diinstal (PWA) ke layar utama HP atau desktop, jumlah notifikasi belum dibaca akan otomatis muncul sebagai angka/titik lencana pada ikon aplikasi dan judul tab browser, disertai notifikasi sistem ketika pemberitahuan baru masuk.
+                Saat aplikasi sudah diinstal (PWA) ke layar utama HP atau desktop, notifikasi absensi harian, nilai, dan pengumuman akan muncul langsung di luar aplikasi disertai nada suara serta angka lencana pada ikon aplikasi.
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => handleToggleSound(!soundEnabled)}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+                soundEnabled
+                  ? 'bg-emerald-600/30 text-emerald-100 border-emerald-400/50 hover:bg-emerald-600/45'
+                  : 'bg-[#0B3A2C] text-[#C6DDD4] border-[#2C6B57] hover:bg-[#104A39]'
+              }`}
+            >
+              {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+              <span>{soundEnabled ? 'Suara Aktif' : 'Suara Senyap'}</span>
+            </button>
+
             {permission === 'default' && (
               <button
                 type="button"
@@ -418,7 +457,7 @@ export function NotificationCenterPage({
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-400 text-slate-950 text-xs font-bold hover:from-amber-300 hover:to-yellow-300 cursor-pointer whitespace-nowrap"
                 >
                   <BellRing className="w-3.5 h-3.5" />
-                  <span>Uji Notifikasi</span>
+                  <span>Uji Notif Absensi + Suara</span>
                 </button>
               </>
             )}

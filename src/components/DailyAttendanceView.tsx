@@ -3,11 +3,11 @@ import {
   AlertCircle,
   BookOpen,
   CalendarCheck,
+  CalendarOff,
   CheckCheck,
   CheckCircle2,
   ClipboardList,
   FileSpreadsheet,
-  Link2,
   Printer,
   ScanBarcode,
   Search,
@@ -23,15 +23,21 @@ import {
 } from '../services/schoolService';
 import {
   AttendanceRecord,
-  AttendanceReportLink,
   AttendanceStatus,
   SchoolClass,
   StudentRecord,
 } from '../types/school';
-import { AbsensiPreviewView } from './TeacherPortalViews';
+import {
+  isExternalNotifEnabled,
+  showExternalSystemNotification,
+} from '../utils/externalNotifications';
+import {
+  detectIndonesiaHoliday,
+  getMonthlyHolidaySummary,
+} from '../utils/indonesiaHolidays';
 import { BarcodeAttendancePanel } from './BarcodeAttendancePanel';
 
-type AttendanceViewTab = 'daily' | 'barcode' | 'recap' | 'links';
+type AttendanceViewTab = 'daily' | 'barcode' | 'recap';
 
 const ATTENDANCE_STATUSES: AttendanceStatus[] = ['Hadir', 'Izin', 'Sakit', 'Alpha'];
 
@@ -68,12 +74,8 @@ export function DailyAttendanceView({
   classes,
   students,
   attendance,
-  links,
-  fallbackAbsensiReportUrl,
   madrasahName,
   canEdit,
-  isAdmin,
-  isScopedTeacherAccount = false,
   classTeacherUidsMap = {},
   initialTarget,
   onConsumeInitialTarget,
@@ -82,12 +84,8 @@ export function DailyAttendanceView({
   classes: SchoolClass[];
   students: StudentRecord[];
   attendance: AttendanceRecord[];
-  links: AttendanceReportLink[];
-  fallbackAbsensiReportUrl?: string;
   madrasahName?: string;
   canEdit: boolean;
-  isAdmin: boolean;
-  isScopedTeacherAccount?: boolean;
   classTeacherUidsMap?: Record<string, string[]>;
   initialTarget?: { classId?: string; date?: string; tab?: AttendanceViewTab } | null;
   onConsumeInitialTarget?: () => void;
@@ -98,6 +96,7 @@ export function DailyAttendanceView({
 
   const [selectedClassId, setSelectedClassId] = useState<string>('');
   const [selectedDate, setSelectedDate] = useState<string>(() => todayIsoDate());
+  const [allowHolidayOverride, setAllowHolidayOverride] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('semua');
   const [sendNotifications, setSendNotifications] = useState(true);
@@ -105,13 +104,21 @@ export function DailyAttendanceView({
   const [recapMonth, setRecapMonth] = useState<string>(() => todayIsoDate().slice(0, 7));
 
   const [draftMap, setDraftMap] = useState<
-    Record<string, { status: AttendanceStatus; notes: string }>
+    Record<string, { status: AttendanceStatus | null; notes: string }>
   >({});
   const [saving, setSaving] = useState(false);
   const [clearingDay, setClearingDay] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null
   );
+
+  const holidayInfo = useMemo(() => detectIndonesiaHoliday(selectedDate), [selectedDate]);
+  const isHolidayLocked = holidayInfo.isHoliday && !allowHolidayOverride;
+  const isEditableToday = canEdit && !isHolidayLocked;
+
+  useEffect(() => {
+    setAllowHolidayOverride(false);
+  }, [selectedDate]);
 
   // Sync default class selection
   useEffect(() => {
@@ -168,12 +175,13 @@ export function DailyAttendanceView({
   }, [attendance, selectedClassId, selectedDate]);
 
   // Reset / hydrate draft entries whenever selected class, date, or stored attendance changes
+  // Students without an existing database record start with status: null (not pre-selected Hadir)
   useEffect(() => {
-    const nextDraft: Record<string, { status: AttendanceStatus; notes: string }> = {};
+    const nextDraft: Record<string, { status: AttendanceStatus | null; notes: string }> = {};
     for (const stu of classStudents) {
       const existing = existingForDateByStudentId[stu.id];
       nextDraft[stu.id] = {
-        status: existing ? existing.status : 'Hadir',
+        status: existing ? existing.status : null,
         notes: existing ? existing.notes || '' : '',
       };
     }
@@ -190,30 +198,35 @@ export function DailyAttendanceView({
     let izin = 0;
     let sakit = 0;
     let alpha = 0;
+    let belumDipilih = 0;
 
     for (const stu of classStudents) {
-      const status = draftMap[stu.id]?.status || 'Hadir';
+      const status = draftMap[stu.id]?.status ?? null;
       if (status === 'Hadir') hadir += 1;
       else if (status === 'Izin') izin += 1;
       else if (status === 'Sakit') sakit += 1;
       else if (status === 'Alpha') alpha += 1;
+      else belumDipilih += 1;
     }
 
     const total = classStudents.length;
-    const rate = total > 0 ? Math.round((hadir / total) * 100) : 0;
-    return { total, hadir, izin, sakit, alpha, rate };
+    const selectedCount = total - belumDipilih;
+    const rate = selectedCount > 0 ? Math.round((hadir / selectedCount) * 100) : 0;
+    return { total, hadir, izin, sakit, alpha, belumDipilih, selectedCount, rate };
   }, [classStudents, draftMap]);
 
   const filteredStudents = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return classStudents.filter((stu) => {
-      const entryStatus = draftMap[stu.id]?.status || 'Hadir';
+      const entryStatus = draftMap[stu.id]?.status ?? null;
       const isRecorded = Boolean(existingForDateByStudentId[stu.id]);
 
+      if (statusFilter === 'belum_dipilih' && entryStatus !== null) return false;
       if (statusFilter === 'belum_diisi' && isRecorded) return false;
       if (
         statusFilter !== 'semua' &&
         statusFilter !== 'belum_diisi' &&
+        statusFilter !== 'belum_dipilih' &&
         entryStatus !== statusFilter
       ) {
         return false;
@@ -230,6 +243,7 @@ export function DailyAttendanceView({
   }, [classStudents, draftMap, existingForDateByStudentId, searchQuery, statusFilter]);
 
   const handleSetStudentStatus = (studentId: string, status: AttendanceStatus) => {
+    if (!isEditableToday) return;
     setDraftMap((prev) => ({
       ...prev,
       [studentId]: {
@@ -240,16 +254,18 @@ export function DailyAttendanceView({
   };
 
   const handleSetStudentNotes = (studentId: string, notes: string) => {
+    if (!isEditableToday) return;
     setDraftMap((prev) => ({
       ...prev,
       [studentId]: {
-        status: prev[studentId]?.status || 'Hadir',
+        status: prev[studentId]?.status ?? null,
         notes,
       },
     }));
   };
 
   const handleMarkAllPresent = () => {
+    if (!isEditableToday) return;
     setDraftMap((prev) => {
       const next = { ...prev };
       for (const stu of filteredStudents) {
@@ -268,6 +284,13 @@ export function DailyAttendanceView({
 
   const handleSaveBatch = async () => {
     if (!firebaseUser || !profile || !canEdit) return;
+    if (isHolidayLocked) {
+      setFeedback({
+        type: 'error',
+        text: `${holidayInfo.title}. Aktifkan opsi kegiatan khusus jika tetap ingin mengisi absensi pada hari libur.`,
+      });
+      return;
+    }
     if (!activeClass) {
       setFeedback({ type: 'error', text: 'Pilih kelas terlebih dahulu.' });
       return;
@@ -277,18 +300,32 @@ export function DailyAttendanceView({
       return;
     }
 
+    const selectedEntries = classStudents
+      .filter((stu) => {
+        const status = draftMap[stu.id]?.status;
+        return status !== null && status !== undefined;
+      })
+      .map((stu) => ({
+        student: stu,
+        status: draftMap[stu.id]!.status as AttendanceStatus,
+        notes: draftMap[stu.id]?.notes || '',
+      }));
+
+    if (selectedEntries.length === 0) {
+      setFeedback({
+        type: 'error',
+        text: 'Belum ada siswa yang dipilih status kehadirannya. Pilih status per siswa atau klik "Tandai Semua Hadir".',
+      });
+      return;
+    }
+
     setSaving(true);
     setFeedback(null);
     try {
       const mappedTeacherUids = classTeacherUidsMap[activeClass.id] || [];
-      const entries = classStudents.map((stu) => ({
-        student: stu,
-        status: draftMap[stu.id]?.status || 'Hadir',
-        notes: draftMap[stu.id]?.notes || '',
-      }));
 
       await recordAttendanceBatchWithNotifications({
-        entries,
+        entries: selectedEntries,
         date: selectedDate,
         teacherUid: firebaseUser.uid,
         teacherName: profile.displayName,
@@ -303,12 +340,25 @@ export function DailyAttendanceView({
         sendNotifications,
       });
 
+      const unselectedCount = classStudents.length - selectedEntries.length;
       setFeedback({
         type: 'success',
         text: `Absensi harian Kelas ${activeClass.name} tanggal ${formatLongIndonesianDate(
           selectedDate
-        )} (${entries.length} siswa) berhasil disimpan.`,
+        )} (${selectedEntries.length} siswa) berhasil disimpan.${
+          unselectedCount > 0 ? ` ${unselectedCount} siswa belum dipilih sehingga tidak ikut disimpan.` : ''
+        }`,
       });
+
+      if (sendNotifications && isExternalNotifEnabled()) {
+        void showExternalSystemNotification({
+          id: `att_save_${activeClass.id}_${selectedDate}`,
+          title: `✅ Absensi Kelas ${activeClass.name} Tersimpan`,
+          message: `${selectedEntries.length} siswa tercatat pada ${formatLongIndonesianDate(selectedDate)}.`,
+          url: '/?tab=absensi',
+          soundKind: 'absensi',
+        });
+      }
     } catch (err) {
       setFeedback({
         type: 'error',
@@ -373,6 +423,11 @@ export function DailyAttendanceView({
 
     return { rows, uniqueDays };
   }, [attendance, selectedClassId, recapMonth, classStudents]);
+
+  const monthlyHolidaySummary = useMemo(
+    () => getMonthlyHolidaySummary(recapMonth),
+    [recapMonth]
+  );
 
   const handleExportRecapExcel = () => {
     if (!activeClass) return;
@@ -457,19 +512,6 @@ export function DailyAttendanceView({
             <ClipboardList className="w-3.5 h-3.5" />
             <span>Rekapitulasi Bulanan</span>
           </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveSubtab('links')}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-              activeSubtab === 'links'
-                ? 'bg-[#064E3B] text-[#FAF8F2]'
-                : 'bg-[#FCFBF8] text-[#4A5550] border border-[#DDD9CE] hover:bg-[#F5F3EC]'
-            }`}
-          >
-            <Link2 className="w-3.5 h-3.5" />
-            <span>Link Pantau Bulanan ({links.length})</span>
-          </button>
         </div>
 
         {onOpenTeachingJournal && (activeSubtab === 'daily' || activeSubtab === 'barcode') && activeClass && (
@@ -515,19 +557,6 @@ export function DailyAttendanceView({
         />
       )}
 
-      {activeSubtab === 'links' && (
-        <AbsensiPreviewView
-          links={links}
-          classes={classes}
-          fallbackAbsensiReportUrl={fallbackAbsensiReportUrl}
-          madrasahName={madrasahName}
-          canEdit={canEdit}
-          isAdmin={isAdmin}
-          isScopedTeacherAccount={isScopedTeacherAccount}
-          classTeacherUidsMap={classTeacherUidsMap}
-        />
-      )}
-
       {activeSubtab === 'daily' && (
         <div className="space-y-5">
           {/* Header */}
@@ -537,7 +566,7 @@ export function DailyAttendanceView({
                 Absensi Harian Siswa Madrasah
               </h1>
               <p className="text-sm text-[#4A5550] mt-1">
-                Catat kehadiran harian (Hadir, Izin, Sakit, Alpha) per kelas. Rekap otomatis tersinkron ke Jurnal Mengajar dan akun Siswa/Orang Tua.
+                Pilih status kehadiran siswa secara manual (belum terpilih otomatis) atau gunakan Scan Barcode NISN. Hari Minggu dan Libur Nasional dideteksi otomatis.
               </p>
             </div>
 
@@ -556,8 +585,9 @@ export function DailyAttendanceView({
                 <>
                   <button
                     type="button"
+                    disabled={!isEditableToday}
                     onClick={handleMarkAllPresent}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#D4CFC2] bg-white text-xs font-semibold text-[#111C18] hover:bg-[#F5F3EC] transition-colors whitespace-nowrap cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#D4CFC2] bg-white text-xs font-semibold text-[#111C18] hover:bg-[#F5F3EC] transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
                   >
                     <CheckCheck className="w-3.5 h-3.5 text-[#064E3B]" />
                     <span>Tandai Semua Hadir</span>
@@ -566,22 +596,49 @@ export function DailyAttendanceView({
                   <button
                     type="button"
                     onClick={() => void handleSaveBatch()}
-                    disabled={saving}
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#064E3B] text-[#FAF8F2] text-xs sm:text-sm font-semibold hover:bg-[#04392B] transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60"
+                    disabled={saving || !isEditableToday || dailySummary.selectedCount === 0}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#064E3B] text-[#FAF8F2] text-xs sm:text-sm font-semibold hover:bg-[#04392B] transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
                   >
                     <CalendarCheck className="w-4 h-4" />
                     <span>
                       {saving
                         ? 'Menyimpan...'
                         : recordedCount > 0
-                        ? 'Perbarui Absensi Harian'
-                        : 'Simpan Absensi Harian'}
+                        ? `Perbarui Absensi (${dailySummary.selectedCount})`
+                        : `Simpan Absensi (${dailySummary.selectedCount})`}
                     </span>
                   </button>
                 </>
               )}
             </div>
           </div>
+
+          {holidayInfo.isHoliday && (
+            <div className="p-4 rounded-xl border border-amber-300 bg-amber-50 text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-lg bg-amber-200/70 text-amber-900 flex items-center justify-center shrink-0 mt-0.5">
+                  <CalendarOff className="w-5 h-5" />
+                </div>
+                <div>
+                  <p className="text-sm font-bold">{holidayInfo.title}</p>
+                  <p className="text-xs text-amber-900/90 mt-0.5 leading-relaxed">
+                    {holidayInfo.description}
+                  </p>
+                </div>
+              </div>
+              {canEdit && (
+                <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-amber-300 bg-white text-xs font-semibold text-amber-950 cursor-pointer shrink-0 select-none">
+                  <input
+                    type="checkbox"
+                    checked={allowHolidayOverride}
+                    onChange={(e) => setAllowHolidayOverride(e.target.checked)}
+                    className="rounded border-amber-400 text-[#064E3B] focus:ring-[#064E3B]"
+                  />
+                  <span>Buka absensi (kegiatan khusus)</span>
+                </label>
+              )}
+            </div>
+          )}
 
           {feedback && (
             <div
@@ -668,6 +725,7 @@ export function DailyAttendanceView({
                   className="w-full px-3 py-2 rounded-lg border border-[#D4CFC2] bg-white text-sm text-[#111C18] focus:outline-none focus:ring-2 focus:ring-[#064E3B]/25 focus:border-[#064E3B]"
                 >
                   <option value="semua">Semua Status</option>
+                  <option value="belum_dipilih">Belum Dipilih ({dailySummary.belumDipilih})</option>
                   <option value="Hadir">Hadir</option>
                   <option value="Izin">Izin</option>
                   <option value="Sakit">Sakit</option>
@@ -694,10 +752,17 @@ export function DailyAttendanceView({
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#EFECE2] text-xs text-[#4A5550]">
-              <div className="flex flex-wrap items-center gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <span className="font-semibold text-[#111C18]">
                   {formatLongIndonesianDate(selectedDate)}
                 </span>
+                {holidayInfo.isHoliday && (
+                  <span className="px-2 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-900 font-semibold">
+                    {holidayInfo.isNationalHoliday
+                      ? `Libur Nasional: ${holidayInfo.nationalHolidayName}`
+                      : 'Hari Minggu (Libur)'}
+                  </span>
+                )}
                 <span>·</span>
                 <span
                   className={`font-semibold ${
@@ -736,8 +801,8 @@ export function DailyAttendanceView({
             </div>
           </div>
 
-          {/* 4-Card KPI Summary */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+          {/* 5-Card KPI Summary */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
             <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl p-4">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-[#5C6660]">Siswa Aktif Kelas</span>
@@ -761,7 +826,7 @@ export function DailyAttendanceView({
               <p className="font-mono text-2xl font-bold text-[#064E3B] tabular-nums mt-2">
                 {dailySummary.hadir}
               </p>
-              <p className="text-xs text-[#5C6660] mt-0.5">Kehadiran tercatat</p>
+              <p className="text-xs text-[#5C6660] mt-0.5">Dari {dailySummary.selectedCount} dipilih</p>
             </div>
 
             <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl p-4">
@@ -784,6 +849,16 @@ export function DailyAttendanceView({
                 {dailySummary.alpha}
               </p>
               <p className="text-xs text-[#5C6660] mt-0.5">Perlu perhatian wali kelas</p>
+            </div>
+
+            <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl p-4 col-span-2 sm:col-span-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#5C6660]">Belum Dipilih</span>
+              </div>
+              <p className="font-mono text-2xl font-bold text-slate-700 tabular-nums mt-2">
+                {dailySummary.belumDipilih}
+              </p>
+              <p className="text-xs text-[#5C6660] mt-0.5">Menunggu pilihan guru</p>
             </div>
           </div>
 
@@ -821,12 +896,13 @@ export function DailyAttendanceView({
                     </tr>
                   ) : (
                     filteredStudents.map((stu, idx) => {
-                      const draft = draftMap[stu.id] || { status: 'Hadir', notes: '' };
+                      const draft = draftMap[stu.id] || { status: null, notes: '' };
                       const savedRec = existingForDateByStudentId[stu.id];
                       const isDirty =
-                        !savedRec ||
-                        savedRec.status !== draft.status ||
-                        (savedRec.notes || '') !== draft.notes;
+                        draft.status !== null &&
+                        (!savedRec ||
+                          savedRec.status !== draft.status ||
+                          (savedRec.notes || '') !== draft.notes);
 
                       return (
                         <tr key={stu.id} className="hover:bg-[#F5F3EC]/50 transition-colors">
@@ -847,9 +923,9 @@ export function DailyAttendanceView({
                                   <button
                                     key={st}
                                     type="button"
-                                    disabled={!canEdit}
+                                    disabled={!isEditableToday}
                                     onClick={() => handleSetStudentStatus(stu.id, st)}
-                                    className={`px-2.5 py-1 rounded-md text-xs font-semibold border transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60 ${
+                                    className={`px-2.5 py-1 rounded-md text-xs font-semibold border transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50 ${
                                       isSelected
                                         ? STATUS_ACTIVE_CLASS[st]
                                         : 'bg-white text-[#4A5550] border-[#D4CFC2] hover:bg-[#F5F3EC]'
@@ -865,11 +941,13 @@ export function DailyAttendanceView({
                             <input
                               type="text"
                               maxLength={300}
-                              disabled={!canEdit}
+                              disabled={!isEditableToday}
                               value={draft.notes}
                               onChange={(e) => handleSetStudentNotes(stu.id, e.target.value)}
                               placeholder={
-                                draft.status === 'Hadir'
+                                draft.status === null
+                                  ? 'Pilih status kehadiran dahulu...'
+                                  : draft.status === 'Hadir'
                                   ? 'Catatan opsional...'
                                   : `Alasan ${draft.status.toLowerCase()} (opsional)...`
                               }
@@ -885,8 +963,12 @@ export function DailyAttendanceView({
                               >
                                 {isDirty ? 'Perubahan belum disimpan' : 'Tersimpan'}
                               </span>
+                            ) : draft.status !== null ? (
+                              <span className="font-medium text-amber-700">
+                                Dipilih: {draft.status} (belum disimpan)
+                              </span>
                             ) : (
-                              <span className="text-[#6B7280]">Belum direkam</span>
+                              <span className="text-[#6B7280]">Belum dipilih</span>
                             )}
                           </td>
                         </tr>
@@ -933,42 +1015,67 @@ export function DailyAttendanceView({
             </div>
           </div>
 
-          <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl p-4 grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
-            <div>
-              <label className="block text-xs font-semibold text-[#3A4540] mb-1">
-                Kelas / Rombel
-              </label>
-              <select
-                value={selectedClassId}
-                onChange={(e) => setSelectedClassId(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border border-[#D4CFC2] bg-white text-sm text-[#111C18]"
-              >
-                {classes.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    Kelas {c.name}
-                  </option>
+          <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl p-4 space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+              <div>
+                <label className="block text-xs font-semibold text-[#3A4540] mb-1">
+                  Kelas / Rombel
+                </label>
+                <select
+                  value={selectedClassId}
+                  onChange={(e) => setSelectedClassId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-[#D4CFC2] bg-white text-sm text-[#111C18]"
+                >
+                  {classes.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      Kelas {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[#3A4540] mb-1">
+                  Periode Bulan
+                </label>
+                <input
+                  type="month"
+                  value={recapMonth}
+                  onChange={(e) => setRecapMonth(e.target.value || todayIsoDate().slice(0, 7))}
+                  className="w-full px-3 py-2 rounded-lg border border-[#D4CFC2] bg-white text-sm text-[#111C18] font-mono tabular-nums"
+                />
+              </div>
+
+              <div className="text-xs text-[#4A5550] space-y-1 pb-1">
+                <div>
+                  Hari aktif terekam:{' '}
+                  <span className="font-mono font-bold text-[#111C18] tabular-nums">
+                    {monthlyRecapRows.uniqueDays} hari
+                  </span>
+                </div>
+                <div>
+                  Hari efektif kalender:{' '}
+                  <span className="font-mono font-semibold text-[#064E3B] tabular-nums">
+                    {monthlyHolidaySummary.effectiveSchoolDays} hari
+                  </span>{' '}
+                  ({monthlyHolidaySummary.sundays.length} Minggu, {monthlyHolidaySummary.nationalHolidays.length} Libur Nasional)
+                </div>
+              </div>
+            </div>
+
+            {monthlyHolidaySummary.nationalHolidays.length > 0 && (
+              <div className="pt-2.5 border-t border-[#EFECE2] flex flex-wrap items-center gap-2 text-xs">
+                <span className="font-semibold text-amber-900">Hari Libur Nasional Bulan Ini:</span>
+                {monthlyHolidaySummary.nationalHolidays.map((h) => (
+                  <span
+                    key={h.isoDate}
+                    className="px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-900 font-medium"
+                  >
+                    <span className="font-mono tabular-nums">{h.isoDate}</span> ({h.dayName}) — {h.name}
+                  </span>
                 ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-[#3A4540] mb-1">
-                Periode Bulan
-              </label>
-              <input
-                type="month"
-                value={recapMonth}
-                onChange={(e) => setRecapMonth(e.target.value || todayIsoDate().slice(0, 7))}
-                className="w-full px-3 py-2 rounded-lg border border-[#D4CFC2] bg-white text-sm text-[#111C18] font-mono tabular-nums"
-              />
-            </div>
-
-            <div className="text-xs text-[#4A5550] pb-2">
-              Hari aktif terekam bulan ini:{' '}
-              <span className="font-mono font-bold text-[#111C18] tabular-nums">
-                {monthlyRecapRows.uniqueDays} hari
-              </span>
-            </div>
+              </div>
+            )}
           </div>
 
           <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl overflow-hidden">

@@ -16,7 +16,12 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import { isValidHttpsUrl, LIMITS, resolveAttendancePreviewUrl } from '../lib/validation';
+import {
+  isValidHttpsUrl,
+  LIMITS,
+  resolveAttendancePreviewUrl,
+  sanitizeExternalHttpUrl,
+} from '../lib/validation';
 import {
   deleteAttendanceReportLink,
   saveAttendanceReportLink,
@@ -190,7 +195,7 @@ export function AttendanceReportIframeBox({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [iframeKey, setIframeKey] = useState(0);
 
-  const trimmedUrl = reportUrl.trim();
+  const trimmedUrl = sanitizeExternalHttpUrl(reportUrl);
   const embedUrl = resolveAttendancePreviewUrl(trimmedUrl);
   const sourceHost = getHostname(trimmedUrl);
 
@@ -1026,15 +1031,17 @@ export function AbsensiPreviewView({
                       <span>Pratinjau</span>
                     </button>
 
-                    <a
-                      href={item.reportUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#D4CFC2] bg-white text-xs font-medium text-[#111C18] hover:bg-[#F5F3EC]"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                      <span>Buka</span>
-                    </a>
+                    {sanitizeExternalHttpUrl(item.reportUrl) && (
+                      <a
+                        href={sanitizeExternalHttpUrl(item.reportUrl)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#D4CFC2] bg-white text-xs font-medium text-[#111C18] hover:bg-[#F5F3EC]"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>Buka</span>
+                      </a>
+                    )}
 
                     {canModifyItem && (
                       <>

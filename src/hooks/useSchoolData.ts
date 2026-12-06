@@ -4,7 +4,9 @@ import {
   deleteDoc,
   doc,
   type DocumentData,
+  limit,
   onSnapshot,
+  orderBy,
   type Query,
   query,
   where,
@@ -12,14 +14,17 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
+  initNotificationAudioUnlock,
   isExternalNotifEnabled,
+  isExternalSoundEnabled,
+  playNotificationChime,
   showExternalSystemNotification,
   syncAppBadge,
 } from '../utils/externalNotifications';
+import { AttendancePermitRequestRecord, ClassChatMessageRecord } from '../types/chatAndPermit';
 import {
   AnnouncementRecord,
   AttendanceRecord,
-  AttendanceReportLink,
   ErkamPlanRecord,
   FinanceTransactionRecord,
   GradeRecord,
@@ -135,42 +140,9 @@ export function usePublicAnnouncements() {
   return { announcements, announcementsLoading };
 }
 
-function sortAttendanceLinks(items: AttendanceReportLink[]): AttendanceReportLink[] {
-  return [...items].sort((a, b) => {
-    const levelDiff = a.classLevel.localeCompare(b.classLevel, 'id-ID');
-    if (levelDiff !== 0) return levelDiff;
-    return a.rombel.localeCompare(b.rombel, 'id-ID');
-  });
-}
-
-export function usePublicAttendanceReportLinks() {
-  const [attendanceReportLinks, setAttendanceReportLinks] = useState<AttendanceReportLink[]>([]);
-  const [attendanceLinksLoading, setAttendanceLinksLoading] = useState(true);
-
-  useEffect(() => {
-    const q = query(collection(db, 'attendanceReportLinks'), where('isPublic', '==', true));
-    const unsub = onSnapshot(
-      q,
-      (snap) => {
-        const rows = snap.docs.map((d) => d.data() as AttendanceReportLink);
-        setAttendanceReportLinks(sortAttendanceLinks(rows));
-        setAttendanceLinksLoading(false);
-      },
-      (err) => {
-        console.warn('Public attendance report links listener error:', err);
-        setAttendanceLinksLoading(false);
-      }
-    );
-    return () => unsub();
-  }, []);
-
-  return { attendanceReportLinks, attendanceLinksLoading };
-}
-
 export function useSchoolData() {
   const { firebaseUser, profile, authReady } = useAuth();
   const { madrasahIdentity } = useMadrasahIdentity();
-  const { attendanceReportLinks } = usePublicAttendanceReportLinks();
   const [classes, setClasses] = useState<SchoolClass[]>([]);
   const [students, setStudents] = useState<StudentRecord[]>([]);
   const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
@@ -199,7 +171,16 @@ export function useSchoolData() {
 
   const knownNotifIdsRef = useRef<Set<string>>(new Set());
   const initialNotifLoadedRef = useRef(false);
+  const knownAnnouncementSignaturesRef = useRef<Map<string, string>>(new Map());
+  const initialAnnounceLoadedRef = useRef(false);
+  const knownChatIdsRef = useRef<Set<string>>(new Set());
+  const knownPermitSignaturesRef = useRef<Map<string, string>>(new Map());
+  const toastTimerRef = useRef<number | null>(null);
   const cleanedLegacyScheduleRef = useRef(false);
+
+  useEffect(() => {
+    initNotificationAudioUnlock();
+  }, []);
 
   useEffect(() => {
     if (!authReady || !firebaseUser || !profile || profile.role === 'pending') {
@@ -229,6 +210,10 @@ export function useSchoolData() {
       setLoading(false);
       initialNotifLoadedRef.current = false;
       knownNotifIdsRef.current.clear();
+      initialAnnounceLoadedRef.current = false;
+      knownAnnouncementSignaturesRef.current.clear();
+      knownChatIdsRef.current.clear();
+      knownPermitSignaturesRef.current.clear();
       return;
     }
 
@@ -257,7 +242,7 @@ export function useSchoolData() {
     // 2. Public Profiles
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'publicProfiles'), where('isPublic', '==', true)),
+        query(collection(db, 'publicProfiles'), where('isPublic', '==', true), limit(500)),
         (snap) => {
           setPublicProfiles(snap.docs.map((d) => d.data() as PublicProfile));
         },
@@ -268,12 +253,12 @@ export function useSchoolData() {
     // 3. Students (role-scoped query matching firestore.rules allow list)
     const studentQuery =
       role === 'admin'
-        ? collection(db, 'students')
+        ? query(collection(db, 'students'), limit(1500))
         : role === 'guru'
-        ? query(collection(db, 'students'), where('teacherUids', 'array-contains', uid))
+        ? query(collection(db, 'students'), where('teacherUids', 'array-contains', uid), limit(500))
         : role === 'siswa'
-        ? query(collection(db, 'students'), where('studentUid', '==', uid))
-        : query(collection(db, 'students'), where('parentUids', 'array-contains', uid));
+        ? query(collection(db, 'students'), where('studentUid', '==', uid), limit(20))
+        : query(collection(db, 'students'), where('parentUids', 'array-contains', uid), limit(20));
 
     unsubs.push(
       onSnapshot(
@@ -289,8 +274,8 @@ export function useSchoolData() {
     if (role === 'guru') {
       attachMergedSnapshots<AttendanceRecord>(
         [
-          query(collection(db, 'attendance'), where('teacherUid', '==', uid)),
-          query(collection(db, 'attendance'), where('teacherUids', 'array-contains', uid)),
+          query(collection(db, 'attendance'), where('teacherUid', '==', uid), limit(1500)),
+          query(collection(db, 'attendance'), where('teacherUids', 'array-contains', uid), limit(1500)),
         ],
         setAttendance,
         'attendance',
@@ -300,7 +285,7 @@ export function useSchoolData() {
     } else if (role === 'admin') {
       unsubs.push(
         onSnapshot(
-          collection(db, 'attendance'),
+          query(collection(db, 'attendance'), orderBy('date', 'desc'), limit(2500)),
           (snap) => {
             setAttendance(
               [...snap.docs.map((d) => ({ ...(d.data() as AttendanceRecord), id: d.id }))].sort((a, b) =>
@@ -312,25 +297,23 @@ export function useSchoolData() {
         )
       );
     } else {
-      const attQueries: Array<any> = [];
-      if (role === 'siswa') {
-        attQueries.push(query(collection(db, 'attendance'), where('studentUid', '==', uid)));
-      } else if (role === 'orangtua') {
-        attQueries.push(query(collection(db, 'attendance'), where('parentUids', 'array-contains', uid)));
-      }
-      if (profile?.linkedStudentIds && profile.linkedStudentIds.length > 0) {
-        attQueries.push(query(collection(db, 'attendance'), where('studentId', 'in', profile.linkedStudentIds.slice(0, 10))));
-      }
-      if (attQueries.length === 0) {
-        attQueries.push(query(collection(db, 'attendance'), where('studentUid', '==', uid)));
-      }
+      const attQuery =
+        role === 'siswa'
+          ? query(collection(db, 'attendance'), where('studentUid', '==', uid), limit(400))
+          : query(collection(db, 'attendance'), where('parentUids', 'array-contains', uid), limit(400));
 
-      attachMergedSnapshots<AttendanceRecord>(
-        attQueries,
-        setAttendance,
-        'attendance',
-        (items) => [...items].sort((a, b) => b.date.localeCompare(a.date)),
-        unsubs
+      unsubs.push(
+        onSnapshot(
+          attQuery,
+          (snap) => {
+            setAttendance(
+              [...snap.docs.map((d) => ({ ...(d.data() as AttendanceRecord), id: d.id }))].sort((a, b) =>
+                b.date.localeCompare(a.date)
+              )
+            );
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'attendance')
+        )
       );
     }
 
@@ -338,8 +321,8 @@ export function useSchoolData() {
     if (role === 'guru') {
       attachMergedSnapshots<GradeRecord>(
         [
-          query(collection(db, 'grades'), where('teacherUid', '==', uid)),
-          query(collection(db, 'grades'), where('teacherUids', 'array-contains', uid)),
+          query(collection(db, 'grades'), where('teacherUid', '==', uid), limit(1200)),
+          query(collection(db, 'grades'), where('teacherUids', 'array-contains', uid), limit(1200)),
         ],
         setGrades,
         'grades',
@@ -349,10 +332,10 @@ export function useSchoolData() {
     } else {
       const gradesQuery =
         role === 'admin'
-          ? collection(db, 'grades')
+          ? query(collection(db, 'grades'), orderBy('createdAt', 'desc'), limit(2500))
           : role === 'siswa'
-          ? query(collection(db, 'grades'), where('studentUid', '==', uid))
-          : query(collection(db, 'grades'), where('parentUids', 'array-contains', uid));
+          ? query(collection(db, 'grades'), where('studentUid', '==', uid), limit(400))
+          : query(collection(db, 'grades'), where('parentUids', 'array-contains', uid), limit(400));
 
       unsubs.push(
         onSnapshot(
@@ -370,8 +353,8 @@ export function useSchoolData() {
     if (role === 'guru') {
       attachMergedSnapshots<StudentViolationRecord>(
         [
-          query(collection(db, 'studentViolations'), where('reportedByUid', '==', uid)),
-          query(collection(db, 'studentViolations'), where('teacherUids', 'array-contains', uid)),
+          query(collection(db, 'studentViolations'), where('reportedByUid', '==', uid), limit(400)),
+          query(collection(db, 'studentViolations'), where('teacherUids', 'array-contains', uid), limit(400)),
         ],
         setStudentViolations,
         'studentViolations',
@@ -381,10 +364,10 @@ export function useSchoolData() {
     } else {
       const vioQuery =
         role === 'admin'
-          ? collection(db, 'studentViolations')
+          ? query(collection(db, 'studentViolations'), orderBy('date', 'desc'), limit(1000))
           : role === 'siswa'
-          ? query(collection(db, 'studentViolations'), where('studentUid', '==', uid))
-          : query(collection(db, 'studentViolations'), where('parentUids', 'array-contains', uid));
+          ? query(collection(db, 'studentViolations'), where('studentUid', '==', uid), limit(200))
+          : query(collection(db, 'studentViolations'), where('parentUids', 'array-contains', uid), limit(200));
 
       unsubs.push(
         onSnapshot(
@@ -412,8 +395,8 @@ export function useSchoolData() {
     if (role === 'guru') {
       attachMergedSnapshots<TeachingJournalRecord>(
         [
-          query(collection(db, 'teachingJournals'), where('teacherUid', '==', uid)),
-          query(collection(db, 'teachingJournals'), where('teacherUids', 'array-contains', uid)),
+          query(collection(db, 'teachingJournals'), where('teacherUid', '==', uid), limit(600)),
+          query(collection(db, 'teachingJournals'), where('teacherUids', 'array-contains', uid), limit(600)),
         ],
         setTeachingJournals,
         'teachingJournals',
@@ -423,7 +406,7 @@ export function useSchoolData() {
     } else if (role === 'admin') {
       unsubs.push(
         onSnapshot(
-          collection(db, 'teachingJournals'),
+          query(collection(db, 'teachingJournals'), orderBy('date', 'desc'), limit(1200)),
           (snap) => {
             setTeachingJournals(
               sortJournalsDesc(snap.docs.map((d) => d.data() as TeachingJournalRecord))
@@ -519,8 +502,8 @@ export function useSchoolData() {
     // 7. Personal Notifications
     const personalNotifQuery =
       role === 'admin'
-        ? query(collection(db, 'notifications'), where('isBroadcast', '==', false))
-        : query(collection(db, 'notifications'), where('recipientUid', '==', uid));
+        ? query(collection(db, 'notifications'), where('isBroadcast', '==', false), limit(300))
+        : query(collection(db, 'notifications'), where('recipientUid', '==', uid), limit(200));
 
     unsubs.push(
       onSnapshot(
@@ -536,7 +519,7 @@ export function useSchoolData() {
     // 8. Broadcast Notifications
     unsubs.push(
       onSnapshot(
-        query(collection(db, 'notifications'), where('isBroadcast', '==', true)),
+        query(collection(db, 'notifications'), where('isBroadcast', '==', true), limit(250)),
         (snap) => {
           setBroadcastNotifs(snap.docs.map((d) => d.data() as NotificationRecord));
         },
@@ -595,8 +578,8 @@ export function useSchoolData() {
     if (role === 'guru') {
       attachMergedSnapshots<LmsExamRecord>(
         [
-          query(collection(db, 'lmsExams'), where('createdBy', '==', uid)),
-          query(collection(db, 'lmsExams'), where('teacherUids', 'array-contains', uid)),
+          query(collection(db, 'lmsExams'), where('createdBy', '==', uid), limit(150)),
+          query(collection(db, 'lmsExams'), where('teacherUids', 'array-contains', uid), limit(150)),
         ],
         setLmsExams,
         'lmsExams',
@@ -606,8 +589,8 @@ export function useSchoolData() {
 
       attachMergedSnapshots<LmsExamSubmissionRecord>(
         [
-          query(collection(db, 'lmsSubmissions'), where('examCreatedBy', '==', uid)),
-          query(collection(db, 'lmsSubmissions'), where('teacherUids', 'array-contains', uid)),
+          query(collection(db, 'lmsSubmissions'), where('examCreatedBy', '==', uid), limit(1000)),
+          query(collection(db, 'lmsSubmissions'), where('teacherUids', 'array-contains', uid), limit(1000)),
         ],
         setLmsSubmissions,
         'lmsSubmissions',
@@ -617,8 +600,8 @@ export function useSchoolData() {
     } else {
       const examQuery =
         role === 'admin'
-          ? collection(db, 'lmsExams')
-          : query(collection(db, 'lmsExams'), where('isPublished', '==', true));
+          ? query(collection(db, 'lmsExams'), orderBy('createdAt', 'desc'), limit(300))
+          : query(collection(db, 'lmsExams'), where('isPublished', '==', true), limit(150));
       unsubs.push(
         onSnapshot(
           examQuery,
@@ -631,8 +614,8 @@ export function useSchoolData() {
 
       const subQuery =
         role === 'admin'
-          ? collection(db, 'lmsSubmissions')
-          : query(collection(db, 'lmsSubmissions'), where('studentUid', '==', uid));
+          ? query(collection(db, 'lmsSubmissions'), orderBy('createdAt', 'desc'), limit(2500))
+          : query(collection(db, 'lmsSubmissions'), where('studentUid', '==', uid), limit(250));
       unsubs.push(
         onSnapshot(
           subQuery,
@@ -648,7 +631,7 @@ export function useSchoolData() {
     if (role === 'admin') {
       unsubs.push(
         onSnapshot(
-          collection(db, 'studentMutations'),
+          query(collection(db, 'studentMutations'), orderBy('mutationDate', 'desc'), limit(1000)),
           (snap) => {
             const items = snap.docs.map((d) => d.data() as StudentMutationRecord);
             items.sort((a, b) => b.mutationDate.localeCompare(a.mutationDate));
@@ -661,7 +644,7 @@ export function useSchoolData() {
       // 11. Finance Transactions (Keuangan Madrasah - Admin only)
       unsubs.push(
         onSnapshot(
-          collection(db, 'financeTransactions'),
+          query(collection(db, 'financeTransactions'), orderBy('transactionDate', 'desc'), limit(1500)),
           (snap) => {
             const items = sortByCreatedDesc(
               snap.docs.map((d) => d.data() as FinanceTransactionRecord)
@@ -676,7 +659,7 @@ export function useSchoolData() {
       // 11b. ERKAM Annual/Monthly Plans (Keuangan Madrasah - Admin only)
       unsubs.push(
         onSnapshot(
-          collection(db, 'erkamPlans'),
+          query(collection(db, 'erkamPlans'), limit(1000)),
           (snap) => {
             const items = snap.docs.map((d) => d.data() as ErkamPlanRecord);
             items.sort((a, b) => {
@@ -693,7 +676,7 @@ export function useSchoolData() {
       // 11c. Bukti Fisik (Admin only)
       unsubs.push(
         onSnapshot(
-          collection(db, 'physicalProofs'),
+          query(collection(db, 'physicalProofs'), orderBy('proofDate', 'desc'), limit(1500)),
           (snap) => {
             const items = sortByCreatedDesc(
               snap.docs.map((d) => d.data() as PhysicalProofRecord)
@@ -708,7 +691,7 @@ export function useSchoolData() {
       // 11d. Customizable Physical Proof Types (Admin only)
       unsubs.push(
         onSnapshot(
-          query(collection(db, 'physicalProofTypes'), where('isShared', '==', true)),
+          query(collection(db, 'physicalProofTypes'), where('isShared', '==', true), limit(100)),
           (snap) => {
             const items = snap.docs.map((d) => d.data() as PhysicalProofTypeRecord);
             items.sort((a, b) => (a.orderNo || 0) - (b.orderNo || 0));
@@ -721,7 +704,7 @@ export function useSchoolData() {
       // 12. Outgoing Mails (Administrasi Surat Menyurat - Admin only)
       unsubs.push(
         onSnapshot(
-          collection(db, 'outgoingMails'),
+          query(collection(db, 'outgoingMails'), orderBy('letterDate', 'desc'), limit(1500)),
           (snap) => {
             const items = sortByCreatedDesc(
               snap.docs.map((d) => d.data() as OutgoingMailRecord)
@@ -746,7 +729,7 @@ export function useSchoolData() {
     return sortByCreatedDesc(Array.from(map.values()));
   }, [personalNotifs, broadcastNotifs]);
 
-  // Real-time toast trigger when a brand-new notification arrives after initial snapshot
+  // Real-time toast & external system notification when brand-new notifications arrive
   useEffect(() => {
     if (!firebaseUser) return;
     if (!initialNotifLoadedRef.current) {
@@ -757,24 +740,351 @@ export function useSchoolData() {
       return;
     }
 
-    const newest = notifications.find((n) => !knownNotifIdsRef.current.has(n.id));
+    const brandNew = notifications.filter((n) => !knownNotifIdsRef.current.has(n.id));
     notifications.forEach((n) => knownNotifIdsRef.current.add(n.id));
 
-    if (newest) {
-      setLatestToast(newest);
+    if (brandNew.length > 0) {
+      const uid = firebaseUser.uid;
+      const incoming = brandNew.filter(
+        (n) =>
+          n.senderUid !== uid &&
+          (n.isBroadcast || n.recipientUid === uid || profile?.role === 'admin')
+      );
+      if (incoming.length === 0) return;
+
+      const targetList = incoming;
+      const attendanceItem = targetList.find((n) => n.type === 'absensi');
+      const primary = attendanceItem || targetList[0];
+
+      setLatestToast(primary);
+
+      const resolveSoundKind = (n: NotificationRecord) => {
+        if (n.type === 'absensi') {
+          return /Alpha|Sakit|Izin|Ditolak/i.test(`${n.title} ${n.message}`)
+            ? 'absensi_alert'
+            : 'absensi';
+        }
+        if (n.type === 'nilai') return 'nilai';
+        return 'pengumuman';
+      };
+
+      const resolveUrl = (n: NotificationRecord) => {
+        if (n.relatedId?.startsWith('permit_')) {
+          return profile?.role === 'orangtua' || profile?.role === 'siswa'
+            ? '/?tab=perizinan'
+            : '/?tab=ruang_guru_chat&sub=permits';
+        }
+        if (n.type === 'absensi') return '/?tab=absensi';
+        if (n.type === 'pengumuman') return '/?tab=pengumuman';
+        return '/?tab=notifikasi';
+      };
+
+      const currentUnread = notifications.filter((n) =>
+        n.isBroadcast ? !(n.readByUids || []).includes(uid) : !n.isRead && n.recipientUid === uid
+      ).length;
+
       if (isExternalNotifEnabled()) {
-        void showExternalSystemNotification({
-          id: newest.id,
-          title: newest.title,
-          message: newest.message,
-        });
+        if (targetList.length <= 2) {
+          for (const item of targetList) {
+            const soundKind = resolveSoundKind(item);
+            void showExternalSystemNotification(
+              {
+                id: item.id,
+                title: item.title,
+                message: item.message,
+                url: resolveUrl(item),
+                soundKind,
+                requireInteraction: soundKind === 'absensi_alert',
+              },
+              currentUnread
+            );
+          }
+        } else {
+          const attCount = targetList.filter((n) => n.type === 'absensi').length;
+          const hasAlert = targetList.some(
+            (n) =>
+              n.type === 'absensi' && /Alpha|Sakit|Izin|Ditolak/i.test(`${n.title} ${n.message}`)
+          );
+          void showExternalSystemNotification(
+            {
+              id: `batch_${primary.id}`,
+              title:
+                attCount > 0
+                  ? `📋 ${attCount} Pembaruan Absensi & Info Madrasah`
+                  : `🔔 ${targetList.length} Pemberitahuan Baru Madrasah`,
+              message: `${primary.title} — ${primary.message}`,
+              url: resolveUrl(primary),
+              soundKind: attCount > 0 ? (hasAlert ? 'absensi_alert' : 'absensi') : 'default',
+              requireInteraction: hasAlert,
+            },
+            currentUnread
+          );
+        }
+      } else if (isExternalSoundEnabled()) {
+        playNotificationChime(resolveSoundKind(primary));
       }
+
       const timer = window.setTimeout(() => {
-        setLatestToast((prev) => (prev?.id === newest.id ? null : prev));
+        setLatestToast((prev) => (prev?.id === primary.id ? null : prev));
       }, 6000);
       return () => window.clearTimeout(timer);
     }
-  }, [notifications, firebaseUser, loading]);
+  }, [notifications, firebaseUser, profile?.role, loading]);
+
+  // Real-time toast & external system notification when an announcement is posted or updated
+  useEffect(() => {
+    if (!firebaseUser) return;
+    if (!initialAnnounceLoadedRef.current) {
+      if (announcements.length > 0 || !loading) {
+        announcements.forEach((a) => {
+          const sig = `${a.title}_${a.updatedAt?.seconds || a.createdAt?.seconds || ''}_${a.isPublished}`;
+          knownAnnouncementSignaturesRef.current.set(a.id, sig);
+        });
+        initialAnnounceLoadedRef.current = true;
+      }
+      return;
+    }
+
+    const changed = announcements.find((a) => {
+      if (!a.isPublished || a.authorUid === firebaseUser.uid) return false;
+      const sig = `${a.title}_${a.updatedAt?.seconds || a.createdAt?.seconds || ''}_${a.isPublished}`;
+      const prevSig = knownAnnouncementSignaturesRef.current.get(a.id);
+      return !prevSig || prevSig !== sig;
+    });
+
+    announcements.forEach((a) => {
+      const sig = `${a.title}_${a.updatedAt?.seconds || a.createdAt?.seconds || ''}_${a.isPublished}`;
+      knownAnnouncementSignaturesRef.current.set(a.id, sig);
+    });
+
+    if (changed) {
+      const syntheticNotif: NotificationRecord = {
+        id: `ann_toast_${changed.id}_${Date.now()}`,
+        recipientUid: firebaseUser.uid,
+        isBroadcast: true,
+        type: 'pengumuman',
+        title: `📢 Info Terbaru: ${changed.title}`,
+        message: changed.content.slice(0, 160),
+        studentId: '',
+        studentName: '',
+        relatedId: changed.id,
+        isRead: false,
+        readByUids: [],
+        senderUid: changed.authorUid,
+        senderName: changed.authorName,
+        createdAt: changed.updatedAt || changed.createdAt,
+        updatedAt: changed.updatedAt || changed.createdAt,
+      };
+      setLatestToast(syntheticNotif);
+      if (isExternalNotifEnabled()) {
+        void showExternalSystemNotification({
+          id: `ann-${changed.id}`,
+          title: `📢 Info Madrasah: ${changed.title}`,
+          message: changed.content.slice(0, 160),
+          url: '/?tab=pengumuman',
+          soundKind: 'pengumuman',
+        });
+      } else if (isExternalSoundEnabled()) {
+        playNotificationChime('pengumuman');
+      }
+      const timer = window.setTimeout(() => {
+        setLatestToast((prev) => (prev?.relatedId === changed.id ? null : prev));
+      }, 6500);
+      return () => window.clearTimeout(timer);
+    }
+  }, [announcements, firebaseUser, loading]);
+
+  const teacherClassIdsKey = useMemo(() => {
+    if (!firebaseUser || !profile || profile.role !== 'guru') return '';
+    const ids = new Set<string>(profile.classIds || []);
+    for (const c of classes) {
+      if (c.homeroomTeacherUid === firebaseUser.uid) {
+        ids.add(c.id);
+      }
+    }
+    return Array.from(ids).sort().join(',');
+  }, [firebaseUser, profile, classes]);
+
+  // Real-time external & in-app notifications for Group Chat messages and Parent Permit submissions
+  useEffect(() => {
+    if (!authReady || !firebaseUser || !profile) return;
+    if (profile.role !== 'admin' && profile.role !== 'guru') return;
+
+    const uid = firebaseUser.uid;
+    const role = profile.role;
+    const scopedClassIds = teacherClassIdsKey ? teacherClassIdsKey.split(',').filter(Boolean) : [];
+    const subUnsubs: Array<() => void> = [];
+
+    const pushToast = (toast: NotificationRecord, durationMs = 6000) => {
+      setLatestToast(toast);
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      toastTimerRef.current = window.setTimeout(() => {
+        setLatestToast((prev) => (prev?.id === toast.id ? null : prev));
+        toastTimerRef.current = null;
+      }, durationMs);
+    };
+
+    // 1. Group Chat Messages Watcher
+    const chatQueries: Array<Query<DocumentData>> =
+      role === 'admin'
+        ? [query(collection(db, 'classChatMessages'), orderBy('createdAt', 'desc'), limit(40))]
+        : scopedClassIds.map((cid) =>
+            query(collection(db, 'classChatMessages'), where('classId', '==', cid), limit(25))
+          );
+
+    chatQueries.forEach((cq) => {
+      let initialized = false;
+      const unsub = onSnapshot(
+        cq,
+        (snap) => {
+          if (!initialized) {
+            initialized = true;
+            snap.docs.forEach((d) => knownChatIdsRef.current.add(d.id));
+            return;
+          }
+          const incomingChats: ClassChatMessageRecord[] = [];
+          snap.docChanges().forEach((change) => {
+            if (change.type === 'added') {
+              const msg = { ...(change.doc.data() as ClassChatMessageRecord), id: change.doc.id };
+              if (!knownChatIdsRef.current.has(msg.id)) {
+                knownChatIdsRef.current.add(msg.id);
+                if (msg.senderUid !== uid) {
+                  incomingChats.push(msg);
+                }
+              }
+            }
+          });
+
+          if (incomingChats.length > 0) {
+            const latest = incomingChats[incomingChats.length - 1];
+            const syntheticToast: NotificationRecord = {
+              id: `chat_toast_${latest.id}`,
+              recipientUid: uid,
+              isBroadcast: false,
+              type: 'pengumuman',
+              title: `💬 Obrolan Grup Kelas ${latest.className}`,
+              message: `${latest.senderName}: ${latest.message.slice(0, 140)}`,
+              studentId: '',
+              studentName: '',
+              relatedId: `chat_${latest.id}`,
+              isRead: false,
+              readByUids: [],
+              senderUid: latest.senderUid,
+              senderName: latest.senderName,
+              createdAt: latest.createdAt,
+              updatedAt: latest.updatedAt,
+            };
+            pushToast(syntheticToast, 6000);
+
+            if (isExternalNotifEnabled()) {
+              for (const item of incomingChats.slice(-2)) {
+                void showExternalSystemNotification({
+                  id: `chat_${item.id}`,
+                  title: `💬 Grup Kelas ${item.className} — ${item.senderName}`,
+                  message: item.message.slice(0, 150),
+                  url: '/?tab=ruang_guru_chat&sub=chat',
+                  soundKind: 'default',
+                });
+              }
+            } else if (isExternalSoundEnabled()) {
+              playNotificationChime('default');
+            }
+          }
+        },
+        (err) => console.warn('Group chat notification listener error:', err)
+      );
+      subUnsubs.push(unsub);
+    });
+
+    // 2. Parent Permit Submissions Watcher (triggers for teachers & admin when parents submit Izin/Sakit)
+    const permitQueries: Array<Query<DocumentData>> =
+      role === 'admin'
+        ? [query(collection(db, 'attendancePermitRequests'), limit(50))]
+        : scopedClassIds.map((cid) =>
+            query(collection(db, 'attendancePermitRequests'), where('classId', '==', cid), limit(30))
+          );
+
+    permitQueries.forEach((pq) => {
+      let initialized = false;
+      const unsub = onSnapshot(
+        pq,
+        (snap) => {
+          if (!initialized) {
+            initialized = true;
+            snap.docs.forEach((d) => {
+              const p = d.data() as AttendancePermitRequestRecord;
+              knownPermitSignaturesRef.current.set(d.id, p.approvalStatus || 'Menunggu');
+            });
+            return;
+          }
+
+          const newPermits: AttendancePermitRequestRecord[] = [];
+          snap.docChanges().forEach((change) => {
+            const p = { ...(change.doc.data() as AttendancePermitRequestRecord), id: change.doc.id };
+            const prevStatus = knownPermitSignaturesRef.current.get(p.id);
+            knownPermitSignaturesRef.current.set(p.id, p.approvalStatus);
+            if (
+              change.type === 'added' &&
+              !prevStatus &&
+              p.approvalStatus === 'Menunggu' &&
+              p.parentUid !== uid
+            ) {
+              newPermits.push(p);
+            }
+          });
+
+          if (newPermits.length > 0) {
+            const primary = newPermits[0];
+            const syntheticToast: NotificationRecord = {
+              id: `permit_toast_${primary.id}`,
+              recipientUid: uid,
+              isBroadcast: false,
+              type: 'absensi',
+              title: `📝 Pengajuan ${primary.status} — ${primary.studentName}`,
+              message: `Kelas ${primary.className} (${primary.date}): ${primary.reason.slice(0, 130)}`,
+              studentId: primary.studentId,
+              studentName: primary.studentName,
+              relatedId: `permit_${primary.id}`,
+              isRead: false,
+              readByUids: [],
+              senderUid: primary.parentUid,
+              senderName: primary.parentName,
+              createdAt: primary.createdAt,
+              updatedAt: primary.updatedAt,
+            };
+            pushToast(syntheticToast, 6500);
+
+            if (isExternalNotifEnabled()) {
+              for (const item of newPermits.slice(0, 2)) {
+                void showExternalSystemNotification({
+                  id: `permit_${item.id}`,
+                  title: `📝 Pengajuan ${item.status} — ${item.studentName}`,
+                  message: `Kelas ${item.className} (${item.date}): ${item.reason.slice(0, 130)}`,
+                  url: '/?tab=ruang_guru_chat&sub=permits',
+                  soundKind: 'absensi_alert',
+                  requireInteraction: true,
+                });
+              }
+            } else if (isExternalSoundEnabled()) {
+              playNotificationChime('absensi_alert');
+            }
+          }
+        },
+        (err) => console.warn('Permit notification listener error:', err)
+      );
+      subUnsubs.push(unsub);
+    });
+
+    return () => {
+      subUnsubs.forEach((fn) => fn());
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+    };
+  }, [authReady, firebaseUser, profile, teacherClassIdsKey]);
 
   const unreadCount = useMemo(() => {
     if (!firebaseUser) return 0;
@@ -817,7 +1127,6 @@ export function useSchoolData() {
     studentViolations,
     teachingJournals,
     classSchedules,
-    attendanceReportLinks,
     loading,
     latestToast,
     dismissToast: () => setLatestToast(null),

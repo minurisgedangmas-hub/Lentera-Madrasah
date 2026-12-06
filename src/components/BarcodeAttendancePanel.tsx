@@ -5,10 +5,12 @@ import {
   AlertCircle,
   Barcode,
   BookOpen,
+  CalendarOff,
   Camera,
   CameraOff,
   CheckCircle2,
   Download,
+  ExternalLink,
   ImageUp,
   Info,
   Keyboard,
@@ -29,6 +31,11 @@ import {
   SchoolClass,
   StudentRecord,
 } from '../types/school';
+import {
+  isExternalNotifEnabled,
+  showExternalSystemNotification,
+} from '../utils/externalNotifications';
+import { detectIndonesiaHoliday } from '../utils/indonesiaHolidays';
 
 type BarcodeSubMode = 'scan' | 'cards';
 type ScanScopeMode = 'all' | 'class';
@@ -232,12 +239,21 @@ export function BarcodeAttendancePanel({
   const [autoSave, setAutoSave] = useState(true);
   const [appendTimeNote, setAppendTimeNote] = useState(true);
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [allowHolidayOverride, setAllowHolidayOverride] = useState(false);
 
   const [manualInput, setManualInput] = useState('');
   const [scanLogs, setScanLogs] = useState<ScanLogItem[]>([]);
   const [lastScanResult, setLastScanResult] = useState<ScanLogItem | null>(null);
   const [savingStudentId, setSavingStudentId] = useState<string | null>(null);
   const [showPendingList, setShowPendingList] = useState(false);
+
+  const holidayInfo = useMemo(() => detectIndonesiaHoliday(selectedDate), [selectedDate]);
+  const isHolidayLocked = holidayInfo.isHoliday && !allowHolidayOverride;
+  const isEditableNow = canEdit && !isHolidayLocked;
+
+  useEffect(() => {
+    setAllowHolidayOverride(false);
+  }, [selectedDate]);
 
   // Camera scanner state
   const [cameras, setCameras] = useState<Array<{ id: string; label: string }>>([]);
@@ -255,6 +271,7 @@ export function BarcodeAttendancePanel({
 
   const scanInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraDirectInputRef = useRef<HTMLInputElement | null>(null);
   const html5ScannerRef = useRef<Html5Qrcode | null>(null);
   const cooldownMapRef = useRef<Map<string, number>>(new Map());
   const writeQueueRef = useRef<Promise<void>>(Promise.resolve());
@@ -301,6 +318,8 @@ export function BarcodeAttendancePanel({
     soundEnabled,
     sendNotifications,
     canEdit,
+    isHolidayLocked,
+    holidayTitle: holidayInfo.title,
     existingForDateByStudentId,
     classes,
     classTeacherUidsMap,
@@ -319,6 +338,8 @@ export function BarcodeAttendancePanel({
     soundEnabled,
     sendNotifications,
     canEdit,
+    isHolidayLocked,
+    holidayTitle: holidayInfo.title,
     existingForDateByStudentId,
     classes,
     classTeacherUidsMap,
@@ -460,8 +481,23 @@ export function BarcodeAttendancePanel({
       }
 
       const state = latestStateRef.current;
-      const matched = findStudentByBarcode(clean);
       const timeLabel = formatCurrentTimeWib();
+
+      if (state.isHolidayLocked) {
+        playScanTone('error', state.soundEnabled);
+        const item: ScanLogItem = {
+          id: `scan_${nowMs}_${Math.random().toString(36).slice(2, 6)}`,
+          rawCode: clean,
+          scannedAt: timeLabel,
+          outcome: 'error',
+          message: `Tanggal ${state.selectedDate} adalah ${state.holidayTitle}. Aktifkan opsi "Buka scan di hari libur" jika ada kegiatan khusus.`,
+        };
+        setLastScanResult(item);
+        setScanLogs((prev) => [item, ...prev].slice(0, 60));
+        return;
+      }
+
+      const matched = findStudentByBarcode(clean);
 
       if (!matched) {
         playScanTone('error', state.soundEnabled);
@@ -545,6 +581,16 @@ export function BarcodeAttendancePanel({
       try {
         await persistSingleScan(matched, targetStatus, noteText, existingRec);
         playScanTone('success', state.soundEnabled);
+        if (state.sendNotifications && isExternalNotifEnabled()) {
+          void showExternalSystemNotification({
+            id: `scan_${matched.id}_${state.selectedDate}`,
+            title: `📋 Scan Absensi: ${matched.fullName}`,
+            message: `${matched.fullName} (Kelas ${matched.className}) tercatat ${targetStatus} pukul ${timeLabel.slice(0, 5)}.`,
+            url: '/?tab=absensi',
+            soundKind: targetStatus === 'Hadir' ? 'absensi' : 'absensi_alert',
+            silent: state.soundEnabled,
+          });
+        }
         const item: ScanLogItem = {
           id: `scan_${nowMs}_${Math.random().toString(36).slice(2, 6)}`,
           rawCode: clean,
@@ -580,6 +626,15 @@ export function BarcodeAttendancePanel({
 
   const [cameraPermissionBlocked, setCameraPermissionBlocked] = useState(false);
 
+  const isInIframe = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.self !== window.top;
+    } catch {
+      return true;
+    }
+  }, []);
+
   const handleStartCamera = async (overrideCameraId?: string) => {
     if (!canEdit) return;
     setCameraError(null);
@@ -588,39 +643,35 @@ export function BarcodeAttendancePanel({
 
     try {
       await stopCameraSafely();
+      // Allow Android camera HAL a brief settle window after stopping any previous stream
+      await new Promise((r) => setTimeout(r, 180));
 
       if (typeof navigator === 'undefined' || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         setCameraPermissionBlocked(true);
         setCameraError(
-          'Browser atau mode pratinjau tersemat saat ini tidak menyediakan akses kamera. Buka aplikasi pada tab browser terpisah (HTTPS), atau gunakan Scanner USB / Ketik NISN / Scan Gambar Barcode.'
+          'Browser atau mode pratinjau saat ini tidak menyediakan akses kamera WebRTC. Gunakan opsi "Foto Barcode (Kamera HP)", Scanner USB, atau Ketik NISN.'
         );
         return;
       }
 
-      let deviceList: Array<{ id: string; label: string }> = [];
+      // Check Permissions API only if supported and explicitly denied (never pre-acquire+stop stream)
       try {
-        const fetched = await Html5Qrcode.getCameras();
-        deviceList = fetched.map((d, idx) => ({
-          id: d.id,
-          label: d.label || `Kamera ${idx + 1}`,
-        }));
-        setCameras(deviceList);
-      } catch {
-        // Fallback to facingMode constraints when enumerating devices requires active stream first
+        if (navigator.permissions && typeof navigator.permissions.query === 'function') {
+          const permStatus = await navigator.permissions.query({
+            name: 'camera' as PermissionName,
+          });
+          if (permStatus.state === 'denied') {
+            throw new DOMException('Camera permission denied', 'NotAllowedError');
+          }
+        }
+      } catch (permErr) {
+        if (permErr instanceof DOMException && permErr.name === 'NotAllowedError') {
+          throw permErr;
+        }
+        // Ignore Permissions API unsupported browsers (e.g., iOS Safari)
       }
 
-      const preferredId =
-        overrideCameraId ||
-        selectedCameraId ||
-        deviceList.find((d) => /back|rear|belakang|environment/i.test(d.label))?.id ||
-        deviceList[0]?.id ||
-        '';
-
-      if (preferredId && !selectedCameraId) {
-        setSelectedCameraId(preferredId);
-      }
-
-      const startWithSource = async (cameraSource: string | MediaTrackConstraints) => {
+      const startScannerWith = async (source: string | MediaTrackConstraints) => {
         const scanner = new Html5Qrcode('nisn-barcode-reader', {
           formatsToSupport: SUPPORTED_BARCODE_FORMATS,
           useBarCodeDetectorIfSupported: true,
@@ -629,7 +680,7 @@ export function BarcodeAttendancePanel({
         html5ScannerRef.current = scanner;
 
         await scanner.start(
-          cameraSource,
+          source,
           {
             fps: 12,
             qrbox: (viewfinderWidth, viewfinderHeight) => {
@@ -643,47 +694,145 @@ export function BarcodeAttendancePanel({
             void handleDecodedBarcode(decodedText, 'camera');
           },
           () => {
-            // Continuous scanning frame misses are normal
+            // Frame misses are normal during active continuous scanning
           }
         );
       };
 
-      const primarySource: string | MediaTrackConstraints = preferredId
-        ? preferredId
-        : { facingMode: 'environment' };
+      const explicitId = overrideCameraId || selectedCameraId || '';
+      const candidateSources: Array<string | MediaTrackConstraints> = [];
+      if (explicitId) {
+        candidateSources.push(explicitId);
+      }
+      candidateSources.push({ facingMode: 'environment' });
+      candidateSources.push({ facingMode: { ideal: 'environment' } });
+      candidateSources.push({ facingMode: 'user' });
 
-      try {
-        await startWithSource(primarySource);
-      } catch (firstErr) {
-        const firstMsg = firstErr instanceof Error ? firstErr.message : String(firstErr || '');
-        if (!preferredId && /Overconstrained|NotFound|constraint/i.test(firstMsg)) {
+      let started = false;
+      let lastStartError: unknown = null;
+      for (const source of candidateSources) {
+        try {
           await stopCameraSafely();
-          await startWithSource({ facingMode: 'user' });
-        } else {
-          throw firstErr;
+          const el = document.getElementById('nisn-barcode-reader');
+          if (el) el.innerHTML = '';
+          await startScannerWith(source);
+          started = true;
+          break;
+        } catch (err) {
+          lastStartError = err;
+          const msg = err instanceof Error ? err.message : String(err || '');
+          // Don't keep retrying constraints if OS/browser explicitly denied permission
+          if (/NotAllowedError|Permission denied|Permission dismissed/i.test(msg)) {
+            break;
+          }
+          await new Promise((r) => setTimeout(r, 240));
         }
       }
 
+      // Final enumerated-device fallback only if all facingMode constraints failed cleanly
+      if (!started) {
+        try {
+          const fetched = await Html5Qrcode.getCameras();
+          const deviceList = fetched.map((d, idx) => ({
+            id: d.id,
+            label: d.label || `Kamera ${idx + 1}`,
+          }));
+          setCameras(deviceList);
+          const rearCamera = deviceList.find((d) =>
+            /back|rear|belakang|environment/i.test(d.label)
+          );
+          const targetId = rearCamera?.id || deviceList[0]?.id;
+          if (targetId && targetId !== explicitId) {
+            await stopCameraSafely();
+            const el = document.getElementById('nisn-barcode-reader');
+            if (el) el.innerHTML = '';
+            await startScannerWith(targetId);
+            started = true;
+            setSelectedCameraId(targetId);
+          }
+        } catch {
+          // Preserve original error
+        }
+      }
+
+      if (!started) {
+        throw lastStartError || new Error('Gagal menginisialisasi kamera.');
+      }
+
       setCameraActive(true);
+
+      // Enumerate devices AFTER the active stream starts so PWA camera selector works without race conditions
+      try {
+        const fetched = await Html5Qrcode.getCameras();
+        const deviceList = fetched.map((d, idx) => ({
+          id: d.id,
+          label: d.label || `Kamera ${idx + 1}`,
+        }));
+        setCameras(deviceList);
+        if (!selectedCameraId && !overrideCameraId) {
+          const rearCamera = deviceList.find((d) =>
+            /back|rear|belakang|environment/i.test(d.label)
+          );
+          if (rearCamera?.id) setSelectedCameraId(rearCamera.id);
+        }
+      } catch {
+        // Non-fatal if browser hides device labels
+      }
     } catch (err) {
       await stopCameraSafely();
+      const errName =
+        typeof err === 'object' && err !== null && 'name' in err
+          ? String((err as { name?: string }).name)
+          : '';
       const rawMsg = err instanceof Error ? err.message : String(err || '');
-      if (/NotAllowedError|Permission|denied|blocked/i.test(rawMsg)) {
+      if (
+        /NotAllowedError|Permission|denied|blocked/i.test(errName) ||
+        /NotAllowedError|Permission|denied|blocked/i.test(rawMsg)
+      ) {
         setCameraPermissionBlocked(true);
         setCameraError(
-          'Izin akses kamera diblokir atau belum dimuat ulang. Jika Anda baru mengizinkan kamera di pengaturan browser, klik "Muat Ulang Halaman" atau buka aplikasi di tab baru — atau langsung gunakan Scanner USB / Ketik NISN / Scan Gambar Barcode.'
+          isInIframe
+            ? 'Pratinjau dalam jendela tersemat (iframe) membatasi akses kamera langsung. Buka aplikasi di tab baru browser atau gunakan tombol "Foto Barcode (Kamera HP)".'
+            : 'Izin kamera belum aktif pada aplikasi PWA ini. Jika sudah diizinkan di Chrome, buka Pengaturan HP → Aplikasi → Lentera Madrasah → Izin → Kamera → Izinkan (lalu buka ulang PWA), atau langsung gunakan "Foto Barcode (Kamera HP)".'
         );
-      } else if (/NotFoundError|no camera|Requested device not found/i.test(rawMsg)) {
+      } else if (/NotReadableError|TrackStartError|could not start video source/i.test(rawMsg + errName)) {
         setCameraError(
-          'Tidak ada kamera terdeteksi pada perangkat ini. Anda tetap dapat menggunakan Scanner Barcode USB atau Scan Gambar Barcode.'
+          'Kamera sedang dipakai oleh aplikasi/tab lain atau perlu penyegaran. Tutup aplikasi kamera lain, coba lagi, atau gunakan "Foto Barcode (Kamera HP)".'
+        );
+      } else if (/NotFoundError|OverconstrainedError|no camera|Requested device not found/i.test(rawMsg + errName)) {
+        setCameraError(
+          'Kamera tidak ditemukan atau tidak cocok. Silakan gunakan tombol "Foto Barcode (Kamera HP)" atau Scanner USB.'
         );
       } else {
         setCameraError(
-          `Kamera tidak dapat diaktifkan (${rawMsg || 'perangkat sedang digunakan aplikasi lain'}). Gunakan Scanner USB atau Scan Gambar Barcode.`
+          `Kamera tidak dapat dimulai (${rawMsg || 'perlu akses ulang'}). Gunakan tombol "Foto Barcode (Kamera HP)" atau Scanner USB.`
         );
       }
     } finally {
       setCameraStarting(false);
+    }
+  };
+
+  const downscaleImageForScan = async (file: File): Promise<File> => {
+    const bitmap = await createImageBitmap(file);
+    try {
+      const maxDim = 1280;
+      const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
+      const w = Math.max(1, Math.round(bitmap.width * scale));
+      const h = Math.max(1, Math.round(bitmap.height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Canvas context unavailable');
+      ctx.drawImage(bitmap, 0, 0, w, h);
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.92)
+      );
+      if (!blob) throw new Error('Failed to encode JPEG');
+      return new File([blob], 'barcode-scan.jpg', { type: 'image/jpeg' });
+    } finally {
+      bitmap.close();
     }
   };
 
@@ -696,17 +845,67 @@ export function BarcodeAttendancePanel({
     setCameraError(null);
     let helperScanner: Html5Qrcode | null = null;
     try {
+      // Fast-path: Native BarcodeDetector on Android Chrome PWA handles high-res camera photos reliably
+      const BarcodeDetectorCtor = (
+        window as unknown as {
+          BarcodeDetector?: new (opts?: { formats?: string[] }) => {
+            detect: (source: ImageBitmap) => Promise<Array<{ rawValue?: string }>>;
+          };
+        }
+      ).BarcodeDetector;
+
+      if (BarcodeDetectorCtor) {
+        try {
+          const detector = new BarcodeDetectorCtor({
+            formats: [
+              'code_128',
+              'code_39',
+              'code_93',
+              'ean_13',
+              'ean_8',
+              'itf',
+              'codabar',
+              'upc_a',
+              'upc_e',
+              'qr_code',
+              'data_matrix',
+            ],
+          });
+          const bitmap = await createImageBitmap(file);
+          try {
+            const barcodes = await detector.detect(bitmap);
+            const firstHit = barcodes.find((b) => Boolean(b.rawValue && b.rawValue.trim()));
+            if (firstHit?.rawValue) {
+              await handleDecodedBarcode(firstHit.rawValue, 'file');
+              return;
+            }
+          } finally {
+            bitmap.close();
+          }
+        } catch {
+          // Fall back to Html5Qrcode
+        }
+      }
+
       helperScanner = new Html5Qrcode('nisn-barcode-file-helper', {
         formatsToSupport: SUPPORTED_BARCODE_FORMATS,
         useBarCodeDetectorIfSupported: true,
         verbose: false,
       });
-      const decodedText = await helperScanner.scanFile(file, false);
-      await handleDecodedBarcode(decodedText, 'file');
+
+      try {
+        const decodedText = await helperScanner.scanFile(file, false);
+        await handleDecodedBarcode(decodedText, 'file');
+      } catch {
+        // Retry with EXIF-normalized, downscaled image for 12MP–48MP mobile camera shots
+        const normalizedFile = await downscaleImageForScan(file);
+        const decodedText = await helperScanner.scanFile(normalizedFile, false);
+        await handleDecodedBarcode(decodedText, 'file');
+      }
     } catch {
       playScanTone('error', soundEnabled);
       setCameraError(
-        'Barcode tidak terbaca dari gambar tersebut. Pastikan gambar barcode NISN jelas, tidak terpotong, dan cukup terang.'
+        'Barcode tidak terbaca dari foto tersebut. Pastikan kartu barcode NISN fokus, tidak silau/terpotong, lalu coba potret ulang.'
       );
     } finally {
       try {
@@ -992,6 +1191,33 @@ export function BarcodeAttendancePanel({
             </div>
           </div>
 
+          {holidayInfo.isHoliday && (
+            <div className="p-4 rounded-xl border border-amber-300 bg-amber-50 text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-lg bg-amber-200/70 text-amber-900 flex items-center justify-center shrink-0 mt-0.5">
+                  <CalendarOff className="w-5 h-5" />
+                </div>
+                <div>
+                  <p className="text-sm font-bold">{holidayInfo.title}</p>
+                  <p className="text-xs text-amber-900/90 mt-0.5 leading-relaxed">
+                    {holidayInfo.description}
+                  </p>
+                </div>
+              </div>
+              {canEdit && (
+                <label className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-amber-300 bg-white text-xs font-semibold text-amber-950 cursor-pointer shrink-0 select-none">
+                  <input
+                    type="checkbox"
+                    checked={allowHolidayOverride}
+                    onChange={(e) => setAllowHolidayOverride(e.target.checked)}
+                    className="rounded border-amber-400 text-[#064E3B] focus:ring-[#064E3B]"
+                  />
+                  <span>Buka scan di hari libur</span>
+                </label>
+              )}
+            </div>
+          )}
+
           {/* Attendance Progress Strip */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
             <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl p-4">
@@ -1087,7 +1313,7 @@ export function BarcodeAttendancePanel({
                           NISN {stu.nisn} · Kelas {stu.className}
                         </p>
                       </div>
-                      {canEdit && (
+                      {isEditableNow && (
                         <button
                           type="button"
                           onClick={() => void handleDecodedBarcode(stu.nisn, 'manual')}
@@ -1130,7 +1356,7 @@ export function BarcodeAttendancePanel({
                     ref={scanInputRef}
                     type="text"
                     inputMode="numeric"
-                    disabled={!canEdit}
+                    disabled={!isEditableNow}
                     value={manualInput}
                     onChange={(e) => setManualInput(e.target.value)}
                     placeholder="Klik di sini, lalu tembak barcode NISN (atau ketik NISN + Enter)..."
@@ -1138,7 +1364,7 @@ export function BarcodeAttendancePanel({
                   />
                   <button
                     type="submit"
-                    disabled={!canEdit || !manualInput.trim()}
+                    disabled={!isEditableNow || !manualInput.trim()}
                     className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#064E3B] text-[#FAF8F2] text-xs sm:text-sm font-semibold hover:bg-[#04392B] transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
                   >
                     <ScanBarcode className="w-4 h-4" />
@@ -1164,7 +1390,7 @@ export function BarcodeAttendancePanel({
                     {!cameraActive ? (
                       <button
                         type="button"
-                        disabled={!canEdit || cameraStarting}
+                        disabled={!isEditableNow || cameraStarting}
                         onClick={() => void handleStartCamera()}
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#064E3B] text-[#FAF8F2] text-xs font-semibold hover:bg-[#04392B] transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
                       >
@@ -1184,12 +1410,31 @@ export function BarcodeAttendancePanel({
 
                     <button
                       type="button"
-                      disabled={!canEdit || fileScanning}
+                      disabled={!isEditableNow || fileScanning}
+                      onClick={() => cameraDirectInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#064E3B] bg-[#064E3B]/10 text-xs font-semibold text-[#064E3B] hover:bg-[#064E3B]/20 transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
+                      title="Buka kamera bawaan HP untuk memotret barcode langsung tanpa perlu izin WebRTC"
+                    >
+                      <Camera className="w-3.5 h-3.5 text-[#064E3B]" />
+                      <span>{fileScanning ? 'Membaca...' : 'Foto Barcode (Kamera HP)'}</span>
+                    </button>
+                    <input
+                      ref={cameraDirectInputRef}
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      onChange={handleScanImageFile}
+                      className="hidden"
+                    />
+
+                    <button
+                      type="button"
+                      disabled={!isEditableNow || fileScanning}
                       onClick={() => fileInputRef.current?.click()}
                       className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#D4CFC2] bg-white text-xs font-semibold text-[#111C18] hover:bg-[#F5F3EC] transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
                     >
                       <ImageUp className="w-3.5 h-3.5 text-[#064E3B]" />
-                      <span>{fileScanning ? 'Membaca...' : 'Scan Gambar Barcode'}</span>
+                      <span>{fileScanning ? 'Membaca...' : 'Pilih dari Galeri'}</span>
                     </button>
                     <input
                       ref={fileInputRef}
@@ -1236,6 +1481,25 @@ export function BarcodeAttendancePanel({
                       <div className="flex flex-wrap items-center gap-2 pl-6">
                         <button
                           type="button"
+                          onClick={() => cameraDirectInputRef.current?.click()}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#064E3B] text-white font-semibold hover:bg-[#04392B] whitespace-nowrap cursor-pointer"
+                        >
+                          <Camera className="w-3.5 h-3.5" />
+                          <span>Foto Barcode (Kamera HP Langsung)</span>
+                        </button>
+                        {isInIframe && typeof window !== 'undefined' && (
+                          <a
+                            href={window.location.href}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-amber-700 text-white font-semibold hover:bg-amber-800 whitespace-nowrap"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            <span>Buka di Tab Baru</span>
+                          </a>
+                        )}
+                        <button
+                          type="button"
                           onClick={() => window.location.reload()}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-red-700 text-white font-semibold hover:bg-red-800 whitespace-nowrap cursor-pointer"
                         >
@@ -1247,7 +1511,7 @@ export function BarcodeAttendancePanel({
                           onClick={() => void handleStartCamera()}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-red-300 bg-white text-red-800 font-semibold hover:bg-red-100/60 whitespace-nowrap cursor-pointer"
                         >
-                          <span>Coba Lagi</span>
+                          <span>Coba Kamera Lagi</span>
                         </button>
                       </div>
                     )}

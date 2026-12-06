@@ -38,7 +38,7 @@ export const LIMITS = {
   SUBJECTS_MAX: 20,
   PARENT_UIDS_MAX: 4,
   TEACHER_UIDS_MAX: 20,
-  READ_BY_MAX: 100,
+  READ_BY_MAX: 1000,
   TEACHER_ORDER_MAX: 99999,
   TEACHER_BIRTH_PLACE_MAX: 100,
   TEACHER_DATE_MAX: 25,
@@ -145,11 +145,26 @@ export function extractGoogleDriveFileId(rawUrl: string): string | null {
   return null;
 }
 
+export function sanitizeExternalHttpUrl(rawUrl?: string): string {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed || trimmed.length > LIMITS.DRIVE_URL_MAX * 2) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
+
 export function isValidHttpsUrl(rawUrl: string): boolean {
   const trimmed = rawUrl.trim();
   if (!trimmed) return true;
   if (trimmed.length > LIMITS.DRIVE_URL_MAX) return false;
-  return true;
+  if (/^(javascript|data|vbscript):/i.test(trimmed)) return false;
+  return Boolean(sanitizeExternalHttpUrl(trimmed) || extractGoogleDriveFileId(trimmed));
 }
 
 export function isValidHttpsLogoUrl(rawUrl: string): boolean {
@@ -225,11 +240,13 @@ export function resolveAttendancePreviewUrl(rawUrl?: string): string {
 export function normalizeWhatsAppUrl(rawValue?: string): string {
   const trimmed = (rawValue || '').trim();
   if (!trimmed) return '';
-  if (/^https:\/\/.+/i.test(trimmed)) return trimmed;
-  if (/^http:\/\/.+/i.test(trimmed)) return trimmed.replace(/^http:\/\//i, 'https://');
+  if (/^https?:\/\//i.test(trimmed)) {
+    const safeUrl = sanitizeExternalHttpUrl(trimmed);
+    return safeUrl ? safeUrl.replace(/^http:\/\//i, 'https://') : '';
+  }
 
   const digits = trimmed.replace(/[^0-9]/g, '');
-  if (digits.length < 8) return trimmed;
+  if (digits.length < 8) return '';
   const international = digits.startsWith('0')
     ? `62${digits.slice(1)}`
     : digits.startsWith('62')
@@ -273,11 +290,16 @@ export function extractNisnFromAuthEmail(rawEmail?: string | null): string {
 export function getCandidateNisnAuthEmails(rawNisn: string): string[] {
   const clean = normalizeNisnUsername(rawNisn);
   if (!isValidNisnUsername(clean)) return [];
-  const list = [`${clean}@${NISN_AUTH_DOMAIN}`];
-  for (let i = 1; i <= 6; i++) {
-    list.push(`${clean}_${i}@${NISN_AUTH_DOMAIN}`);
+  const seen = new Set<string>([`${clean}@${NISN_AUTH_DOMAIN}`]);
+  for (let i = 1; i <= 18; i++) {
+    const suffix = `_${i}`;
+    const base =
+      clean.length + suffix.length <= 20
+        ? clean
+        : clean.slice(0, Math.max(4, 20 - suffix.length));
+    seen.add(`${base}${suffix}@${NISN_AUTH_DOMAIN}`);
   }
-  return list;
+  return Array.from(seen);
 }
 
 export function generateStudentInitialPassword(): string {
@@ -316,11 +338,16 @@ export function nikToAuthEmail(rawNik: string): string {
 export function getCandidateNikAuthEmails(rawNik: string): string[] {
   const clean = normalizeNikUsername(rawNik);
   if (!isValidNikUsername(clean)) return [];
-  const list = [`${clean}@${NIK_AUTH_DOMAIN}`];
-  for (let i = 1; i <= 6; i++) {
-    list.push(`${clean}_${i}@${NIK_AUTH_DOMAIN}`);
+  const seen = new Set<string>([`${clean}@${NIK_AUTH_DOMAIN}`]);
+  for (let i = 1; i <= 18; i++) {
+    const suffix = `_${i}`;
+    const base =
+      clean.length + suffix.length <= 30
+        ? clean
+        : clean.slice(0, Math.max(4, 30 - suffix.length));
+    seen.add(`${base}${suffix}@${NIK_AUTH_DOMAIN}`);
   }
-  return list;
+  return Array.from(seen);
 }
 
 export function isNikAuthEmail(rawEmail?: string | null): boolean {
