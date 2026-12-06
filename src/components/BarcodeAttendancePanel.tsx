@@ -682,13 +682,13 @@ export function BarcodeAttendancePanel({
         await scanner.start(
           source,
           {
-            fps: 12,
+            fps: 20,
             qrbox: (viewfinderWidth, viewfinderHeight) => {
-              const w = Math.max(200, Math.min(340, Math.floor(viewfinderWidth * 0.82)));
-              const h = Math.max(110, Math.min(180, Math.floor(viewfinderHeight * 0.45)));
-              return { width: w, height: h };
+              const dim = Math.min(viewfinderWidth, viewfinderHeight);
+              const size = Math.max(220, Math.min(320, Math.floor(dim * 0.8)));
+              return { width: size, height: size };
             },
-            aspectRatio: 16 / 9,
+            aspectRatio: 1.0,
           },
           (decodedText) => {
             void handleDecodedBarcode(decodedText, 'camera');
@@ -704,8 +704,12 @@ export function BarcodeAttendancePanel({
       if (explicitId) {
         candidateSources.push(explicitId);
       }
+      candidateSources.push({
+        facingMode: { ideal: 'environment' },
+        width: { ideal: 1280 },
+        height: { ideal: 1280 },
+      });
       candidateSources.push({ facingMode: 'environment' });
-      candidateSources.push({ facingMode: { ideal: 'environment' } });
       candidateSources.push({ facingMode: 'user' });
 
       let started = false;
@@ -1518,7 +1522,7 @@ export function BarcodeAttendancePanel({
                   </div>
                 )}
 
-                <div className="relative rounded-xl overflow-hidden bg-[#0E1814] border border-[#1E332B] min-h-[260px] flex items-center justify-center">
+                <div className="relative rounded-xl overflow-hidden bg-[#0E1814] border border-[#1E332B] aspect-square max-w-sm mx-auto w-full flex items-center justify-center shadow-inner">
                   <div id="nisn-barcode-reader" className="w-full" />
                   {!cameraActive && !cameraStarting && (
                     <div className="absolute inset-0 flex flex-col items-center justify-center text-center p-6 text-[#C6DDD4]">

@@ -357,6 +357,31 @@ export function NotificationCenterPage({
 
   return (
     <div className="space-y-6">
+      {permission === 'default' && (
+        <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-sm">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center shrink-0 mt-0.5">
+              <BellRing className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-amber-900">
+                Notifikasi Luar Aplikasi Belum Aktif
+              </h3>
+              <p className="text-xs text-amber-800 mt-0.5">
+                Agar Anda atau orang tua menerima peringatan absensi dan info madrasah di luar aplikasi (HP/Desktop), klik tombol di samping untuk memberikan izin browser.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleEnableExternalNotif}
+            className="px-4 py-2.5 rounded-xl bg-[#064E3B] text-white text-xs font-bold hover:bg-[#04392B] transition-colors shadow-sm cursor-pointer whitespace-nowrap shrink-0"
+          >
+            Aktifkan Sekarang
+          </button>
+        </div>
+      )}
+
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl font-bold text-[#111C18]">

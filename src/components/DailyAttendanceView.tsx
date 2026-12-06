@@ -36,6 +36,7 @@ import {
   getMonthlyHolidaySummary,
 } from '../utils/indonesiaHolidays';
 import { BarcodeAttendancePanel } from './BarcodeAttendancePanel';
+import { exportMonthlyAttendanceToExcel } from '../utils/attendanceExcel';
 
 type AttendanceViewTab = 'daily' | 'barcode' | 'recap';
 
@@ -395,33 +396,69 @@ export function DailyAttendanceView({
     }
   };
 
-  // Monthly Recap Calculations
+  // Monthly Recap Calculations with daily breakdown from day 1 to end of month
   const monthlyRecapRows = useMemo(() => {
+    const [yStr, mStr] = recapMonth.split('-');
+    const year = Number(yStr) || new Date().getFullYear();
+    const month = Number(mStr) || (new Date().getMonth() + 1);
+    const daysInMonth = new Date(year, month, 0).getDate();
+
     const classMonthlyRecords = attendance.filter(
       (a) => a.classId === selectedClassId && a.date.startsWith(recapMonth)
     );
     const uniqueDays = new Set(classMonthlyRecords.map((r) => r.date)).size;
 
+    const attMap = new Map<string, string>();
+    for (const rec of classMonthlyRecords) {
+      const code =
+        rec.status === 'Hadir'
+          ? 'H'
+          : rec.status === 'Izin'
+          ? 'I'
+          : rec.status === 'Sakit'
+          ? 'S'
+          : rec.status === 'Alpha'
+          ? 'A'
+          : '-';
+      attMap.set(`${rec.studentId}_${rec.date}`, code);
+    }
+
     const rows = classStudents.map((stu) => {
-      const stuRecs = classMonthlyRecords.filter((r) => r.studentId === stu.id);
-      const hadir = stuRecs.filter((r) => r.status === 'Hadir').length;
-      const izin = stuRecs.filter((r) => r.status === 'Izin').length;
-      const sakit = stuRecs.filter((r) => r.status === 'Sakit').length;
-      const alpha = stuRecs.filter((r) => r.status === 'Alpha').length;
-      const total = stuRecs.length;
-      const pct = total > 0 ? Math.round((hadir / total) * 100) : 0;
+      const dailyCodes: Record<string, string> = {};
+      let hadir = 0;
+      let izin = 0;
+      let sakit = 0;
+      let alpha = 0;
+      let recordedDays = 0;
+
+      for (let day = 1; day <= daysInMonth; day++) {
+        const dd = String(day).padStart(2, '0');
+        const dateStr = `${recapMonth}-${dd}`;
+        const code = attMap.get(`${stu.id}_${dateStr}`) || '-';
+        dailyCodes[dd] = code;
+
+        if (code === 'H') hadir++;
+        else if (code === 'I') izin++;
+        else if (code === 'S') sakit++;
+        else if (code === 'A') alpha++;
+
+        if (code !== '-') recordedDays++;
+      }
+
+      const pct = recordedDays > 0 ? Math.round((hadir / recordedDays) * 100) : 0;
       return {
         student: stu,
+        dailyCodes,
         hadir,
         izin,
         sakit,
         alpha,
-        total,
+        total: recordedDays,
         pct,
       };
     });
 
-    return { rows, uniqueDays };
+    return { rows, uniqueDays, daysInMonth };
   }, [attendance, selectedClassId, recapMonth, classStudents]);
 
   const monthlyHolidaySummary = useMemo(
@@ -431,42 +468,13 @@ export function DailyAttendanceView({
 
   const handleExportRecapExcel = () => {
     if (!activeClass) return;
-    const wb = XLSX.utils.book_new();
-    const aoa = [
-      [`REKAPITULASI ABSENSI HARIAN SISWA — ${madrasahName || 'MADRASAH IBTIDAIYAH'}`],
-      [`Kelas: ${activeClass.name} | Periode Bulan: ${recapMonth} | Hari Terecord: ${monthlyRecapRows.uniqueDays} hari`],
-      [],
-      ['No', 'NISN', 'Nama Siswa', 'Hadir', 'Izin', 'Sakit', 'Alpha', 'Total Hari', 'Persentase Hadir'],
-      ...monthlyRecapRows.rows.map((r, idx) => [
-        idx + 1,
-        r.student.nisn,
-        r.student.fullName,
-        r.hadir,
-        r.izin,
-        r.sakit,
-        r.alpha,
-        r.total,
-        `${r.pct}%`,
-      ]),
-    ];
-
-    const ws = XLSX.utils.aoa_to_sheet(aoa);
-    ws['!cols'] = [
-      { wch: 5 },
-      { wch: 16 },
-      { wch: 30 },
-      { wch: 10 },
-      { wch: 10 },
-      { wch: 10 },
-      { wch: 10 },
-      { wch: 12 },
-      { wch: 16 },
-    ];
-    XLSX.utils.book_append_sheet(wb, ws, 'Rekap Absensi');
-    XLSX.writeFile(
-      wb,
-      `Rekap_Absensi_${activeClass.name.replace(/[^a-zA-Z0-9_-]/g, '_')}_${recapMonth}.xlsx`
-    );
+    exportMonthlyAttendanceToExcel({
+      students: classStudents,
+      attendance,
+      yearMonth: recapMonth,
+      className: activeClass.name,
+      madrasahName,
+    });
   };
 
   return (
@@ -1083,50 +1091,73 @@ export function DailyAttendanceView({
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-[#EAE6DB] bg-[#F5F3EC] text-xs font-semibold text-[#4A5550]">
-                    <th className="py-3 px-4 w-12">No</th>
-                    <th className="py-3 px-4">NISN</th>
-                    <th className="py-3 px-4">Nama Siswa</th>
-                    <th className="py-3 px-4 text-center">Hadir</th>
-                    <th className="py-3 px-4 text-center">Izin</th>
-                    <th className="py-3 px-4 text-center">Sakit</th>
-                    <th className="py-3 px-4 text-center">Alpha</th>
-                    <th className="py-3 px-4 text-center">Total Catatan</th>
-                    <th className="py-3 px-4 text-right">% Hadir</th>
+                    <th className="py-3 px-3 w-12 sticky left-0 bg-[#F5F3EC] z-10">No</th>
+                    <th className="py-3 px-3 sticky left-12 bg-[#F5F3EC] z-10">NISN</th>
+                    <th className="py-3 px-4 sticky left-32 bg-[#F5F3EC] z-10 min-w-[180px]">Nama Siswa</th>
+                    {Array.from({ length: monthlyRecapRows.daysInMonth }, (_, i) => i + 1).map((day) => {
+                      const dd = String(day).padStart(2, '0');
+                      return (
+                        <th key={dd} className="py-3 px-2 text-center font-mono text-[11px] w-9">
+                          {day}
+                        </th>
+                      );
+                    })}
+                    <th className="py-3 px-3 text-center">H</th>
+                    <th className="py-3 px-3 text-center">I</th>
+                    <th className="py-3 px-3 text-center">S</th>
+                    <th className="py-3 px-3 text-center">A</th>
+                    <th className="py-3 px-4 text-right">%</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#EFECE2] text-sm">
                   {monthlyRecapRows.rows.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="py-12 text-center text-[#5C6660]">
+                      <td colSpan={monthlyRecapRows.daysInMonth + 8} className="py-12 text-center text-[#5C6660]">
                         Belum ada siswa aktif untuk kelas ini.
                       </td>
                     </tr>
                   ) : (
                     monthlyRecapRows.rows.map((r, idx) => (
                       <tr key={r.student.id} className="hover:bg-[#F5F3EC]/50 transition-colors">
-                        <td className="py-3 px-4 font-mono text-xs text-[#5C6660] tabular-nums">
+                        <td className="py-3 px-3 font-mono text-xs text-[#5C6660] sticky left-0 bg-[#FCFBF8] z-10 tabular-nums">
                           {idx + 1}
                         </td>
-                        <td className="py-3 px-4 font-mono text-xs text-[#4A5550] tabular-nums">
+                        <td className="py-3 px-3 font-mono text-xs text-[#4A5550] sticky left-12 bg-[#FCFBF8] z-10 tabular-nums">
                           {r.student.nisn}
                         </td>
-                        <td className="py-3 px-4 font-semibold text-[#111C18]">
+                        <td className="py-3 px-4 font-semibold text-[#111C18] sticky left-32 bg-[#FCFBF8] z-10 truncate max-w-[200px]">
                           {r.student.fullName}
                         </td>
-                        <td className="py-3 px-4 text-center font-mono font-bold text-[#064E3B] tabular-nums">
+                        {Array.from({ length: monthlyRecapRows.daysInMonth }, (_, i) => i + 1).map((day) => {
+                          const dd = String(day).padStart(2, '0');
+                          const code = r.dailyCodes[dd] || '-';
+                          const colorClass =
+                            code === 'H'
+                              ? 'text-[#064E3B] font-bold bg-emerald-50/60'
+                              : code === 'I'
+                              ? 'text-sky-700 font-bold bg-sky-50/60'
+                              : code === 'S'
+                              ? 'text-amber-700 font-bold bg-amber-50/60'
+                              : code === 'A'
+                              ? 'text-red-700 font-bold bg-red-50/60'
+                              : 'text-slate-300';
+                          return (
+                            <td key={dd} className={`py-3 px-2 text-center font-mono text-xs tabular-nums ${colorClass}`}>
+                              {code}
+                            </td>
+                          );
+                        })}
+                        <td className="py-3 px-3 text-center font-mono font-bold text-[#064E3B] tabular-nums">
                           {r.hadir}
                         </td>
-                        <td className="py-3 px-4 text-center font-mono text-sky-700 tabular-nums">
+                        <td className="py-3 px-3 text-center font-mono text-sky-700 tabular-nums">
                           {r.izin}
                         </td>
-                        <td className="py-3 px-4 text-center font-mono text-amber-700 tabular-nums">
+                        <td className="py-3 px-3 text-center font-mono text-amber-700 tabular-nums">
                           {r.sakit}
                         </td>
-                        <td className="py-3 px-4 text-center font-mono font-semibold text-red-700 tabular-nums">
+                        <td className="py-3 px-3 text-center font-mono font-semibold text-red-700 tabular-nums">
                           {r.alpha}
-                        </td>
-                        <td className="py-3 px-4 text-center font-mono text-[#4A5550] tabular-nums">
-                          {r.total}
                         </td>
                         <td className="py-3 px-4 text-right font-mono font-bold text-[#111C18] tabular-nums">
                           {r.total > 0 ? `${r.pct}%` : '-'}

@@ -30,7 +30,7 @@ export function initNotificationAudioUnlock(): void {
   const unlock = () => {
     try {
       const ctx = getOrCreateAudioContext();
-      if (ctx && ctx.state === 'suspended') {
+      if (ctx && ctx.state !== 'running') {
         void ctx.resume().catch(() => {});
       }
     } catch {
@@ -38,6 +38,7 @@ export function initNotificationAudioUnlock(): void {
     }
   };
 
+  window.addEventListener('click', unlock, { passive: true });
   window.addEventListener('pointerdown', unlock, { passive: true });
   window.addEventListener('keydown', unlock, { passive: true });
   window.addEventListener('touchstart', unlock, { passive: true });
@@ -92,66 +93,69 @@ export function setExternalSoundEnabled(enabled: boolean): void {
 export type NotificationSoundKind = 'default' | 'absensi' | 'absensi_alert' | 'pengumuman' | 'nilai';
 
 /**
- * Plays a distinct, pleasant chime using the shared AudioContext.
+ * Plays a distinct, pleasant chime using Web Audio API with HTML5 audio fallback.
  */
 export function playNotificationChime(kind: NotificationSoundKind = 'default'): void {
   if (typeof window === 'undefined') return;
   if (!isExternalSoundEnabled()) return;
 
+  // 1. Try Web Audio API
   try {
     const ctx = getOrCreateAudioContext();
-    if (!ctx) return;
-
-    const triggerTones = () => {
-      const now = ctx.currentTime;
-
-      const scheduleNote = (
-        freq: number,
-        startOffset: number,
-        duration: number,
-        peakGain = 0.2,
-        wave: OscillatorType = 'sine'
-      ) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = wave;
-        osc.frequency.setValueAtTime(freq, now + startOffset);
-        gain.gain.setValueAtTime(0.0001, now + startOffset);
-        gain.gain.linearRampToValueAtTime(peakGain, now + startOffset + 0.025);
-        gain.gain.exponentialRampToValueAtTime(0.0008, now + startOffset + duration);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(now + startOffset);
-        osc.stop(now + startOffset + duration + 0.03);
-      };
-
-      if (kind === 'absensi_alert') {
-        // Distinct double alert bell (e.g., Alpha / Sakit / Izin)
-        scheduleNote(783.99, 0, 0.16, 0.24, 'triangle'); // G5
-        scheduleNote(659.25, 0.16, 0.18, 0.22, 'triangle'); // E5
-        scheduleNote(783.99, 0.36, 0.24, 0.24, 'triangle'); // G5
-      } else if (kind === 'absensi') {
-        // Ascending crisp chime for attendance check-in
-        scheduleNote(659.25, 0, 0.14, 0.2, 'sine'); // E5
-        scheduleNote(880.0, 0.11, 0.16, 0.22, 'sine'); // A5
-        scheduleNote(1046.5, 0.22, 0.26, 0.2, 'sine'); // C6
-      } else {
-        // Soft bell chime for announcements & grades
-        scheduleNote(587.33, 0, 0.16, 0.18, 'sine'); // D5
-        scheduleNote(880.0, 0.12, 0.28, 0.18, 'sine'); // A5
+    if (ctx) {
+      if (ctx.state === 'suspended') {
+        void ctx.resume().catch(() => {});
       }
-    };
+      if (ctx.state === 'running') {
+        const now = ctx.currentTime;
+        const scheduleNote = (
+          freq: number,
+          startOffset: number,
+          duration: number,
+          peakGain = 0.25,
+          wave: OscillatorType = 'sine'
+        ) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = wave;
+          osc.frequency.setValueAtTime(freq, now + startOffset);
+          gain.gain.setValueAtTime(0.0001, now + startOffset);
+          gain.gain.linearRampToValueAtTime(peakGain, now + startOffset + 0.03);
+          gain.gain.exponentialRampToValueAtTime(0.0008, now + startOffset + duration);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now + startOffset);
+          osc.stop(now + startOffset + duration + 0.05);
+        };
 
-    if (ctx.state === 'suspended') {
-      void ctx
-        .resume()
-        .then(triggerTones)
-        .catch(() => {});
-    } else {
-      triggerTones();
+        if (kind === 'absensi_alert') {
+          scheduleNote(783.99, 0, 0.18, 0.28, 'triangle');
+          scheduleNote(659.25, 0.18, 0.2, 0.25, 'triangle');
+          scheduleNote(783.99, 0.40, 0.28, 0.28, 'triangle');
+        } else if (kind === 'absensi') {
+          scheduleNote(659.25, 0, 0.15, 0.25, 'sine');
+          scheduleNote(880.0, 0.12, 0.18, 0.28, 'sine');
+          scheduleNote(1046.5, 0.25, 0.3, 0.25, 'sine');
+        } else {
+          scheduleNote(587.33, 0, 0.18, 0.22, 'sine');
+          scheduleNote(880.0, 0.14, 0.3, 0.22, 'sine');
+        }
+        return;
+      }
     }
   } catch {
-    // Audio might be silenced or blocked by user gesture policy
+    // Fallback below
+  }
+
+  // 2. HTML5 Audio Fallback using data URI beep if Web Audio was suspended
+  try {
+    const beepUri =
+      'data:audio/wav;base64,UklGRnoGAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQoGAACBhYqFbF1fdJ_u_97_4P_d_8z_xf_G_7n_uv_1_v_9_-v_5P_W_93_4v_d_97_4P_d_93_4P_d_93_4P_d_93_4P_d_93_4P_d_93_4P_d_8=';
+    const audio = new Audio(beepUri);
+    audio.volume = 0.8;
+    void audio.play().catch(() => {});
+  } catch {
+    // Ignore if blocked
   }
 }
 
