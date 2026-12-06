@@ -14,6 +14,23 @@ self.addEventListener('message', (event) => {
       }
     }
   }
+
+  if (data.type === 'SHOW_NOTIFICATION' && data.payload) {
+    const p = data.payload;
+    const title = p.title || 'Lentera Madrasah';
+    const options = {
+      body: p.message || p.body || 'Ada pengumuman atau info terbaru madrasah.',
+      icon: '/pwa-192x192.png',
+      badge: '/pwa-192x192.png',
+      tag: p.id || p.tag || 'lentera-info-' + Date.now(),
+      renotify: true,
+      silent: Boolean(p.silent),
+      requireInteraction: Boolean(p.requireInteraction),
+      vibrate: [240, 100, 240],
+      data: { url: p.url || '/?tab=notifikasi' },
+    };
+    event.waitUntil(self.registration.showNotification(title, options).catch(() => {}));
+  }
 });
 
 self.addEventListener('push', (event) => {
@@ -21,7 +38,7 @@ self.addEventListener('push', (event) => {
 
   let payload = {
     title: 'Lentera Madrasah',
-    body: 'Ada pemberitahuan baru dari madrasah.',
+    body: 'Ada pengumuman atau info terbaru dari madrasah.',
     badgeCount: 1,
     url: '/?tab=notifikasi',
     tag: 'lentera-push-' + Date.now(),
@@ -48,6 +65,9 @@ self.addEventListener('push', (event) => {
       icon: '/pwa-192x192.png',
       badge: '/pwa-192x192.png',
       tag: payload.tag,
+      renotify: true,
+      silent: false,
+      vibrate: [240, 100, 240],
       data: { url: payload.url },
     }),
   ];
@@ -72,7 +92,10 @@ self.addEventListener('notificationclick', (event) => {
       .then((clientList) => {
         for (const client of clientList) {
           if ('focus' in client) {
-            client.postMessage({ type: 'OPEN_NOTIFICATIONS' });
+            client.postMessage({
+              type: 'OPEN_TAB',
+              url: targetUrl,
+            });
             return client.focus();
           }
         }
