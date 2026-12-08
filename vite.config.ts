@@ -22,8 +22,8 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'Lentera Madrasah — Portal Akademik MI',
-          short_name: 'Madrasah MI',
+          name: 'Lentera Madrasah',
+          short_name: 'Lentera Madrasah',
           description:
             'Portal akademik dan administrasi Madrasah Ibtidaiyah (MI) terpadu dengan pengumuman kegiatan, absensi, dan keuangan madrasah.',
           theme_color: '#064E3B',

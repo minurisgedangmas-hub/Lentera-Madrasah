@@ -767,6 +767,99 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidMaskedSpmbField(val) {
+      return val is string &&
+        val.size() <= 40 &&
+        val.matches('^([a-zA-Z0-9]{1,3}\\*{1,30}|-|)$');
+    }
+
+    function isValidSpmbRegistrant(data) {
+      return data.keys().hasAll(['id', 'orderNo', 'fullName', 'birthPlace', 'birthDate', 'nik', 'nisn', 'fatherName', 'motherName', 'address', 'academicYear', 'registrationDate', 'status', 'notes', 'isPublic', 'createdBy', 'createdByName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'orderNo', 'fullName', 'birthPlace', 'birthDate', 'nik', 'nisn', 'fatherName', 'motherName', 'address', 'academicYear', 'registrationDate', 'status', 'notes', 'isPublic', 'createdBy', 'createdByName', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.orderNo is int && data.orderNo >= 0 && data.orderNo <= 99999 &&
+        isBoundedString(data.fullName, 2, 100) &&
+        isBoundedString(data.birthPlace, 0, 100) &&
+        isBoundedString(data.birthDate, 0, 25) &&
+        isBoundedString(data.nik, 0, 30) &&
+        isBoundedString(data.nisn, 0, 20) &&
+        isBoundedString(data.fatherName, 0, 120) &&
+        isBoundedString(data.motherName, 0, 120) &&
+        isBoundedString(data.address, 0, 300) &&
+        isBoundedString(data.academicYear, 4, 20) &&
+        data.registrationDate is string && data.registrationDate.size() == 10 && data.registrationDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        data.status in ['Terdaftar', 'Diverifikasi', 'Diterima', 'Cadangan'] &&
+        isBoundedString(data.notes, 0, 300) &&
+        data.isPublic is bool &&
+        isValidId(data.createdBy) &&
+        isBoundedString(data.createdByName, 1, 100) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPublicSpmbRegistrant(data) {
+      return data.keys().hasAll(['id', 'orderNo', 'fullName', 'birthPlace', 'maskedBirthDate', 'maskedNik', 'maskedNisn', 'fatherName', 'motherName', 'address', 'academicYear', 'registrationDate', 'status', 'isPublic', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'orderNo', 'fullName', 'birthPlace', 'maskedBirthDate', 'maskedNik', 'maskedNisn', 'fatherName', 'motherName', 'address', 'academicYear', 'registrationDate', 'status', 'isPublic', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.orderNo is int && data.orderNo >= 0 && data.orderNo <= 99999 &&
+        isBoundedString(data.fullName, 2, 100) &&
+        isBoundedString(data.birthPlace, 0, 100) &&
+        isValidMaskedSpmbField(data.maskedBirthDate) &&
+        isValidMaskedSpmbField(data.maskedNik) &&
+        isValidMaskedSpmbField(data.maskedNisn) &&
+        isBoundedString(data.fatherName, 0, 120) &&
+        isBoundedString(data.motherName, 0, 120) &&
+        isBoundedString(data.address, 0, 300) &&
+        isBoundedString(data.academicYear, 4, 20) &&
+        data.registrationDate is string && data.registrationDate.size() == 10 && data.registrationDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        data.status in ['Terdaftar', 'Diverifikasi', 'Diterima', 'Cadangan'] &&
+        data.isPublic is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStudentSavingsTransaction(data) {
+      return data.keys().hasAll(['id', 'studentId', 'studentName', 'studentUid', 'parentUids', 'classId', 'className', 'date', 'transactionType', 'amount', 'notes', 'teacherUid', 'teacherName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'studentId', 'studentName', 'studentUid', 'parentUids', 'classId', 'className', 'date', 'transactionType', 'amount', 'notes', 'teacherUid', 'teacherName', 'teacherUids', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.studentId) &&
+        isBoundedString(data.studentName, 2, 100) &&
+        isBoundedString(data.studentUid, 0, 128) &&
+        isBoundedStringList(data.parentUids, 4) &&
+        isValidId(data.classId) &&
+        isBoundedString(data.className, 1, 60) &&
+        data.date is string && data.date.size() == 10 && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        data.transactionType in ['Setor', 'Tarik'] &&
+        (data.amount is int || data.amount is float) && data.amount > 0 && data.amount <= 100000000 &&
+        isBoundedString(data.notes, 0, 300) &&
+        isValidId(data.teacherUid) &&
+        isBoundedString(data.teacherName, 1, 100) &&
+        (!('teacherUids' in data) || isBoundedStringList(data.teacherUids, 20)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidClassCashTransaction(data) {
+      return data.keys().hasAll(['id', 'classId', 'className', 'date', 'transactionType', 'category', 'title', 'amount', 'studentId', 'studentName', 'notes', 'teacherUid', 'teacherName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'classId', 'className', 'date', 'transactionType', 'category', 'title', 'amount', 'studentId', 'studentName', 'notes', 'teacherUid', 'teacherName', 'teacherUids', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.classId) &&
+        isBoundedString(data.className, 1, 60) &&
+        data.date is string && data.date.size() == 10 && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        data.transactionType in ['Masuk', 'Keluar'] &&
+        data.category in ['Iuran KAS', 'Sumbangan', 'Kegiatan Kelas', 'Perlengkapan Kelas', 'Sosial / Santunan', 'Lainnya'] &&
+        isBoundedString(data.title, 2, 140) &&
+        (data.amount is int || data.amount is float) && data.amount > 0 && data.amount <= 1000000000 &&
+        isBoundedString(data.studentId, 0, 128) &&
+        isBoundedString(data.studentName, 0, 100) &&
+        isBoundedString(data.notes, 0, 300) &&
+        isValidId(data.teacherUid) &&
+        isBoundedString(data.teacherName, 1, 100) &&
+        (!('teacherUids' in data) || isBoundedStringList(data.teacherUids, 20)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // =========================================================================
     // Collection Rules
     // =========================================================================
@@ -1711,6 +1804,118 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly(['completedBy', 'clearedCount', 'updatedAt']);
       allow delete: if isValidId(migrationId) && isAdmin();
+    }
+
+    match /spmbRegistrants/{regId} {
+      allow get: if isValidId(regId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(regId) &&
+        isAdmin() &&
+        isValidSpmbRegistrant(incoming()) &&
+        incoming().id == regId &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(regId) &&
+        isAdmin() &&
+        isValidSpmbRegistrant(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['orderNo', 'fullName', 'birthPlace', 'birthDate', 'nik', 'nisn', 'fatherName', 'motherName', 'address', 'academicYear', 'registrationDate', 'status', 'notes', 'isPublic', 'updatedAt']);
+      allow delete: if isValidId(regId) && isAdmin();
+    }
+
+    match /publicSpmbRegistrants/{regId} {
+      allow get: if isValidId(regId) && ((resource != null && existing().isPublic == true) || isAdmin());
+      allow list: if isAdmin() || resource.data.isPublic == true;
+      allow create: if isValidId(regId) &&
+        isAdmin() &&
+        isValidPublicSpmbRegistrant(incoming()) &&
+        incoming().id == regId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(regId) &&
+        isAdmin() &&
+        isValidPublicSpmbRegistrant(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['orderNo', 'fullName', 'birthPlace', 'maskedBirthDate', 'maskedNik', 'maskedNisn', 'fatherName', 'motherName', 'address', 'academicYear', 'registrationDate', 'status', 'isPublic', 'updatedAt']);
+      allow delete: if isValidId(regId) && isAdmin();
+    }
+
+    match /studentSavingsTransactions/{txId} {
+      allow get: if isValidId(txId) && isSignedIn() && (
+        isAdmin() ||
+        existing().teacherUid == request.auth.uid ||
+        (isTeacher() && ('teacherUids' in existing()) && (request.auth.uid in existing().teacherUids)) ||
+        existing().studentUid == request.auth.uid ||
+        (request.auth.uid in existing().parentUids)
+      );
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        resource.data.teacherUid == request.auth.uid ||
+        (('teacherUids' in resource.data) && (request.auth.uid in resource.data.teacherUids)) ||
+        resource.data.studentUid == request.auth.uid ||
+        (('parentUids' in resource.data) && (request.auth.uid in resource.data.parentUids))
+      );
+      allow create: if isValidId(txId) &&
+        isVerifiedOrNikTeacher() &&
+        isValidStudentSavingsTransaction(incoming()) &&
+        incoming().id == txId &&
+        incoming().teacherUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || (isTeacher() && isAssignedToClass(incoming().classId))) &&
+        exists(/databases/$(database)/documents/students/$(incoming().studentId)) &&
+        exists(/databases/$(database)/documents/classes/$(incoming().classId));
+      allow update: if isValidId(txId) &&
+        isVerifiedOrNikTeacher() &&
+        isValidStudentSavingsTransaction(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().studentId == existing().studentId &&
+        incoming().classId == existing().classId &&
+        incoming().teacherUid == existing().teacherUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || existing().teacherUid == request.auth.uid || (isTeacher() && ((('teacherUids' in existing()) && (request.auth.uid in existing().teacherUids)) || isAssignedToClass(existing().classId)))) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['date', 'transactionType', 'amount', 'notes', 'studentUid', 'parentUids', 'teacherUids', 'updatedAt']);
+      allow delete: if isValidId(txId) && (isAdmin() || existing().teacherUid == request.auth.uid || (isTeacher() && ('teacherUids' in existing()) && (request.auth.uid in existing().teacherUids)));
+    }
+
+    match /classCashTransactions/{cashId} {
+      allow get: if isValidId(cashId) && isSignedIn() && (
+        isAdmin() ||
+        existing().teacherUid == request.auth.uid ||
+        (isTeacher() && ((('teacherUids' in existing()) && (request.auth.uid in existing().teacherUids)) || isAssignedToClass(existing().classId)))
+      );
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        resource.data.teacherUid == request.auth.uid ||
+        (('teacherUids' in resource.data) && (request.auth.uid in resource.data.teacherUids))
+      );
+      allow create: if isValidId(cashId) &&
+        isVerifiedOrNikTeacher() &&
+        isValidClassCashTransaction(incoming()) &&
+        incoming().id == cashId &&
+        incoming().teacherUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || (isTeacher() && isAssignedToClass(incoming().classId))) &&
+        exists(/databases/$(database)/documents/classes/$(incoming().classId));
+      allow update: if isValidId(cashId) &&
+        isVerifiedOrNikTeacher() &&
+        isValidClassCashTransaction(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().classId == existing().classId &&
+        incoming().teacherUid == existing().teacherUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || existing().teacherUid == request.auth.uid || (isTeacher() && ((('teacherUids' in existing()) && (request.auth.uid in existing().teacherUids)) || isAssignedToClass(existing().classId)))) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['date', 'transactionType', 'category', 'title', 'amount', 'studentId', 'studentName', 'notes', 'teacherUids', 'updatedAt']);
+      allow delete: if isValidId(cashId) && (isAdmin() || existing().teacherUid == request.auth.uid || (isTeacher() && ('teacherUids' in existing()) && (request.auth.uid in existing().teacherUids)));
     }
   }
 }
