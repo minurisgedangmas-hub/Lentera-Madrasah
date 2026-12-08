@@ -80,6 +80,11 @@ export const LIMITS = {
   PROOF_TYPE_LABEL_MAX: 100,
   PROOF_TYPE_SHORT_LABEL_MAX: 60,
   PROOF_TYPE_DEFAULT_TITLE_MAX: 160,
+  SAVINGS_AMOUNT_MAX: 100000000,
+  SAVINGS_NOTES_MAX: 300,
+  CASH_TITLE_MAX: 140,
+  CASH_NOTES_MAX: 300,
+  CASH_AMOUNT_MAX: 1000000000,
 } as const;
 
 export function makeDocId(prefix: string): string {
@@ -366,4 +371,37 @@ export function generateTeacherInitialPassword(): string {
   return generateStudentInitialPassword();
 }
 
+export function formatIndonesianDate(rawDate?: string): string {
+  const trimmed = (rawDate || '').trim();
+  if (!trimmed) return '-';
+  const isoMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (isoMatch) {
+    return `${isoMatch[3]}-${isoMatch[2]}-${isoMatch[1]}`;
+  }
+  return trimmed;
+}
 
+export function maskKeepFirstThreeDigits(rawValue?: string, isDate = false): string {
+  const trimmed = (rawValue || '').trim();
+  if (!trimmed || trimmed === '-') return '-';
+
+  let normalized = trimmed;
+  if (isDate) {
+    const isoMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (isoMatch) {
+      normalized = `${isoMatch[3]}${isoMatch[2]}${isoMatch[1]}`;
+    }
+  }
+
+  const digits = normalized.replace(/[^0-9]/g, '');
+  const token = digits.length >= 3 ? digits : normalized.replace(/[^a-zA-Z0-9]/g, '');
+  if (!token) return '-';
+
+  if (token.length <= 3) {
+    const keepLen = Math.max(1, token.length - 1);
+    return `${token.slice(0, keepLen)}${'*'.repeat(3)}`;
+  }
+
+  const starCount = Math.min(25, token.length - 3);
+  return `${token.slice(0, 3)}${'*'.repeat(starCount)}`;
+}

@@ -29,6 +29,9 @@ import {
 } from '../types/school';
 import {
   isExternalNotifEnabled,
+  isExternalSoundEnabled,
+  markLocalAttendanceRecord,
+  playNotificationChime,
   showExternalSystemNotification,
 } from '../utils/externalNotifications';
 import {
@@ -325,6 +328,12 @@ export function DailyAttendanceView({
     try {
       const mappedTeacherUids = classTeacherUidsMap[activeClass.id] || [];
 
+      const cleanDateCompact = selectedDate.replace(/-/g, '');
+      for (const entry of selectedEntries) {
+        const attId = `att_${cleanDateCompact}_${entry.student.id.slice(0, 32)}`;
+        markLocalAttendanceRecord(attId, entry.status);
+      }
+
       await recordAttendanceBatchWithNotifications({
         entries: selectedEntries,
         date: selectedDate,
@@ -351,14 +360,22 @@ export function DailyAttendanceView({
         }`,
       });
 
-      if (sendNotifications && isExternalNotifEnabled()) {
-        void showExternalSystemNotification({
-          id: `att_save_${activeClass.id}_${selectedDate}`,
-          title: `✅ Absensi Kelas ${activeClass.name} Tersimpan`,
-          message: `${selectedEntries.length} siswa tercatat pada ${formatLongIndonesianDate(selectedDate)}.`,
-          url: '/?tab=absensi',
-          soundKind: 'absensi',
-        });
+      if (sendNotifications) {
+        const hasAlert = selectedEntries.some(
+          (e) => e.status === 'Alpha' || e.status === 'Sakit' || e.status === 'Izin'
+        );
+        const soundKind = hasAlert ? 'absensi_alert' : 'absensi';
+        if (isExternalNotifEnabled()) {
+          void showExternalSystemNotification({
+            id: `att_save_${activeClass.id}_${selectedDate}`,
+            title: `✅ Absensi Kelas ${activeClass.name} Tersimpan`,
+            message: `${selectedEntries.length} siswa tercatat pada ${formatLongIndonesianDate(selectedDate)}.`,
+            url: '/?tab=absensi',
+            soundKind,
+          });
+        } else if (isExternalSoundEnabled()) {
+          playNotificationChime(soundKind);
+        }
       }
     } catch (err) {
       setFeedback({

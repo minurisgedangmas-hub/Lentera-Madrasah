@@ -636,8 +636,96 @@ export interface ManagedCredentialRecord {
   updatedAt: Timestamp;
 }
 
+export type SpmbRegistrationStatus = 'Terdaftar' | 'Diverifikasi' | 'Diterima' | 'Cadangan';
 
+export interface SpmbRegistrantRecord {
+  id: string;
+  orderNo: number;
+  fullName: string;
+  birthPlace: string;
+  birthDate: string;
+  nik: string;
+  nisn: string;
+  fatherName: string;
+  motherName: string;
+  address: string;
+  academicYear: string;
+  registrationDate: string;
+  status: SpmbRegistrationStatus;
+  notes: string;
+  isPublic: boolean;
+  createdBy: string;
+  createdByName: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
 
+export interface PublicSpmbRegistrantRecord {
+  id: string;
+  orderNo: number;
+  fullName: string;
+  birthPlace: string;
+  maskedBirthDate: string;
+  maskedNik: string;
+  maskedNisn: string;
+  fatherName: string;
+  motherName: string;
+  address: string;
+  academicYear: string;
+  registrationDate: string;
+  status: SpmbRegistrationStatus;
+  isPublic: boolean;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
 
+export type StudentSavingsTransactionType = 'Setor' | 'Tarik';
 
+export interface StudentSavingsRecord {
+  id: string;
+  studentId: string;
+  studentName: string;
+  studentUid: string;
+  parentUids: string[];
+  classId: string;
+  className: string;
+  date: string; // YYYY-MM-DD
+  transactionType: StudentSavingsTransactionType;
+  amount: number;
+  notes: string;
+  teacherUid: string;
+  teacherName: string;
+  teacherUids?: string[];
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export type ClassCashTransactionType = 'Masuk' | 'Keluar';
+
+export type ClassCashCategory =
+  | 'Iuran KAS'
+  | 'Sumbangan'
+  | 'Kegiatan Kelas'
+  | 'Perlengkapan Kelas'
+  | 'Sosial / Santunan'
+  | 'Lainnya';
+
+export interface ClassCashRecord {
+  id: string;
+  classId: string;
+  className: string;
+  date: string; // YYYY-MM-DD
+  transactionType: ClassCashTransactionType;
+  category: ClassCashCategory;
+  title: string;
+  amount: number;
+  studentId: string;
+  studentName: string;
+  notes: string;
+  teacherUid: string;
+  teacherName: string;
+  teacherUids?: string[];
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
 

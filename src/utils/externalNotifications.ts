@@ -5,6 +5,9 @@ const EXTERNAL_SOUND_PREF_KEY = 'lentera_external_sound_enabled';
 
 let sharedAudioCtx: AudioContext | null = null;
 let audioUnlockAttached = false;
+const fallbackWavUrlCache = new Map<string, string>();
+const lastChimePlayedAt = new Map<string, number>();
+const localAttendanceSaveTimestamps = new Map<string, number>();
 
 function getOrCreateAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
@@ -20,8 +23,8 @@ function getOrCreateAudioContext(): AudioContext | null {
 }
 
 /**
- * Unlocks Web Audio on the first user interaction so async Firestore listeners
- * (attendance updates, announcements, permits) can play notification chimes reliably.
+ * Unlocks Web Audio on user interaction and tab visibility/focus so async Firestore
+ * listeners (attendance updates, announcements, permits) can play chimes without delay.
  */
 export function initNotificationAudioUnlock(): void {
   if (typeof window === 'undefined' || audioUnlockAttached) return;
@@ -30,7 +33,7 @@ export function initNotificationAudioUnlock(): void {
   const unlock = () => {
     try {
       const ctx = getOrCreateAudioContext();
-      if (ctx && ctx.state !== 'running') {
+      if (ctx && ctx.state === 'suspended') {
         void ctx.resume().catch(() => {});
       }
     } catch {
@@ -38,10 +41,47 @@ export function initNotificationAudioUnlock(): void {
     }
   };
 
+  const handleVisibility = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      unlock();
+    }
+  };
+
   window.addEventListener('click', unlock, { passive: true });
   window.addEventListener('pointerdown', unlock, { passive: true });
   window.addEventListener('keydown', unlock, { passive: true });
   window.addEventListener('touchstart', unlock, { passive: true });
+  window.addEventListener('focus', unlock, { passive: true });
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', handleVisibility, { passive: true });
+  }
+}
+
+export function markLocalAttendanceRecord(attId: string, status: string): void {
+  const now = Date.now();
+  localAttendanceSaveTimestamps.set(`${attId}::${status}`, now);
+  if (localAttendanceSaveTimestamps.size > 500) {
+    for (const [key, ts] of localAttendanceSaveTimestamps.entries()) {
+      if (now - ts > 30000) {
+        localAttendanceSaveTimestamps.delete(key);
+      }
+    }
+  }
+}
+
+export function wasRecentlySavedLocally(
+  attId: string,
+  status: string,
+  windowMs = 20000
+): boolean {
+  const key = `${attId}::${status}`;
+  const ts = localAttendanceSaveTimestamps.get(key);
+  if (!ts) return false;
+  if (Date.now() - ts <= windowMs) {
+    return true;
+  }
+  localAttendanceSaveTimestamps.delete(key);
+  return false;
 }
 
 export function isAppBadgeSupported(): boolean {
@@ -92,54 +132,165 @@ export function setExternalSoundEnabled(enabled: boolean): void {
 
 export type NotificationSoundKind = 'default' | 'absensi' | 'absensi_alert' | 'pengumuman' | 'nilai';
 
-/**
- * Plays a distinct, pleasant chime using Web Audio API with HTML5 audio fallback.
- */
-export function playNotificationChime(kind: NotificationSoundKind = 'default'): void {
-  if (typeof window === 'undefined') return;
-  if (!isExternalSoundEnabled()) return;
+interface ChimeToneSpec {
+  freq: number;
+  start: number;
+  duration: number;
+  gain: number;
+  wave: OscillatorType;
+}
 
-  // 1. Try Web Audio API
+function getChimeNotes(kind: NotificationSoundKind): ChimeToneSpec[] {
+  if (kind === 'absensi_alert') {
+    return [
+      { freq: 783.99, start: 0, duration: 0.18, gain: 0.28, wave: 'triangle' },
+      { freq: 659.25, start: 0.18, duration: 0.2, gain: 0.25, wave: 'triangle' },
+      { freq: 783.99, start: 0.4, duration: 0.28, gain: 0.28, wave: 'triangle' },
+    ];
+  }
+  if (kind === 'absensi') {
+    return [
+      { freq: 659.25, start: 0, duration: 0.15, gain: 0.25, wave: 'sine' },
+      { freq: 880.0, start: 0.12, duration: 0.18, gain: 0.28, wave: 'sine' },
+      { freq: 1046.5, start: 0.25, duration: 0.3, gain: 0.25, wave: 'sine' },
+    ];
+  }
+  return [
+    { freq: 587.33, start: 0, duration: 0.18, gain: 0.22, wave: 'sine' },
+    { freq: 880.0, start: 0.14, duration: 0.3, gain: 0.22, wave: 'sine' },
+  ];
+}
+
+function scheduleChimeOnContext(ctx: AudioContext, notes: ChimeToneSpec[]): void {
+  const now = ctx.currentTime;
+  for (const note of notes) {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = note.wave;
+    osc.frequency.setValueAtTime(note.freq, now + note.start);
+    gain.gain.setValueAtTime(0.0001, now + note.start);
+    gain.gain.linearRampToValueAtTime(note.gain, now + note.start + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + note.start + note.duration);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now + note.start);
+    osc.stop(now + note.start + note.duration + 0.04);
+  }
+}
+
+function getFallbackWavBlobUrl(cacheKey: string, notes: ChimeToneSpec[]): string | null {
+  if (typeof window === 'undefined' || typeof Blob === 'undefined' || typeof URL === 'undefined') {
+    return null;
+  }
+  const existing = fallbackWavUrlCache.get(cacheKey);
+  if (existing) return existing;
+
+  const sampleRate = 22050;
+  const totalSec = Math.max(
+    0.35,
+    ...notes.map((n) => n.start + n.duration + 0.04)
+  );
+  const numSamples = Math.ceil(sampleRate * totalSec);
+  const dataSize = numSamples * 2;
+  const buffer = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buffer);
+
+  const writeStr = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataSize, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM chunk size
+  view.setUint16(20, 1, true); // PCM format
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true); // byte rate
+  view.setUint16(32, 2, true); // block align
+  view.setUint16(34, 16, true); // bits per sample
+  writeStr(36, 'data');
+  view.setUint32(40, dataSize, true);
+
+  for (let i = 0; i < numSamples; i++) {
+    const t = i / sampleRate;
+    let sample = 0;
+    for (const note of notes) {
+      if (t >= note.start && t <= note.start + note.duration) {
+        const localT = t - note.start;
+        const attack = Math.min(1, localT / 0.015);
+        const decay = Math.pow(Math.max(0, 1 - localT / note.duration), 1.6);
+        const phase = 2 * Math.PI * note.freq * localT;
+        const rawWave =
+          note.wave === 'sawtooth'
+            ? ((phase / Math.PI) % 2) - 1
+            : note.wave === 'triangle'
+            ? (2 / Math.PI) * Math.asin(Math.sin(phase))
+            : Math.sin(phase);
+        sample += rawWave * note.gain * attack * decay;
+      }
+    }
+    const clamped = Math.max(-0.95, Math.min(0.95, sample));
+    view.setInt16(44 + i * 2, Math.round(clamped * 32767), true);
+  }
+
+  const blob = new Blob([buffer], { type: 'audio/wav' });
+  const url = URL.createObjectURL(blob);
+  fallbackWavUrlCache.set(cacheKey, url);
+  return url;
+}
+
+function playWavFallback(cacheKey: string, notes: ChimeToneSpec[]): void {
+  try {
+    const url = getFallbackWavBlobUrl(cacheKey, notes);
+    if (!url) return;
+    const audio = new Audio(url);
+    audio.volume = 0.85;
+    void audio.play().catch(() => {});
+  } catch {
+    // Ignore if browser strictly blocks audio before first gesture
+  }
+}
+
+function playNotesReliable(cacheKey: string, notes: ChimeToneSpec[]): void {
   try {
     const ctx = getOrCreateAudioContext();
     if (ctx) {
-      if (ctx.state === 'suspended') {
-        void ctx.resume().catch(() => {});
-      }
       if (ctx.state === 'running') {
-        const now = ctx.currentTime;
-        const scheduleNote = (
-          freq: number,
-          startOffset: number,
-          duration: number,
-          peakGain = 0.25,
-          wave: OscillatorType = 'sine'
-        ) => {
-          const osc = ctx.createOscillator();
-          const gain = ctx.createGain();
-          osc.type = wave;
-          osc.frequency.setValueAtTime(freq, now + startOffset);
-          gain.gain.setValueAtTime(0.0001, now + startOffset);
-          gain.gain.linearRampToValueAtTime(peakGain, now + startOffset + 0.03);
-          gain.gain.exponentialRampToValueAtTime(0.0008, now + startOffset + duration);
-          osc.connect(gain);
-          gain.connect(ctx.destination);
-          osc.start(now + startOffset);
-          osc.stop(now + startOffset + duration + 0.05);
-        };
+        scheduleChimeOnContext(ctx, notes);
+        return;
+      }
 
-        if (kind === 'absensi_alert') {
-          scheduleNote(783.99, 0, 0.18, 0.28, 'triangle');
-          scheduleNote(659.25, 0.18, 0.2, 0.25, 'triangle');
-          scheduleNote(783.99, 0.40, 0.28, 0.28, 'triangle');
-        } else if (kind === 'absensi') {
-          scheduleNote(659.25, 0, 0.15, 0.25, 'sine');
-          scheduleNote(880.0, 0.12, 0.18, 0.28, 'sine');
-          scheduleNote(1046.5, 0.25, 0.3, 0.25, 'sine');
-        } else {
-          scheduleNote(587.33, 0, 0.18, 0.22, 'sine');
-          scheduleNote(880.0, 0.14, 0.3, 0.22, 'sine');
-        }
+      if (ctx.state === 'suspended') {
+        let handled = false;
+        const fallbackTimer = window.setTimeout(() => {
+          if (!handled) {
+            handled = true;
+            playWavFallback(cacheKey, notes);
+          }
+        }, 120);
+
+        ctx
+          .resume()
+          .then(() => {
+            if (handled) return;
+            handled = true;
+            window.clearTimeout(fallbackTimer);
+            if (ctx.state === 'running') {
+              scheduleChimeOnContext(ctx, notes);
+            } else {
+              playWavFallback(cacheKey, notes);
+            }
+          })
+          .catch(() => {
+            if (handled) return;
+            handled = true;
+            window.clearTimeout(fallbackTimer);
+            playWavFallback(cacheKey, notes);
+          });
         return;
       }
     }
@@ -147,16 +298,49 @@ export function playNotificationChime(kind: NotificationSoundKind = 'default'): 
     // Fallback below
   }
 
-  // 2. HTML5 Audio Fallback using data URI beep if Web Audio was suspended
-  try {
-    const beepUri =
-      'data:audio/wav;base64,UklGRnoGAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQoGAACBhYqFbF1fdJ_u_97_4P_d_8z_xf_G_7n_uv_1_v_9_-v_5P_W_93_4v_d_97_4P_d_93_4P_d_93_4P_d_93_4P_d_93_4P_d_93_4P_d_8=';
-    const audio = new Audio(beepUri);
-    audio.volume = 0.8;
-    void audio.play().catch(() => {});
-  } catch {
-    // Ignore if blocked
-  }
+  playWavFallback(cacheKey, notes);
+}
+
+/**
+ * Plays a distinct, pleasant chime using Web Audio API (with async resume support)
+ * and a valid synthesized PCM WAV fallback.
+ */
+export function playNotificationChime(kind: NotificationSoundKind = 'default'): void {
+  if (typeof window === 'undefined') return;
+  if (!isExternalSoundEnabled()) return;
+
+  const nowMs = Date.now();
+  const prevMs = lastChimePlayedAt.get(kind) || 0;
+  if (nowMs - prevMs < 280) return;
+  lastChimePlayedAt.set(kind, nowMs);
+
+  const notes = getChimeNotes(kind);
+  playNotesReliable(`notif_${kind}`, notes);
+}
+
+/**
+ * Plays immediate scanner audio feedback using the shared unlocked AudioContext
+ * with zero per-scan context creation overhead.
+ */
+export function playScannerBeep(
+  kind: 'success' | 'duplicate' | 'error',
+  enabled = true
+): void {
+  if (!enabled || typeof window === 'undefined') return;
+  const notes: ChimeToneSpec[] =
+    kind === 'success'
+      ? [
+          { freq: 880, start: 0, duration: 0.09, gain: 0.2, wave: 'sine' },
+          { freq: 1175, start: 0.08, duration: 0.13, gain: 0.22, wave: 'sine' },
+        ]
+      : kind === 'duplicate'
+      ? [
+          { freq: 660, start: 0, duration: 0.08, gain: 0.16, wave: 'sine' },
+          { freq: 660, start: 0.11, duration: 0.08, gain: 0.16, wave: 'sine' },
+        ]
+      : [{ freq: 280, start: 0, duration: 0.18, gain: 0.18, wave: 'sawtooth' }];
+
+  playNotesReliable(`scan_${kind}`, notes);
 }
 
 export async function syncAppBadge(unreadCount: number): Promise<void> {
@@ -222,12 +406,13 @@ export async function showExternalSystemNotification(
   payload: ExternalNotificationPayload,
   unreadCount?: number
 ): Promise<boolean> {
-  if (typeof unreadCount === 'number') {
-    await syncAppBadge(unreadCount);
-  }
-
+  // Play chime synchronously BEFORE any async badge/service-worker calls so there is zero delay
   if (!payload.silent) {
     playNotificationChime(payload.soundKind || 'default');
+  }
+
+  if (typeof unreadCount === 'number') {
+    void syncAppBadge(unreadCount);
   }
 
   if (typeof window === 'undefined' || !('Notification' in window)) {

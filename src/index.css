@@ -24,7 +24,7 @@
 }
 
 .font-slogan {
-  font-family: 'Oleo Script', cursive, system-ui;
+  font-family: 'Playfair Display', Georgia, 'Times New Roman', serif;
 }
 
 /* Subtle Madrasah 8-point star geometric lattice on warm light parchment */
@@ -36,6 +36,141 @@
 .bg-madrasah-lattice-dark {
   background-color: #062C21;
   background-image: url("data:image/svg+xml,%3Csvg width='64' height='64' viewBox='0 0 64 64' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='%23E7C97B' stroke-opacity='0.085' stroke-width='1'%3E%3Crect x='18' y='18' width='28' height='28'/%3E%3Crect x='18' y='18' width='28' height='28' transform='rotate(45 32 32)'/%3E%3Ccircle cx='32' cy='32' r='4'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+/* Motion UI & Smooth CSS Transition System */
+:root {
+  --ease-spring-ui: cubic-bezier(0.16, 1, 0.3, 1);
+  --duration-ui: 200ms;
+}
+
+/* Interactive Text Animation: smooth kinetic gold shimmer & hover responsiveness */
+@keyframes textGoldShimmer {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.interactive-text-shimmer {
+  background-size: 200% auto;
+  animation: textGoldShimmer 6s ease-in-out infinite;
+}
+
+/* Click-to-Scale Animation */
+.click-scale {
+  transition:
+    transform 170ms var(--ease-spring-ui),
+    background-color 180ms ease,
+    border-color 180ms ease,
+    color 180ms ease,
+    box-shadow 200ms var(--ease-spring-ui);
+  will-change: transform;
+}
+
+.click-scale:active:not(:disabled) {
+  transform: scale(0.92);
+}
+
+/* Hover Zoom Effect for cards, photos & badges */
+.hover-zoom-card {
+  position: relative;
+  transition:
+    transform 240ms var(--ease-spring-ui),
+    box-shadow 240ms var(--ease-spring-ui),
+    border-color 200ms ease,
+    background-color 200ms ease;
+  will-change: transform;
+}
+
+.hover-zoom-card:hover {
+  z-index: 20;
+  transform: translateY(-6px) scale(1.075);
+  box-shadow: 0 18px 34px -8px rgba(6, 44, 33, 0.2);
+}
+
+.hover-zoom-card:active:not(:disabled) {
+  transform: translateY(0) scale(0.92);
+}
+
+.hover-zoom-media {
+  transition: transform 380ms var(--ease-spring-ui);
+  will-change: transform;
+}
+
+.group:hover .hover-zoom-media {
+  transform: scale(1.18);
+}
+
+/* Smooth animated nav underline micro-interaction */
+.nav-link-motion {
+  position: relative;
+  transition:
+    color 180ms ease,
+    transform 160ms var(--ease-spring-ui);
+}
+
+.nav-link-motion::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -4px;
+  height: 2px;
+  border-radius: 9999px;
+  background-color: #064E3B;
+  transform: scaleX(0);
+  transform-origin: center;
+  transition: transform 220ms var(--ease-spring-ui);
+}
+
+.nav-link-motion:hover::after,
+.nav-link-motion[data-active='true']::after {
+  transform: scaleX(1);
+}
+
+.nav-link-motion:active {
+  transform: scale(0.92);
+}
+
+/* Global subtle click-to-scale feedback on interactive buttons */
+button:not(:disabled):active {
+  transform: scale(0.92);
+}
+
+/* Respect accessibility reduced-motion preference */
+@media (prefers-reduced-motion: reduce) {
+  .interactive-text-shimmer {
+    animation: none !important;
+  }
+  .click-scale,
+  .hover-zoom-card,
+  .hover-zoom-media,
+  .nav-link-motion,
+  .nav-link-motion::after,
+  button {
+    transition-duration: 0.01ms !important;
+    transform: none !important;
+  }
+}
+
+/* 1:1 Square Camera Scanner preview without forcing slow hardware aspectRatio constraints */
+#nisn-barcode-reader {
+  width: 100% !important;
+  height: 100% !important;
+  position: relative;
+}
+
+#nisn-barcode-reader video {
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: cover !important;
+  border-radius: 0.75rem;
 }
 
 /* Official Print & PDF styles */

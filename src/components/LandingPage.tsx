@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Award,
   BookOpen,
@@ -19,6 +20,7 @@ import {
   Megaphone,
   Menu,
   Phone,
+  Search,
   ShieldCheck,
   Trophy,
   UserCheck,
@@ -29,6 +31,7 @@ import { useAuth } from '../contexts/AuthContext';
 import {
   useMadrasahIdentity,
   usePublicAnnouncements,
+  usePublicSpmbRegistrants,
 } from '../hooks/useSchoolData';
 import {
   normalizeWhatsAppUrl,
@@ -37,6 +40,7 @@ import {
 } from '../lib/validation';
 import { AnnouncementsView } from './AnnouncementsView';
 import { MadrasahLogo } from './MadrasahEmblem';
+import { InteractiveKineticText } from './MotionPrimitives';
 import { PWAInstallButton } from './PWAInstallButton';
 
 type PublicModalType =
@@ -83,7 +87,12 @@ function SquareGalleryItem({ rawUrl, alt, index = 0 }: { rawUrl: string; alt: st
       : imageCandidates[candidateIdx];
 
   return (
-    <div className="aspect-square w-full rounded-xl overflow-hidden border border-[#DDD9CE] bg-slate-100 shadow-xs">
+    <motion.div
+      initial={{ opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.22, delay: Math.min(index * 0.04, 0.24), ease: [0.16, 1, 0.3, 1] }}
+      className="group aspect-square w-full rounded-xl overflow-hidden border border-[#DDD9CE] bg-slate-100 shadow-xs hover-zoom-card"
+    >
       <img
         src={activeSrc}
         alt={alt}
@@ -95,9 +104,9 @@ function SquareGalleryItem({ rawUrl, alt, index = 0 }: { rawUrl: string; alt: st
             setUseFallbackPhoto(true);
           }
         }}
-        className="w-full h-full object-cover"
+        className="w-full h-full object-cover hover-zoom-media"
       />
-    </div>
+    </motion.div>
   );
 }
 
@@ -105,6 +114,7 @@ export function LandingPage() {
   const { signInWithGoogle, signInWithNisn, signInWithNik, authError, clearAuthError } = useAuth();
   const { madrasahIdentity } = useMadrasahIdentity();
   const { announcements, announcementsLoading } = usePublicAnnouncements();
+  const { publicSpmbRegistrants, publicSpmbLoading } = usePublicSpmbRegistrants();
 
   const [signingIn, setSigningIn] = useState(false);
   const [loginTab, setLoginTab] = useState<'siswa' | 'guru_nik' | 'google'>('siswa');
@@ -115,6 +125,20 @@ export function LandingPage() {
   const [activeModal, setActiveModal] = useState<PublicModalType>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [socialNotice, setSocialNotice] = useState<string | null>(null);
+  const [spmbSearch, setSpmbSearch] = useState('');
+
+  const filteredPublicSpmb = useMemo(() => {
+    const q = spmbSearch.trim().toLowerCase();
+    if (!q) return publicSpmbRegistrants;
+    return publicSpmbRegistrants.filter(
+      (item) =>
+        item.fullName.toLowerCase().includes(q) ||
+        item.birthPlace.toLowerCase().includes(q) ||
+        item.fatherName.toLowerCase().includes(q) ||
+        item.motherName.toLowerCase().includes(q) ||
+        item.address.toLowerCase().includes(q)
+    );
+  }, [publicSpmbRegistrants, spmbSearch]);
 
   const handleOpenLoginModal = (tab: 'siswa' | 'guru_nik' | 'google' = 'siswa') => {
     clearAuthError();
@@ -229,12 +253,12 @@ export function LandingPage() {
           <button
             type="button"
             onClick={() => handleSelectMenu('beranda')}
-            className="inline-flex items-center gap-3 font-display text-base sm:text-lg font-bold tracking-tight text-[#062C21] min-w-0 text-left cursor-pointer"
+            className="group inline-flex items-center gap-3 font-display text-base sm:text-lg font-bold tracking-tight text-[#062C21] min-w-0 text-left cursor-pointer click-scale"
           >
             <MadrasahLogo
               logoUrl={madrasahIdentity?.logoUrl}
               alt={madrasahName}
-              className="w-10 h-10 shrink-0"
+              className="w-10 h-10 shrink-0 transition-transform duration-200 group-hover:scale-125"
             />
             <div className="min-w-0">
               <span className="block truncate leading-tight text-slate-900">
@@ -249,8 +273,9 @@ export function LandingPage() {
           <nav className="hidden lg:flex items-center gap-4 text-sm font-semibold text-slate-700">
             <button
               type="button"
+              data-active={activeModal === null}
               onClick={() => handleSelectMenu('beranda')}
-              className={`transition-colors flex items-center gap-1.5 cursor-pointer ${
+              className={`nav-link-motion flex items-center gap-1.5 cursor-pointer ${
                 activeModal === null ? 'text-emerald-800' : 'hover:text-emerald-800'
               }`}
             >
@@ -259,8 +284,9 @@ export function LandingPage() {
             </button>
             <button
               type="button"
+              data-active={activeModal === 'profil'}
               onClick={() => handleSelectMenu('profil')}
-              className={`transition-colors flex items-center gap-1.5 cursor-pointer ${
+              className={`nav-link-motion flex items-center gap-1.5 cursor-pointer ${
                 activeModal === 'profil' ? 'text-emerald-800' : 'hover:text-emerald-800'
               }`}
             >
@@ -269,8 +295,9 @@ export function LandingPage() {
             </button>
             <button
               type="button"
+              data-active={activeModal === 'pengumuman'}
               onClick={() => handleSelectMenu('pengumuman')}
-              className={`transition-colors flex items-center gap-1.5 cursor-pointer ${
+              className={`nav-link-motion flex items-center gap-1.5 cursor-pointer ${
                 activeModal === 'pengumuman' ? 'text-emerald-800' : 'hover:text-emerald-800'
               }`}
             >
@@ -279,8 +306,9 @@ export function LandingPage() {
             </button>
             <button
               type="button"
+              data-active={activeModal === 'agenda'}
               onClick={() => handleSelectMenu('agenda')}
-              className={`transition-colors flex items-center gap-1.5 cursor-pointer ${
+              className={`nav-link-motion flex items-center gap-1.5 cursor-pointer ${
                 activeModal === 'agenda' ? 'text-emerald-800' : 'hover:text-emerald-800'
               }`}
             >
@@ -289,8 +317,9 @@ export function LandingPage() {
             </button>
             <button
               type="button"
+              data-active={activeModal === 'galeri'}
               onClick={() => handleSelectMenu('galeri')}
-              className={`transition-colors flex items-center gap-1.5 cursor-pointer ${
+              className={`nav-link-motion flex items-center gap-1.5 cursor-pointer ${
                 activeModal === 'galeri' ? 'text-emerald-800' : 'hover:text-emerald-800'
               }`}
             >
@@ -299,8 +328,9 @@ export function LandingPage() {
             </button>
             <button
               type="button"
+              data-active={activeModal === 'spmb'}
               onClick={() => handleSelectMenu('spmb')}
-              className={`transition-colors flex items-center gap-1.5 cursor-pointer ${
+              className={`nav-link-motion flex items-center gap-1.5 cursor-pointer ${
                 activeModal === 'spmb' ? 'text-emerald-800' : 'hover:text-emerald-800'
               }`}
             >
@@ -309,8 +339,9 @@ export function LandingPage() {
             </button>
             <button
               type="button"
+              data-active={activeModal === 'kontak'}
               onClick={() => handleSelectMenu('kontak')}
-              className={`transition-colors flex items-center gap-1.5 cursor-pointer ${
+              className={`nav-link-motion flex items-center gap-1.5 cursor-pointer ${
                 activeModal === 'kontak' ? 'text-emerald-800' : 'hover:text-emerald-800'
               }`}
             >
@@ -321,19 +352,21 @@ export function LandingPage() {
 
           <div className="flex items-center gap-2 shrink-0">
             <PWAInstallButton compact />
-            <button
+            <motion.button
               type="button"
+              whileHover={{ scale: 1.1, y: -2 }}
+              whileTap={{ scale: 0.92 }}
               onClick={() => handleOpenLoginModal('siswa')}
               className="inline-flex items-center gap-2 px-3.5 sm:px-4 py-2.5 rounded-lg bg-[#064E3B] text-[#FAF8F2] text-xs sm:text-sm font-semibold hover:bg-[#04392B] transition-colors whitespace-nowrap shadow-sm cursor-pointer"
             >
               <LogIn className="w-4 h-4 text-[#F3D88B]" />
               <span>Masuk Portal</span>
-            </button>
+            </motion.button>
             <button
               type="button"
               onClick={() => setMobileMenuOpen((prev) => !prev)}
               aria-label="Buka menu navigasi"
-              className="lg:hidden p-2.5 rounded-lg border border-[#D4CFC2] bg-white text-slate-700 hover:bg-[#EFECE2] transition-colors cursor-pointer"
+              className="lg:hidden p-2.5 rounded-lg border border-[#D4CFC2] bg-white text-slate-700 hover:bg-[#EFECE2] transition-colors cursor-pointer click-scale"
             >
               {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
             </button>
@@ -341,66 +374,76 @@ export function LandingPage() {
         </div>
 
         {/* Mobile Navigation Dropdown */}
-        {mobileMenuOpen && (
-          <div className="lg:hidden border-t border-[#EAE6DB] bg-[#FAF9F5] px-4 py-3 grid grid-cols-2 gap-2 text-xs font-semibold text-slate-700">
-            <button
-              type="button"
-              onClick={() => handleSelectMenu('beranda')}
-              className="flex items-center gap-2 px-3 py-2.5 rounded-lg bg-white border border-[#E5E1D6] hover:border-emerald-700 text-left cursor-pointer"
+        <AnimatePresence>
+          {mobileMenuOpen && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+              className="lg:hidden overflow-hidden border-t border-[#EAE6DB] bg-[#FAF9F5]"
             >
-              <Landmark className="w-4 h-4 text-[#064E3B]" />
-              <span>Beranda</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSelectMenu('profil')}
-              className="flex items-center gap-2 px-3 py-2.5 rounded-lg bg-white border border-[#E5E1D6] hover:border-emerald-700 text-left cursor-pointer"
-            >
-              <Building2 className="w-4 h-4 text-[#064E3B]" />
-              <span>Profil Madrasah</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSelectMenu('pengumuman')}
-              className="flex items-center gap-2 px-3 py-2.5 rounded-lg bg-white border border-[#E5E1D6] hover:border-emerald-700 text-left cursor-pointer"
-            >
-              <Megaphone className="w-4 h-4 text-[#064E3B]" />
-              <span>Pengumuman</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSelectMenu('agenda')}
-              className="flex items-center gap-2 px-3 py-2.5 rounded-lg bg-white border border-[#E5E1D6] hover:border-emerald-700 text-left cursor-pointer"
-            >
-              <Calendar className="w-4 h-4 text-[#064E3B]" />
-              <span>Agenda Madrasah</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSelectMenu('galeri')}
-              className="flex items-center gap-2 px-3 py-2.5 rounded-lg bg-white border border-[#E5E1D6] hover:border-emerald-700 text-left cursor-pointer"
-            >
-              <Compass className="w-4 h-4 text-[#064E3B]" />
-              <span>Galeri &amp; Foto</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSelectMenu('spmb')}
-              className="flex items-center gap-2 px-3 py-2.5 rounded-lg bg-white border border-[#E5E1D6] hover:border-emerald-700 text-left cursor-pointer"
-            >
-              <Users className="w-4 h-4 text-[#064E3B]" />
-              <span>SPMB</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSelectMenu('kontak')}
-              className="col-span-2 flex items-center gap-2 px-3 py-2.5 rounded-lg bg-white border border-[#E5E1D6] hover:border-emerald-700 text-left cursor-pointer"
-            >
-              <MapPin className="w-4 h-4 text-[#064E3B]" />
-              <span>Kontak Madrasah</span>
-            </button>
-          </div>
-        )}
+              <div className="px-4 py-3 grid grid-cols-2 gap-2 text-xs font-semibold text-slate-700">
+                <button
+                  type="button"
+                  onClick={() => handleSelectMenu('beranda')}
+                  className="flex items-center gap-2 px-3 py-2.5 rounded-lg bg-white border border-[#E5E1D6] hover:border-emerald-700 text-left cursor-pointer click-scale"
+                >
+                  <Landmark className="w-4 h-4 text-[#064E3B]" />
+                  <span>Beranda</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectMenu('profil')}
+                  className="flex items-center gap-2 px-3 py-2.5 rounded-lg bg-white border border-[#E5E1D6] hover:border-emerald-700 text-left cursor-pointer click-scale"
+                >
+                  <Building2 className="w-4 h-4 text-[#064E3B]" />
+                  <span>Profil Madrasah</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectMenu('pengumuman')}
+                  className="flex items-center gap-2 px-3 py-2.5 rounded-lg bg-white border border-[#E5E1D6] hover:border-emerald-700 text-left cursor-pointer click-scale"
+                >
+                  <Megaphone className="w-4 h-4 text-[#064E3B]" />
+                  <span>Pengumuman</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectMenu('agenda')}
+                  className="flex items-center gap-2 px-3 py-2.5 rounded-lg bg-white border border-[#E5E1D6] hover:border-emerald-700 text-left cursor-pointer click-scale"
+                >
+                  <Calendar className="w-4 h-4 text-[#064E3B]" />
+                  <span>Agenda Madrasah</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectMenu('galeri')}
+                  className="flex items-center gap-2 px-3 py-2.5 rounded-lg bg-white border border-[#E5E1D6] hover:border-emerald-700 text-left cursor-pointer click-scale"
+                >
+                  <Compass className="w-4 h-4 text-[#064E3B]" />
+                  <span>Galeri &amp; Foto</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectMenu('spmb')}
+                  className="flex items-center gap-2 px-3 py-2.5 rounded-lg bg-white border border-[#E5E1D6] hover:border-emerald-700 text-left cursor-pointer click-scale"
+                >
+                  <Users className="w-4 h-4 text-[#064E3B]" />
+                  <span>SPMB</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectMenu('kontak')}
+                  className="col-span-2 flex items-center gap-2 px-3 py-2.5 rounded-lg bg-white border border-[#E5E1D6] hover:border-emerald-700 text-left cursor-pointer click-scale"
+                >
+                  <MapPin className="w-4 h-4 text-[#064E3B]" />
+                  <span>Kontak Madrasah</span>
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </header>
 
       <main className="flex-1">
@@ -408,41 +451,73 @@ export function LandingPage() {
         <section className="bg-[#062C21] bg-madrasah-lattice-dark text-[#FAF8F2] relative overflow-hidden">
           <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-12 lg:py-16">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-              <div className="lg:col-span-7 space-y-5">
-                <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#D4A74A]/20 border border-[#D4A74A]/40 text-[#F3D88B] text-xs font-semibold tracking-wide">
+              <motion.div
+                initial={{ opacity: 0, y: 14 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
+                className="lg:col-span-7 space-y-5"
+              >
+                <motion.div
+                  initial={{ opacity: 0, scale: 0.94 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  transition={{ duration: 0.24, delay: 0.05, ease: [0.16, 1, 0.3, 1] }}
+                  className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#D4A74A]/20 border border-[#D4A74A]/40 text-[#F3D88B] text-xs font-semibold tracking-wide"
+                >
                   <span>{heroBadge}</span>
-                </div>
+                </motion.div>
                 <h1
                   className="font-display text-3xl sm:text-4xl lg:text-5xl font-bold tracking-tight text-[#FAF8F2] leading-tight"
                   style={{ textWrap: 'balance' }}
                 >
-                  {heroTitle} <br className="hidden sm:inline" />
-                  <span className="text-[#F3D88B]">{madrasahName}</span>
+                  <InteractiveKineticText text={heroTitle} delayOffset={0.05} />{' '}
+                  <br className="hidden sm:inline" />
+                  <InteractiveKineticText
+                    text={madrasahName}
+                    delayOffset={0.14}
+                    wordClassName="text-[#F3D88B] hover:text-[#FFF5D6] transition-colors"
+                  />
                 </h1>
 
-                {/* Prominent Slogan Spotlight */}
-                <div className="border-l-4 border-[#D4A74A] bg-[#04231A]/75 px-5 sm:px-6 py-4 rounded-r-2xl shadow-md">
+                {/* Prominent Slogan Spotlight with Interactive Text & Hover Zoom */}
+                <motion.div
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.28, delay: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                  className="border border-[#D4A74A]/35 hover:border-[#D4A74A]/65 bg-[#04231A]/75 px-5 sm:px-6 py-4 rounded-2xl shadow-md hover-zoom-card"
+                >
                   <p
-                    className="font-slogan text-3xl sm:text-4xl lg:text-5xl font-bold tracking-wide bg-gradient-to-r from-[#FFF5D6] via-[#F3D88B] to-[#D4A74A] bg-clip-text text-transparent drop-shadow-[0_2px_10px_rgba(212,167,74,0.45)] leading-tight py-1"
+                    className="font-slogan text-2xl sm:text-4xl lg:text-[2.75rem] font-bold tracking-normal leading-snug py-0.5"
                     style={{ textWrap: 'balance' }}
                   >
-                    “{heroSlogan}”
+                    <InteractiveKineticText
+                      text={`“${heroSlogan}”`}
+                      delayOffset={0.22}
+                      wordClassName="interactive-text-shimmer bg-gradient-to-r from-[#FFF5D6] via-[#F3D88B] to-[#D4A74A] bg-clip-text text-transparent drop-shadow-[0_2px_10px_rgba(212,167,74,0.35)]"
+                    />
                   </p>
-                </div>
+                </motion.div>
 
-                <p className="text-sm sm:text-base text-[#D3E3DC] leading-relaxed max-w-xl whitespace-pre-line">
+                <motion.p
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  transition={{ duration: 0.3, delay: 0.24 }}
+                  className="text-sm sm:text-base text-[#D3E3DC] leading-relaxed max-w-xl whitespace-pre-line"
+                >
                   {heroDescription}
-                </p>
+                </motion.p>
 
                 <div className="flex flex-wrap items-center gap-3 pt-2">
-                  <button
+                  <motion.button
                     type="button"
+                    whileHover={{ scale: 1.1, y: -2 }}
+                    whileTap={{ scale: 0.92 }}
+                    transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
                     onClick={() => handleSelectMenu('pengumuman')}
-                    className="inline-flex items-center gap-2 px-5 py-3 rounded-xl border border-[#2C6B57] bg-[#0B3A2C] text-[#FAF8F2] text-sm font-semibold hover:bg-[#104A39] transition-colors whitespace-nowrap cursor-pointer"
+                    className="group inline-flex items-center gap-2 px-5 py-3 rounded-xl border border-[#2C6B57] bg-[#0B3A2C] text-[#FAF8F2] text-sm font-semibold hover:bg-[#104A39] hover:border-[#D4A74A]/50 transition-colors whitespace-nowrap cursor-pointer shadow-sm"
                   >
-                    <Megaphone className="w-4 h-4 text-[#F3D88B]" />
+                    <Megaphone className="w-4 h-4 text-[#F3D88B] transition-transform duration-200 group-hover:-rotate-12 group-hover:scale-125" />
                     <span>Lihat Pengumuman</span>
-                  </button>
+                  </motion.button>
                 </div>
 
                 {authError && (
@@ -451,16 +526,21 @@ export function LandingPage() {
                     <button
                       type="button"
                       onClick={clearAuthError}
-                      className="text-red-300 hover:text-white font-bold text-xs px-2.5 py-1 rounded bg-red-900/60 hover:bg-red-800 transition-colors whitespace-nowrap cursor-pointer"
+                      className="text-red-300 hover:text-white font-bold text-xs px-2.5 py-1 rounded bg-red-900/60 hover:bg-red-800 transition-colors whitespace-nowrap cursor-pointer click-scale"
                     >
                       Tutup
                     </button>
                   </div>
                 )}
-              </div>
+              </motion.div>
 
-              <div className="lg:col-span-5">
-                <div className="relative rounded-2xl overflow-hidden shadow-2xl border-4 border-[#144D3C] bg-[#04231A] aspect-[4/3]">
+              <motion.div
+                initial={{ opacity: 0, scale: 0.96, y: 10 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                transition={{ duration: 0.34, delay: 0.1, ease: [0.16, 1, 0.3, 1] }}
+                className="lg:col-span-5"
+              >
+                <div className="group hover-zoom-card relative rounded-2xl overflow-hidden shadow-2xl border-4 border-[#144D3C] hover:border-[#D4A74A]/50 bg-[#04231A] aspect-[4/3] transition-colors duration-200">
                   <img
                     src={activeHeroSrc}
                     alt={madrasahName}
@@ -470,28 +550,37 @@ export function LandingPage() {
                         setHeroCandidateIdx((prev) => prev + 1);
                       }
                     }}
-                    className="w-full h-full object-cover"
+                    className="w-full h-full object-cover hover-zoom-media"
                   />
-                  <div className="absolute inset-0 bg-gradient-to-t from-[#062C21]/80 via-transparent to-transparent flex items-end p-6">
-                    <div className="text-white">
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#062C21]/85 via-transparent to-transparent flex items-end p-6">
+                    <div className="text-white transition-transform duration-300 group-hover:-translate-y-1">
                       <p className="text-xs font-semibold text-[#F3D88B]">{heroPhotoCaption}</p>
                       <p className="font-display text-lg font-bold mt-0.5">{madrasahName}</p>
                     </div>
                   </div>
                 </div>
-              </div>
+              </motion.div>
             </div>
           </div>
         </section>
       </main>
 
       {/* Interactive Modal: Login Portal (Siswa NISN & Guru/Admin Google) */}
+      <AnimatePresence>
       {activeModal === 'login' && (
-        <div
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.16 }}
           className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
           onClick={() => setActiveModal(null)}
         >
-          <div
+          <motion.div
+            initial={{ opacity: 0, scale: 0.95, y: 12 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: 8 }}
+            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
             className="bg-[#FAF9F5] border border-[#DDD9CE] rounded-2xl max-w-md w-full overflow-hidden shadow-2xl relative"
             onClick={(e) => e.stopPropagation()}
           >
@@ -512,14 +601,14 @@ export function LandingPage() {
               <button
                 type="button"
                 onClick={() => setActiveModal(null)}
-                className="p-1.5 rounded-lg text-[#C6DDD4] hover:bg-white/10 hover:text-white transition-colors cursor-pointer shrink-0"
+                className="p-1.5 rounded-lg text-[#C6DDD4] hover:bg-white/10 hover:text-white transition-colors cursor-pointer shrink-0 click-scale"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <div className="p-6 space-y-5">
-              {/* Role Auth Switcher */}
+              {/* Role Auth Switcher with sliding Motion pill */}
               <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#EAE6DB]">
                 <button
                   type="button"
@@ -527,14 +616,19 @@ export function LandingPage() {
                     clearAuthError();
                     setLoginTab('siswa');
                   }}
-                  className={`flex items-center justify-center gap-1 py-2 px-2 rounded-lg text-[11px] sm:text-xs font-bold transition-colors cursor-pointer ${
-                    loginTab === 'siswa'
-                      ? 'bg-[#064E3B] text-white shadow-xs'
-                      : 'text-slate-700 hover:text-slate-900'
+                  className={`relative flex items-center justify-center gap-1 py-2 px-2 rounded-lg text-[11px] sm:text-xs font-bold transition-colors cursor-pointer ${
+                    loginTab === 'siswa' ? 'text-white' : 'text-slate-700 hover:text-slate-900'
                   }`}
                 >
-                  <GraduationCap className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">Siswa (NISN)</span>
+                  {loginTab === 'siswa' && (
+                    <motion.span
+                      layoutId="landingLoginTabPill"
+                      transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                      className="absolute inset-0 rounded-lg bg-[#064E3B] shadow-xs"
+                    />
+                  )}
+                  <GraduationCap className="w-3.5 h-3.5 shrink-0 relative z-10" />
+                  <span className="truncate relative z-10">Siswa (NISN)</span>
                 </button>
                 <button
                   type="button"
@@ -542,14 +636,19 @@ export function LandingPage() {
                     clearAuthError();
                     setLoginTab('guru_nik');
                   }}
-                  className={`flex items-center justify-center gap-1 py-2 px-2 rounded-lg text-[11px] sm:text-xs font-bold transition-colors cursor-pointer ${
-                    loginTab === 'guru_nik'
-                      ? 'bg-[#064E3B] text-white shadow-xs'
-                      : 'text-slate-700 hover:text-slate-900'
+                  className={`relative flex items-center justify-center gap-1 py-2 px-2 rounded-lg text-[11px] sm:text-xs font-bold transition-colors cursor-pointer ${
+                    loginTab === 'guru_nik' ? 'text-white' : 'text-slate-700 hover:text-slate-900'
                   }`}
                 >
-                  <UserCheck className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">Guru (NIK)</span>
+                  {loginTab === 'guru_nik' && (
+                    <motion.span
+                      layoutId="landingLoginTabPill"
+                      transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                      className="absolute inset-0 rounded-lg bg-[#064E3B] shadow-xs"
+                    />
+                  )}
+                  <UserCheck className="w-3.5 h-3.5 shrink-0 relative z-10" />
+                  <span className="truncate relative z-10">Guru (NIK)</span>
                 </button>
                 <button
                   type="button"
@@ -557,14 +656,19 @@ export function LandingPage() {
                     clearAuthError();
                     setLoginTab('google');
                   }}
-                  className={`flex items-center justify-center gap-1 py-2 px-2 rounded-lg text-[11px] sm:text-xs font-bold transition-colors cursor-pointer ${
-                    loginTab === 'google'
-                      ? 'bg-[#064E3B] text-white shadow-xs'
-                      : 'text-slate-700 hover:text-slate-900'
+                  className={`relative flex items-center justify-center gap-1 py-2 px-2 rounded-lg text-[11px] sm:text-xs font-bold transition-colors cursor-pointer ${
+                    loginTab === 'google' ? 'text-white' : 'text-slate-700 hover:text-slate-900'
                   }`}
                 >
-                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">Admin / Google</span>
+                  {loginTab === 'google' && (
+                    <motion.span
+                      layoutId="landingLoginTabPill"
+                      transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                      className="absolute inset-0 rounded-lg bg-[#064E3B] shadow-xs"
+                    />
+                  )}
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0 relative z-10" />
+                  <span className="truncate relative z-10">Admin / Google</span>
                 </button>
               </div>
 
@@ -722,17 +826,27 @@ export function LandingPage() {
                 </div>
               )}
             </div>
-          </div>
-        </div>
+          </motion.div>
+        </motion.div>
       )}
+      </AnimatePresence>
 
       {/* Interactive Modal: Profil Madrasah (Identitas Madrasah) */}
+      <AnimatePresence>
       {activeModal === 'profil' && (
-        <div
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.16 }}
           className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
           onClick={() => setActiveModal(null)}
         >
-          <div
+          <motion.div
+            initial={{ opacity: 0, scale: 0.95, y: 12 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: 8 }}
+            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
             className="bg-[#FAF9F5] border border-[#DDD9CE] rounded-2xl max-w-3xl w-full max-h-[90vh] overflow-y-auto shadow-2xl relative"
             onClick={(e) => e.stopPropagation()}
           >
@@ -840,17 +954,27 @@ export function LandingPage() {
                 </div>
               )}
             </div>
-          </div>
-        </div>
+          </motion.div>
+        </motion.div>
       )}
+      </AnimatePresence>
 
       {/* Interactive Modal: Pengumuman Kegiatan */}
+      <AnimatePresence>
       {activeModal === 'pengumuman' && (
-        <div
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.16 }}
           className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
           onClick={() => setActiveModal(null)}
         >
-          <div
+          <motion.div
+            initial={{ opacity: 0, scale: 0.95, y: 12 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: 8 }}
+            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
             className="bg-[#FAF9F5] border border-[#DDD9CE] rounded-2xl max-w-4xl w-full max-h-[90vh] overflow-y-auto shadow-2xl p-6 relative"
             onClick={(e) => e.stopPropagation()}
           >
@@ -885,17 +1009,27 @@ export function LandingPage() {
               isPublicBoard={true}
               loading={announcementsLoading}
             />
-          </div>
-        </div>
+          </motion.div>
+        </motion.div>
       )}
+      </AnimatePresence>
 
       {/* Interactive Modal: Agenda Madrasah */}
+      <AnimatePresence>
       {activeModal === 'agenda' && (
-        <div
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.16 }}
           className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
           onClick={() => setActiveModal(null)}
         >
-          <div
+          <motion.div
+            initial={{ opacity: 0, scale: 0.95, y: 12 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: 8 }}
+            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
             className="bg-[#FAF9F5] border border-[#DDD9CE] rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto shadow-2xl p-6 relative"
             onClick={(e) => e.stopPropagation()}
           >
@@ -974,17 +1108,27 @@ export function LandingPage() {
                 </div>
               )}
             </div>
-          </div>
-        </div>
+          </motion.div>
+        </motion.div>
       )}
+      </AnimatePresence>
 
       {/* Interactive Modal: Galeri & Dokumentasi */}
+      <AnimatePresence>
       {activeModal === 'galeri' && (
-        <div
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.16 }}
           className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
           onClick={() => setActiveModal(null)}
         >
-          <div
+          <motion.div
+            initial={{ opacity: 0, scale: 0.95, y: 12 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: 8 }}
+            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
             className="bg-[#FAF9F5] border border-[#DDD9CE] rounded-2xl max-w-3xl w-full max-h-[90vh] overflow-y-auto shadow-2xl p-6 relative"
             onClick={(e) => e.stopPropagation()}
           >
@@ -1024,6 +1168,7 @@ export function LandingPage() {
                     key={`${url}_${idx}`}
                     rawUrl={url}
                     alt={`Galeri ${madrasahName} ${idx + 1}`}
+                    index={idx}
                   />
                 ))}
               </div>
@@ -1038,18 +1183,28 @@ export function LandingPage() {
                 </p>
               </div>
             )}
-          </div>
-        </div>
+          </motion.div>
+        </motion.div>
       )}
+      </AnimatePresence>
 
       {/* Interactive Modal: SPMB */}
+      <AnimatePresence>
       {activeModal === 'spmb' && (
-        <div
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.16 }}
           className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
           onClick={() => setActiveModal(null)}
         >
-          <div
-            className="bg-[#FAF9F5] border border-[#DDD9CE] rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto shadow-2xl p-6 relative"
+          <motion.div
+            initial={{ opacity: 0, scale: 0.95, y: 12 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: 8 }}
+            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+            className="bg-[#FAF9F5] border border-[#DDD9CE] rounded-2xl max-w-5xl w-full max-h-[90vh] overflow-y-auto shadow-2xl p-6 relative"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between pb-4 border-b border-[#EAE6DB] mb-5">
@@ -1062,7 +1217,7 @@ export function LandingPage() {
                     SPMB {madrasahName}
                   </h3>
                   <p className="text-xs text-slate-600">
-                    Informasi Seleksi Penerimaan Murid Baru Tahun Ajaran 2026/2027.
+                    Informasi &amp; Laporan Siswa Terdaftar Seleksi Penerimaan Murid Baru Tahun Ajaran 2026/2027.
                   </p>
                 </div>
               </div>
@@ -1075,7 +1230,7 @@ export function LandingPage() {
               </button>
             </div>
 
-            <div className="space-y-4">
+            <div className="space-y-5">
               <div className="bg-white border border-[#E5E1D6] rounded-xl p-5">
                 <p className="text-sm text-slate-800 leading-relaxed whitespace-pre-line">
                   {madrasahIdentity?.spmbContent ||
@@ -1107,18 +1262,120 @@ export function LandingPage() {
                   </a>
                 )}
               </div>
+
+              {/* Laporan Siswa yang Sudah Mendaftar (Publik - Tanggal Lahir, NIK & NISN Tersamar) */}
+              <div className="bg-white border border-[#E5E1D6] rounded-xl overflow-hidden">
+                <div className="px-5 py-4 border-b border-[#EAE6DB] bg-[#F5F3EC] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h4 className="font-display text-base font-bold text-slate-900">
+                      Laporan Siswa yang Sudah Mendaftar ({publicSpmbRegistrants.length})
+                    </h4>
+                    <p className="text-xs text-slate-600 mt-0.5">
+                      Demi keamanan data pribadi, kolom Tanggal Lahir, NIK, dan NISN hanya menampilkan 3 angka awal diikuti tanda bintang (*).
+                    </p>
+                  </div>
+
+                  <div className="relative w-full sm:w-64 shrink-0">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={spmbSearch}
+                      onChange={(e) => setSpmbSearch(e.target.value)}
+                      placeholder="Cari nama siswa / orang tua..."
+                      className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-[#D4CFC2] bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#064E3B]/20"
+                    />
+                  </div>
+                </div>
+
+                {publicSpmbLoading ? (
+                  <div className="p-8 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
+                    <Loader2 className="w-4 h-4 animate-spin text-[#064E3B]" />
+                    <span>Memuat daftar pendaftar SPMB...</span>
+                  </div>
+                ) : filteredPublicSpmb.length === 0 ? (
+                  <div className="p-8 text-center">
+                    <Users className="w-7 h-7 text-slate-400 mx-auto mb-2" />
+                    <p className="text-xs font-semibold text-slate-800">
+                      {publicSpmbRegistrants.length === 0
+                        ? 'Belum ada data calon siswa pendaftar SPMB yang dipublikasikan.'
+                        : 'Tidak ada pendaftar yang sesuai dengan kata kunci pencarian.'}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="overflow-x-auto max-h-[420px]">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead className="bg-[#FAF8F2] border-b border-[#E5E1D6] text-slate-800 sticky top-0">
+                        <tr>
+                          <th className="py-2.5 px-3 font-bold whitespace-nowrap">No.</th>
+                          <th className="py-2.5 px-3 font-bold whitespace-nowrap">Nama</th>
+                          <th className="py-2.5 px-3 font-bold whitespace-nowrap">Tempat Lahir</th>
+                          <th className="py-2.5 px-3 font-bold whitespace-nowrap">Tanggal Lahir</th>
+                          <th className="py-2.5 px-3 font-bold whitespace-nowrap">NIK</th>
+                          <th className="py-2.5 px-3 font-bold whitespace-nowrap">NISN</th>
+                          <th className="py-2.5 px-3 font-bold whitespace-nowrap">Nama Ayah</th>
+                          <th className="py-2.5 px-3 font-bold whitespace-nowrap">Nama Ibu</th>
+                          <th className="py-2.5 px-3 font-bold min-w-[160px]">Alamat</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#EAE6DB]">
+                        {filteredPublicSpmb.map((item, idx) => (
+                          <tr key={item.id} className="hover:bg-[#FAF9F5]">
+                            <td className="py-2.5 px-3 font-mono tabular-nums text-slate-500">
+                              {idx + 1}
+                            </td>
+                            <td className="py-2.5 px-3 font-semibold text-slate-900 whitespace-nowrap">
+                              {item.fullName}
+                            </td>
+                            <td className="py-2.5 px-3 text-slate-700 whitespace-nowrap">
+                              {item.birthPlace || '-'}
+                            </td>
+                            <td className="py-2.5 px-3 font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                              {item.maskedBirthDate || '-'}
+                            </td>
+                            <td className="py-2.5 px-3 font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                              {item.maskedNik || '-'}
+                            </td>
+                            <td className="py-2.5 px-3 font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                              {item.maskedNisn || '-'}
+                            </td>
+                            <td className="py-2.5 px-3 text-slate-700 whitespace-nowrap">
+                              {item.fatherName || '-'}
+                            </td>
+                            <td className="py-2.5 px-3 text-slate-700 whitespace-nowrap">
+                              {item.motherName || '-'}
+                            </td>
+                            <td className="py-2.5 px-3 text-slate-600">
+                              {item.address || '-'}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-        </div>
+          </motion.div>
+        </motion.div>
       )}
+      </AnimatePresence>
 
       {/* Interactive Modal: Kontak Madrasah */}
+      <AnimatePresence>
       {activeModal === 'kontak' && (
-        <div
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.16 }}
           className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
           onClick={() => setActiveModal(null)}
         >
-          <div
+          <motion.div
+            initial={{ opacity: 0, scale: 0.95, y: 12 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: 8 }}
+            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
             className="bg-[#FAF9F5] border border-[#DDD9CE] rounded-2xl max-w-xl w-full max-h-[90vh] overflow-y-auto shadow-2xl p-6 relative"
             onClick={(e) => e.stopPropagation()}
           >
@@ -1218,9 +1475,10 @@ export function LandingPage() {
                 )}
               </div>
             </div>
-          </div>
-        </div>
+          </motion.div>
+        </motion.div>
       )}
+      </AnimatePresence>
 
       {/* Footer */}
       <footer id="kontak" className="border-t border-[#1D5744] bg-[#062C21] text-[#C8DDD4] py-12">

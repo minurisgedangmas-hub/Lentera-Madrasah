@@ -40,6 +40,7 @@ import {
   isValidNisnUsername,
   LIMITS,
   makeDocId,
+  maskKeepFirstThreeDigits,
   normalizeEmailKey,
   normalizeNikUsername,
   normalizeNisnUsername,
@@ -97,6 +98,11 @@ import {
   TeachingJournalStatus,
   ClassScheduleRecord,
   ScheduleDay,
+  SpmbRegistrantRecord,
+  SpmbRegistrationStatus,
+  StudentSavingsTransactionType,
+  ClassCashTransactionType,
+  ClassCashCategory,
 } from '../types/school';
 import {
   gradeLmsQuestion,
@@ -344,6 +350,40 @@ async function syncTeacherUidAcrossClassCollections(input: {
       await commitDocPatches(schPatches, `classSchedules:${cid}`);
     } catch (err) {
       console.warn(`Sync classSchedules teacherUids for ${cid} skipped:`, err);
+    }
+
+    // 6d. Student Savings Transactions
+    try {
+      const savSnap = await getDocs(
+        query(collection(db, 'studentSavingsTransactions'), where('classId', '==', cid))
+      );
+      const savPatches = savSnap.docs.map((d) => ({
+        ref: d.ref,
+        data: {
+          teacherUids: nextTeacherUidsFor(d.data().teacherUids, mode),
+          updatedAt: serverTimestamp(),
+        },
+      }));
+      await commitDocPatches(savPatches, `studentSavingsTransactions:${cid}`);
+    } catch (err) {
+      console.warn(`Sync studentSavingsTransactions teacherUids for ${cid} skipped:`, err);
+    }
+
+    // 6e. Class Cash Transactions
+    try {
+      const cashSnap = await getDocs(
+        query(collection(db, 'classCashTransactions'), where('classId', '==', cid))
+      );
+      const cashPatches = cashSnap.docs.map((d) => ({
+        ref: d.ref,
+        data: {
+          teacherUids: nextTeacherUidsFor(d.data().teacherUids, mode),
+          updatedAt: serverTimestamp(),
+        },
+      }));
+      await commitDocPatches(cashPatches, `classCashTransactions:${cid}`);
+    } catch (err) {
+      console.warn(`Sync classCashTransactions teacherUids for ${cid} skipped:`, err);
     }
   }
 
@@ -5310,6 +5350,495 @@ export async function clearLegacyStudentPasswordsOnce(): Promise<{
   }
 }
 
+export async function saveSpmbRegistrant(input: {
+  existing?: SpmbRegistrantRecord;
+  orderNo: number;
+  fullName: string;
+  birthPlace: string;
+  birthDate: string;
+  nik: string;
+  nisn: string;
+  fatherName: string;
+  motherName: string;
+  address: string;
+  academicYear?: string;
+  registrationDate?: string;
+  status?: SpmbRegistrationStatus;
+  notes?: string;
+  isPublic?: boolean;
+  adminUid: string;
+  adminName: string;
+}) {
+  const id = input.existing?.id || makeDocId('spmb');
+  const path = `spmbRegistrants/${id}`;
+  const cleanName = clampString(input.fullName, LIMITS.DISPLAY_NAME_MAX);
+  if (cleanName.length < 2) {
+    throw new Error('Nama calon siswa minimal 2 karakter.');
+  }
 
+  const cleanOrderNo = Number.isFinite(input.orderNo)
+    ? Math.max(0, Math.min(LIMITS.TEACHER_ORDER_MAX, Math.round(input.orderNo)))
+    : 1;
+  const cleanBirthPlace = clampString(input.birthPlace || '', LIMITS.TEACHER_BIRTH_PLACE_MAX);
+  const cleanBirthDate = clampString(input.birthDate || '', LIMITS.TEACHER_DATE_MAX);
+  const cleanNik = clampString(input.nik || '', LIMITS.NIK_MAX);
+  const cleanNisn = clampString(input.nisn || '', LIMITS.NISN_MAX);
+  const cleanFather = clampString(input.fatherName || '', LIMITS.PARENT_NAME_MAX);
+  const cleanMother = clampString(input.motherName || '', LIMITS.PARENT_NAME_MAX);
+  const cleanAddress = clampString(input.address || '', LIMITS.ADDRESS_MAX);
+  const cleanYear = clampString(input.academicYear || '2026/2027', LIMITS.ACADEMIC_YEAR_MAX) || '2026/2027';
+  const rawRegDate = (input.registrationDate || '').trim();
+  const cleanRegDate = DATE_PATTERN.test(rawRegDate) ? rawRegDate : todayIsoDate();
+  const cleanStatus: SpmbRegistrationStatus = input.status || 'Terdaftar';
+  const cleanNotes = clampString(input.notes || '', LIMITS.ATTENDANCE_NOTES_MAX);
+  const cleanIsPublic = input.isPublic !== undefined ? Boolean(input.isPublic) : true;
 
+  const maskedBirthDate = maskKeepFirstThreeDigits(cleanBirthDate, true);
+  const maskedNik = maskKeepFirstThreeDigits(cleanNik);
+  const maskedNisn = maskKeepFirstThreeDigits(cleanNisn);
 
+  const batch = writeBatch(db);
+  const privRef = doc(db, 'spmbRegistrants', id);
+  const pubRef = doc(db, 'publicSpmbRegistrants', id);
+
+  if (input.existing) {
+    batch.update(privRef, {
+      orderNo: cleanOrderNo,
+      fullName: cleanName,
+      birthPlace: cleanBirthPlace,
+      birthDate: cleanBirthDate,
+      nik: cleanNik,
+      nisn: cleanNisn,
+      fatherName: cleanFather,
+      motherName: cleanMother,
+      address: cleanAddress,
+      academicYear: cleanYear,
+      registrationDate: cleanRegDate,
+      status: cleanStatus,
+      notes: cleanNotes,
+      isPublic: cleanIsPublic,
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(
+      pubRef,
+      {
+        id,
+        orderNo: cleanOrderNo,
+        fullName: cleanName,
+        birthPlace: cleanBirthPlace,
+        maskedBirthDate,
+        maskedNik,
+        maskedNisn,
+        fatherName: cleanFather,
+        motherName: cleanMother,
+        address: cleanAddress,
+        academicYear: cleanYear,
+        registrationDate: cleanRegDate,
+        status: cleanStatus,
+        isPublic: cleanIsPublic,
+        createdAt: input.existing.createdAt || serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }
+    );
+  } else {
+    batch.set(privRef, {
+      id,
+      orderNo: cleanOrderNo,
+      fullName: cleanName,
+      birthPlace: cleanBirthPlace,
+      birthDate: cleanBirthDate,
+      nik: cleanNik,
+      nisn: cleanNisn,
+      fatherName: cleanFather,
+      motherName: cleanMother,
+      address: cleanAddress,
+      academicYear: cleanYear,
+      registrationDate: cleanRegDate,
+      status: cleanStatus,
+      notes: cleanNotes,
+      isPublic: cleanIsPublic,
+      createdBy: input.adminUid,
+      createdByName: clampString(input.adminName, LIMITS.DISPLAY_NAME_MAX) || 'Admin',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.set(pubRef, {
+      id,
+      orderNo: cleanOrderNo,
+      fullName: cleanName,
+      birthPlace: cleanBirthPlace,
+      maskedBirthDate,
+      maskedNik,
+      maskedNisn,
+      fatherName: cleanFather,
+      motherName: cleanMother,
+      address: cleanAddress,
+      academicYear: cleanYear,
+      registrationDate: cleanRegDate,
+      status: cleanStatus,
+      isPublic: cleanIsPublic,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+    return id;
+  } catch (err) {
+    handleFirestoreError(err, input.existing ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+}
+
+export async function importSpmbRegistrantsBatch(input: {
+  rows: Array<{
+    orderNo: number;
+    fullName: string;
+    birthPlace: string;
+    birthDate: string;
+    nik: string;
+    nisn: string;
+    fatherName: string;
+    motherName: string;
+    address: string;
+  }>;
+  academicYear: string;
+  adminUid: string;
+  adminName: string;
+}): Promise<number> {
+  let saved = 0;
+  const cleanYear = clampString(input.academicYear || '2026/2027', LIMITS.ACADEMIC_YEAR_MAX) || '2026/2027';
+  const cleanAdminName = clampString(input.adminName, LIMITS.DISPLAY_NAME_MAX) || 'Admin';
+  const regDate = todayIsoDate();
+
+  // Process in chunks of 100 items (= 200 Firestore writes per batch, safe under 500 limit)
+  for (let i = 0; i < input.rows.length; i += 100) {
+    const chunk = input.rows.slice(i, i + 100);
+    const batch = writeBatch(db);
+    for (const row of chunk) {
+      const cleanName = clampString(row.fullName, LIMITS.DISPLAY_NAME_MAX);
+      if (cleanName.length < 2) continue;
+
+      const id = makeDocId('spmb');
+      const cleanOrderNo = Number.isFinite(row.orderNo)
+        ? Math.max(0, Math.min(LIMITS.TEACHER_ORDER_MAX, Math.round(row.orderNo)))
+        : saved + 1;
+      const cleanBirthPlace = clampString(row.birthPlace || '', LIMITS.TEACHER_BIRTH_PLACE_MAX);
+      const cleanBirthDate = clampString(row.birthDate || '', LIMITS.TEACHER_DATE_MAX);
+      const cleanNik = clampString(row.nik || '', LIMITS.NIK_MAX);
+      const cleanNisn = clampString(row.nisn || '', LIMITS.NISN_MAX);
+      const cleanFather = clampString(row.fatherName || '', LIMITS.PARENT_NAME_MAX);
+      const cleanMother = clampString(row.motherName || '', LIMITS.PARENT_NAME_MAX);
+      const cleanAddress = clampString(row.address || '', LIMITS.ADDRESS_MAX);
+
+      batch.set(doc(db, 'spmbRegistrants', id), {
+        id,
+        orderNo: cleanOrderNo,
+        fullName: cleanName,
+        birthPlace: cleanBirthPlace,
+        birthDate: cleanBirthDate,
+        nik: cleanNik,
+        nisn: cleanNisn,
+        fatherName: cleanFather,
+        motherName: cleanMother,
+        address: cleanAddress,
+        academicYear: cleanYear,
+        registrationDate: regDate,
+        status: 'Terdaftar',
+        notes: '',
+        isPublic: true,
+        createdBy: input.adminUid,
+        createdByName: cleanAdminName,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      batch.set(doc(db, 'publicSpmbRegistrants', id), {
+        id,
+        orderNo: cleanOrderNo,
+        fullName: cleanName,
+        birthPlace: cleanBirthPlace,
+        maskedBirthDate: maskKeepFirstThreeDigits(cleanBirthDate, true),
+        maskedNik: maskKeepFirstThreeDigits(cleanNik),
+        maskedNisn: maskKeepFirstThreeDigits(cleanNisn),
+        fatherName: cleanFather,
+        motherName: cleanMother,
+        address: cleanAddress,
+        academicYear: cleanYear,
+        registrationDate: regDate,
+        status: 'Terdaftar',
+        isPublic: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      saved += 1;
+    }
+
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'spmbRegistrants');
+    }
+  }
+
+  return saved;
+}
+
+export async function deleteSpmbRegistrant(regId: string) {
+  const safeId = sanitizeIdToken(regId, '');
+  if (!safeId) throw new Error('ID pendaftar SPMB tidak valid.');
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'spmbRegistrants', safeId));
+  batch.delete(doc(db, 'publicSpmbRegistrants', safeId));
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `spmbRegistrants/${safeId}`);
+  }
+}
+
+// =============================================================================
+// Ruang Guru: Student Savings & Class Cash (Tabungan Siswa & KAS Kelas)
+// =============================================================================
+
+export async function createStudentSavingsTransaction(input: {
+  student: StudentRecord;
+  date: string;
+  transactionType: StudentSavingsTransactionType;
+  amount: number;
+  notes: string;
+  teacherUid: string;
+  teacherName: string;
+  teacherUids?: string[];
+}) {
+  const id = makeDocId('sav');
+  const path = `studentSavingsTransactions/${id}`;
+  const cleanAmount = Math.round(Number(input.amount));
+  if (!Number.isFinite(cleanAmount) || cleanAmount <= 0 || cleanAmount > LIMITS.SAVINGS_AMOUNT_MAX) {
+    throw new Error('Nominal tabungan harus bernilai positif dan valid.');
+  }
+  const safeDate = DATE_PATTERN.test(input.date) ? input.date : todayIsoDate();
+  const safeTeacherUid = sanitizeIdToken(input.teacherUid, '');
+  if (!safeTeacherUid) {
+    throw new Error('Identitas guru pencatat tidak valid.');
+  }
+
+  try {
+    await setDoc(doc(db, 'studentSavingsTransactions', id), {
+      id,
+      studentId: input.student.id,
+      studentName: clampString(input.student.fullName, LIMITS.DISPLAY_NAME_MAX),
+      studentUid: clampString(input.student.studentUid || '', LIMITS.ID_MAX),
+      parentUids: (input.student.parentUids || [])
+        .map((u) => clampString(u, LIMITS.ID_MAX))
+        .filter(Boolean)
+        .slice(0, LIMITS.PARENT_UIDS_MAX),
+      classId: input.student.classId,
+      className: clampString(input.student.className, LIMITS.CLASS_NAME_MAX),
+      date: safeDate,
+      transactionType: input.transactionType,
+      amount: cleanAmount,
+      notes: clampString(input.notes || '', LIMITS.SAVINGS_NOTES_MAX),
+      teacherUid: safeTeacherUid,
+      teacherName: clampString(input.teacherName || 'Guru', LIMITS.DISPLAY_NAME_MAX) || 'Guru',
+      teacherUids: mergeTeacherUids([safeTeacherUid], input.student.teacherUids, input.teacherUids),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function updateStudentSavingsTransaction(
+  txId: string,
+  input: {
+    date?: string;
+    transactionType?: StudentSavingsTransactionType;
+    amount?: number;
+    notes?: string;
+    studentUid?: string;
+    parentUids?: string[];
+    teacherUids?: string[];
+  }
+) {
+  const safeId = sanitizeIdToken(txId, '');
+  if (!safeId) throw new Error('ID transaksi tabungan tidak valid.');
+  const path = `studentSavingsTransactions/${safeId}`;
+  try {
+    const patch: Record<string, unknown> = { updatedAt: serverTimestamp() };
+    if (input.date !== undefined) {
+      patch.date = DATE_PATTERN.test(input.date) ? input.date : todayIsoDate();
+    }
+    if (input.transactionType !== undefined) {
+      patch.transactionType = input.transactionType;
+    }
+    if (input.amount !== undefined) {
+      const cleanAmount = Math.round(Number(input.amount));
+      if (!Number.isFinite(cleanAmount) || cleanAmount <= 0 || cleanAmount > LIMITS.SAVINGS_AMOUNT_MAX) {
+        throw new Error('Nominal tabungan harus bernilai positif dan valid.');
+      }
+      patch.amount = cleanAmount;
+    }
+    if (input.notes !== undefined) {
+      patch.notes = clampString(input.notes, LIMITS.SAVINGS_NOTES_MAX);
+    }
+    if (input.studentUid !== undefined) {
+      patch.studentUid = clampString(input.studentUid, LIMITS.ID_MAX);
+    }
+    if (input.parentUids !== undefined) {
+      patch.parentUids = input.parentUids
+        .map((u) => clampString(u, LIMITS.ID_MAX))
+        .filter(Boolean)
+        .slice(0, LIMITS.PARENT_UIDS_MAX);
+    }
+    if (input.teacherUids !== undefined) {
+      patch.teacherUids = mergeTeacherUids([], input.teacherUids);
+    }
+    await updateDoc(doc(db, 'studentSavingsTransactions', safeId), patch);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteStudentSavingsTransaction(txId: string) {
+  const safeId = sanitizeIdToken(txId, '');
+  if (!safeId) throw new Error('ID transaksi tabungan tidak valid.');
+  const path = `studentSavingsTransactions/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'studentSavingsTransactions', safeId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function createClassCashTransaction(input: {
+  schoolClass: SchoolClass;
+  date: string;
+  transactionType: ClassCashTransactionType;
+  category: ClassCashCategory;
+  title: string;
+  amount: number;
+  studentId?: string;
+  studentName?: string;
+  notes: string;
+  teacherUid: string;
+  teacherName: string;
+  teacherUids?: string[];
+}) {
+  const id = makeDocId('kas');
+  const path = `classCashTransactions/${id}`;
+  const cleanTitle = clampString(input.title, LIMITS.CASH_TITLE_MAX);
+  if (cleanTitle.length < 2) {
+    throw new Error('Uraian / judul transaksi KAS minimal 2 karakter.');
+  }
+  const cleanAmount = Math.round(Number(input.amount));
+  if (!Number.isFinite(cleanAmount) || cleanAmount <= 0 || cleanAmount > LIMITS.CASH_AMOUNT_MAX) {
+    throw new Error('Nominal KAS harus bernilai positif dan valid.');
+  }
+  const safeDate = DATE_PATTERN.test(input.date) ? input.date : todayIsoDate();
+  const safeTeacherUid = sanitizeIdToken(input.teacherUid, '');
+  if (!safeTeacherUid) {
+    throw new Error('Identitas guru pencatat tidak valid.');
+  }
+
+  try {
+    await setDoc(doc(db, 'classCashTransactions', id), {
+      id,
+      classId: input.schoolClass.id,
+      className: clampString(input.schoolClass.name, LIMITS.CLASS_NAME_MAX),
+      date: safeDate,
+      transactionType: input.transactionType,
+      category: input.category,
+      title: cleanTitle,
+      amount: cleanAmount,
+      studentId: clampString(input.studentId || '', LIMITS.ID_MAX),
+      studentName: clampString(input.studentName || '', LIMITS.DISPLAY_NAME_MAX),
+      notes: clampString(input.notes || '', LIMITS.CASH_NOTES_MAX),
+      teacherUid: safeTeacherUid,
+      teacherName: clampString(input.teacherName || 'Guru', LIMITS.DISPLAY_NAME_MAX) || 'Guru',
+      teacherUids: mergeTeacherUids(
+        [safeTeacherUid, input.schoolClass.homeroomTeacherUid],
+        input.teacherUids
+      ),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function updateClassCashTransaction(
+  cashId: string,
+  input: {
+    date?: string;
+    transactionType?: ClassCashTransactionType;
+    category?: ClassCashCategory;
+    title?: string;
+    amount?: number;
+    studentId?: string;
+    studentName?: string;
+    notes?: string;
+    teacherUids?: string[];
+  }
+) {
+  const safeId = sanitizeIdToken(cashId, '');
+  if (!safeId) throw new Error('ID transaksi KAS tidak valid.');
+  const path = `classCashTransactions/${safeId}`;
+  try {
+    const patch: Record<string, unknown> = { updatedAt: serverTimestamp() };
+    if (input.date !== undefined) {
+      patch.date = DATE_PATTERN.test(input.date) ? input.date : todayIsoDate();
+    }
+    if (input.transactionType !== undefined) {
+      patch.transactionType = input.transactionType;
+    }
+    if (input.category !== undefined) {
+      patch.category = input.category;
+    }
+    if (input.title !== undefined) {
+      const cleanTitle = clampString(input.title, LIMITS.CASH_TITLE_MAX);
+      if (cleanTitle.length < 2) {
+        throw new Error('Uraian / judul transaksi KAS minimal 2 karakter.');
+      }
+      patch.title = cleanTitle;
+    }
+    if (input.amount !== undefined) {
+      const cleanAmount = Math.round(Number(input.amount));
+      if (!Number.isFinite(cleanAmount) || cleanAmount <= 0 || cleanAmount > LIMITS.CASH_AMOUNT_MAX) {
+        throw new Error('Nominal KAS harus bernilai positif dan valid.');
+      }
+      patch.amount = cleanAmount;
+    }
+    if (input.studentId !== undefined) {
+      patch.studentId = clampString(input.studentId, LIMITS.ID_MAX);
+    }
+    if (input.studentName !== undefined) {
+      patch.studentName = clampString(input.studentName, LIMITS.DISPLAY_NAME_MAX);
+    }
+    if (input.notes !== undefined) {
+      patch.notes = clampString(input.notes, LIMITS.CASH_NOTES_MAX);
+    }
+    if (input.teacherUids !== undefined) {
+      patch.teacherUids = mergeTeacherUids([], input.teacherUids);
+    }
+    await updateDoc(doc(db, 'classCashTransactions', safeId), patch);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteClassCashTransaction(cashId: string) {
+  const safeId = sanitizeIdToken(cashId, '');
+  if (!safeId) throw new Error('ID transaksi KAS tidak valid.');
+  const path = `classCashTransactions/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'classCashTransactions', safeId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}

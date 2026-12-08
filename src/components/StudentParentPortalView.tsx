@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { motion } from 'motion/react';
+import { InteractiveKineticText } from './MotionPrimitives';
 import {
   AlertCircle,
   AlertTriangle,
@@ -431,14 +433,27 @@ export function StudentParentPortalView({
   return (
     <div className="space-y-6">
       {/* Executive Header Banner + Child/Student Selector */}
-      <div className="bg-[#062C21] border border-[#144D3C] rounded-xl p-6 text-[#FAF8F2] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <motion.div
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+        className="bg-[#062C21] bg-madrasah-lattice-dark border border-[#144D3C] rounded-xl p-6 text-[#FAF8F2] flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm"
+      >
         <div>
           <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#0B3A2C] text-[#F3D88B] text-xs font-semibold mb-2">
             <GraduationCap className="w-3.5 h-3.5" />
             <span>{mode === 'orangtua' ? 'Portal Orang Tua Murid MI' : 'Portal Akademik Siswa MI'}</span>
           </div>
           <h1 className="font-display text-2xl font-bold text-[#FAF8F2]">
-            {activeStudent?.fullName}
+            {activeStudent?.fullName ? (
+              <InteractiveKineticText
+                text={activeStudent.fullName}
+                delayOffset={0.04}
+                wordClassName="interactive-text-shimmer bg-gradient-to-r from-[#FAF8F2] via-[#FFF5D6] to-[#F3D88B] bg-clip-text text-transparent"
+              />
+            ) : (
+              'Portal Siswa'
+            )}
           </h1>
           <p className="text-sm text-[#C6DDD4] mt-1">
             Kelas {activeStudent?.className} · NISN{' '}
@@ -468,17 +483,17 @@ export function StudentParentPortalView({
             </div>
           )}
         </div>
-      </div>
+      </motion.div>
 
       {/* Modern Student Portal Tabs */}
       <div className="flex flex-wrap items-center gap-2 border-b border-[#EAE6DB] pb-2">
         <button
           type="button"
           onClick={() => setActiveTab('overview')}
-          className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-2 ${
+          className={`click-scale px-4 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-2 ${
             activeTab === 'overview'
               ? 'bg-[#064E3B] text-white shadow-sm'
-              : 'bg-white text-[#5C6660] border border-[#DDD9CE] hover:bg-[#FAF8F2]'
+              : 'bg-white text-[#5C6660] border border-[#DDD9CE] hover:bg-[#FAF8F2] hover:border-[#064E3B]/35'
           }`}
         >
           <CalendarCheck className="w-3.5 h-3.5" />
@@ -488,10 +503,10 @@ export function StudentParentPortalView({
         <button
           type="button"
           onClick={() => setActiveTab('schedule')}
-          className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-2 ${
+          className={`click-scale px-4 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-2 ${
             activeTab === 'schedule'
               ? 'bg-[#064E3B] text-white shadow-sm'
-              : 'bg-white text-[#5C6660] border border-[#DDD9CE] hover:bg-[#FAF8F2]'
+              : 'bg-white text-[#5C6660] border border-[#DDD9CE] hover:bg-[#FAF8F2] hover:border-[#064E3B]/35'
           }`}
         >
           <CalendarDays className="w-3.5 h-3.5" />
@@ -501,10 +516,10 @@ export function StudentParentPortalView({
         <button
           type="button"
           onClick={() => setActiveTab('attendance_monitor')}
-          className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-2 ${
+          className={`click-scale px-4 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-2 ${
             activeTab === 'attendance_monitor'
               ? 'bg-[#064E3B] text-white shadow-sm'
-              : 'bg-white text-[#5C6660] border border-[#DDD9CE] hover:bg-[#FAF8F2]'
+              : 'bg-white text-[#5C6660] border border-[#DDD9CE] hover:bg-[#FAF8F2] hover:border-[#064E3B]/35'
           }`}
         >
           <CalendarCheck className="w-3.5 h-3.5" />
@@ -514,10 +529,10 @@ export function StudentParentPortalView({
         <button
           type="button"
           onClick={() => setActiveTab('grades')}
-          className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-2 ${
+          className={`click-scale px-4 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-2 ${
             activeTab === 'grades'
               ? 'bg-[#064E3B] text-white shadow-sm'
-              : 'bg-white text-[#5C6660] border border-[#DDD9CE] hover:bg-[#FAF8F2]'
+              : 'bg-white text-[#5C6660] border border-[#DDD9CE] hover:bg-[#FAF8F2] hover:border-[#064E3B]/35'
           }`}
         >
           <Award className="w-3.5 h-3.5" />
@@ -527,10 +542,10 @@ export function StudentParentPortalView({
         <button
           type="button"
           onClick={() => setActiveTab('violations')}
-          className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-2 ${
+          className={`click-scale px-4 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-2 ${
             activeTab === 'violations'
               ? 'bg-[#064E3B] text-white shadow-sm'
-              : 'bg-white text-[#5C6660] border border-[#DDD9CE] hover:bg-[#FAF8F2]'
+              : 'bg-white text-[#5C6660] border border-[#DDD9CE] hover:bg-[#FAF8F2] hover:border-[#064E3B]/35'
           }`}
         >
           <ShieldAlert className="w-3.5 h-3.5" />
@@ -540,10 +555,10 @@ export function StudentParentPortalView({
         <button
           type="button"
           onClick={() => setActiveTab('permits')}
-          className={`px-4 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-2 ${
+          className={`click-scale px-4 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-2 ${
             activeTab === 'permits'
               ? 'bg-[#064E3B] text-white shadow-sm'
-              : 'bg-white text-[#5C6660] border border-[#DDD9CE] hover:bg-[#FAF8F2]'
+              : 'bg-white text-[#5C6660] border border-[#DDD9CE] hover:bg-[#FAF8F2] hover:border-[#064E3B]/35'
           }`}
         >
           <FileText className="w-3.5 h-3.5" />
@@ -603,7 +618,7 @@ export function StudentParentPortalView({
                   <button
                     type="button"
                     onClick={handleRequestNotif}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#D4A74A] hover:bg-[#C2963B] text-[#062C21] text-xs font-bold transition-colors shadow-sm cursor-pointer"
+                    className="click-scale inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#D4A74A] hover:bg-[#C2963B] text-[#062C21] text-xs font-bold transition-colors shadow-sm cursor-pointer"
                   >
                     <Smartphone className="w-4 h-4 text-[#062C21]" />
                     <span>Aktifkan Notifikasi di HP</span>
@@ -614,7 +629,7 @@ export function StudentParentPortalView({
                       type="button"
                       disabled={testingNotif}
                       onClick={handleTestParentNotif}
-                      className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-[#FAF8F2] text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                      className="click-scale inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-[#FAF8F2] text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
                     >
                       <Bell className="w-3.5 h-3.5 text-[#F3D88B]" />
                       <span>{testingNotif ? 'Mengirim...' : 'Uji Coba Notifikasi'}</span>
@@ -623,7 +638,7 @@ export function StudentParentPortalView({
                     <button
                       type="button"
                       onClick={() => handleToggleSound(!soundEnabled)}
-                      className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+                      className={`click-scale inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
                         soundEnabled
                           ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300'
                           : 'bg-white/5 border-white/15 text-[#C6DDD4]'
@@ -700,14 +715,14 @@ export function StudentParentPortalView({
             <button
               type="button"
               onClick={() => setActiveTab('attendance_monitor')}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#064E3B] text-[#FAF8F2] text-xs font-semibold hover:bg-[#04392B] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="click-scale inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#064E3B] text-[#FAF8F2] text-xs font-semibold hover:bg-[#04392B] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <span>Buka Rekap Absensi Bulanan</span>
               <ArrowRight className="w-3.5 h-3.5 text-[#F3D88B]" />
             </button>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl p-5">
+            <div className="bg-[#FCFBF8] border border-[#DDD9CE] hover:border-[#064E3B]/45 rounded-xl p-5 hover-zoom-card">
               <p className="text-xs font-medium text-[#5C6660]">Tingkat Kehadiran</p>
               <p className="font-mono text-2xl font-bold text-[#064E3B] tabular-nums mt-1.5">
                 {stats.attendanceRate}%
@@ -717,7 +732,7 @@ export function StudentParentPortalView({
               </p>
             </div>
 
-            <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl p-5">
+            <div className="bg-[#FCFBF8] border border-[#DDD9CE] hover:border-[#064E3B]/45 rounded-xl p-5 hover-zoom-card">
               <p className="text-xs font-medium text-[#5C6660]">Rata-rata Nilai Akademik</p>
               <p className="font-mono text-2xl font-bold text-[#111C18] tabular-nums mt-1.5">
                 {gradeStats.avg > 0 ? gradeStats.avg : '-'}
@@ -727,7 +742,7 @@ export function StudentParentPortalView({
               </p>
             </div>
 
-            <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl p-5">
+            <div className="bg-[#FCFBF8] border border-[#DDD9CE] hover:border-[#064E3B]/45 rounded-xl p-5 hover-zoom-card">
               <p className="text-xs font-medium text-[#5C6660]">Status Kedisiplinan Siswa</p>
               <p className="font-mono text-2xl font-bold tabular-nums mt-1.5">
                 <span className={totalViolationPoints > 0 ? 'text-amber-700' : 'text-[#064E3B]'}>

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowRight,
   Award,
@@ -27,11 +28,13 @@ import {
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
+  PiggyBank,
   MessageSquare,
   Printer,
   Send,
   ShieldAlert,
   ShieldCheck,
+  UserPlus,
   Users,
   Wallet,
   X,
@@ -85,6 +88,9 @@ import { DailyAttendanceView } from './DailyAttendanceView';
 import { ClassScheduleView } from './ClassScheduleView';
 import { ResetPasswordManagementView } from './ResetPasswordManagementView';
 import { ClassChatAndPermitView } from './ClassChatAndPermitView';
+import { SpmbReportView } from './SpmbReportView';
+import { TeacherSavingsCashView } from './TeacherSavingsCashView';
+import { AnimatedMetricValue, InteractiveKineticText } from './MotionPrimitives';
 
 type NavTab =
   | 'overview'
@@ -97,6 +103,8 @@ type NavTab =
   | 'ujian_lms'
   | 'buku_nilai'
   | 'kedisiplinan'
+  | 'tabungan_kas'
+  | 'spmb'
   | 'keuangan'
   | 'administrasi'
   | 'notifikasi'
@@ -207,6 +215,9 @@ export function DashboardWorkspace() {
     studentViolations,
     teachingJournals,
     classSchedules,
+    spmbRegistrants,
+    studentSavingsTransactions,
+    classCashTransactions,
     loading,
     latestToast,
     dismissToast,
@@ -489,6 +500,24 @@ export function DashboardWorkspace() {
     [attendance, assignedClassIdsSet]
   );
 
+  const scopedStudentSavings = useMemo(
+    () =>
+      assignedClassIdsSet
+        ? studentSavingsTransactions.filter(
+            (tx) => assignedClassIdsSet.has(tx.classId) || scopedStudentIdSet.has(tx.studentId)
+          )
+        : studentSavingsTransactions,
+    [studentSavingsTransactions, assignedClassIdsSet, scopedStudentIdSet]
+  );
+
+  const scopedClassCash = useMemo(
+    () =>
+      assignedClassIdsSet
+        ? classCashTransactions.filter((tx) => assignedClassIdsSet.has(tx.classId))
+        : classCashTransactions,
+    [classCashTransactions, assignedClassIdsSet]
+  );
+
   const scopedClassSchedules = useMemo(() => {
     if (!assignedClassIdsSet || !profile) return classSchedules;
     return classSchedules.filter(
@@ -585,6 +614,12 @@ export function DashboardWorkspace() {
         label: 'Buku Kedisiplinan & BK',
         icon: ShieldAlert,
         iconIdleClass: 'bg-rose-500/20 text-rose-300',
+      },
+      {
+        id: 'tabungan_kas',
+        label: 'Tabungan Siswa & KAS',
+        icon: PiggyBank,
+        iconIdleClass: 'bg-emerald-500/20 text-emerald-300',
       },
       {
         id: 'ruang_guru_chat' as NavTab,
@@ -796,6 +831,14 @@ export function DashboardWorkspace() {
         iconIdleClass: 'bg-emerald-500/20 text-emerald-300',
       },
       {
+        id: 'spmb' as NavTab,
+        label: 'Laporan SPMB',
+        section: 'akademik' as NavSectionId,
+        icon: UserPlus,
+        iconIdleClass: 'bg-teal-500/20 text-teal-300',
+        badgeCount: spmbRegistrants.length > 0 ? spmbRegistrants.length : undefined,
+      },
+      {
         id: 'keuangan' as NavTab,
         label: 'Keuangan Madrasah',
         section: 'keuangan_tu' as NavSectionId,
@@ -843,6 +886,7 @@ export function DashboardWorkspace() {
     pendingApprovalsCount,
     scopedClassSchedules.length,
     scopedTeachingJournals.length,
+    spmbRegistrants.length,
   ]);
 
   useEffect(() => {
@@ -850,6 +894,7 @@ export function DashboardWorkspace() {
       if (
         activeTab === 'identitas' ||
         activeTab === 'guru' ||
+        activeTab === 'spmb' ||
         activeTab === 'keuangan' ||
         activeTab === 'administrasi' ||
         activeTab === 'backup_restore' ||
@@ -970,11 +1015,11 @@ export function DashboardWorkspace() {
             sidebarCollapsed ? 'lg:justify-center lg:px-2' : 'justify-between'
           }`}
         >
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="group flex items-center gap-3 min-w-0">
             <MadrasahLogo
               logoUrl={madrasahIdentity?.logoUrl}
               alt={madrasahIdentity?.namaMadrasah || 'Logo Madrasah'}
-              className="w-9 h-9 shrink-0"
+              className="w-9 h-9 shrink-0 transition-transform duration-200 group-hover:scale-125"
             />
             {!sidebarCollapsed && (
               <div className="min-w-0">
@@ -1049,7 +1094,7 @@ export function DashboardWorkspace() {
                             setAdministrasiMenuOpen(false);
                           }
                         }}
-                        className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer whitespace-nowrap border relative ${
+                        className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer whitespace-nowrap border relative click-scale ${
                           sidebarCollapsed ? 'lg:justify-center lg:px-2' : ''
                         } ${
                           active
@@ -1058,31 +1103,41 @@ export function DashboardWorkspace() {
                         }`}
                       >
                         {active && (
-                          <span
+                          <motion.span
+                            layoutId="sidebarActiveRail"
+                            transition={{ type: 'spring', stiffness: 450, damping: 34 }}
                             aria-hidden="true"
                             className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-[#D4A74A]"
                           />
                         )}
                         <span className="flex items-center gap-2.5 min-w-0">
                           <span
-                            className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 transition-colors ${
-                              active ? 'bg-[#D4A74A] text-[#062C21]' : item.iconIdleClass
+                            className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 transition-transform duration-200 ${
+                              active ? 'bg-[#D4A74A] text-[#062C21] scale-105' : item.iconIdleClass
                             }`}
                           >
                             <Icon className="w-3.5 h-3.5" />
                           </span>
                           {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
                         </span>
-                        {!sidebarCollapsed &&
-                          (keuanganMenuOpen ? (
-                            <ChevronDown className="w-4 h-4 shrink-0 text-[#F3D88B]" />
-                          ) : (
-                            <ChevronRight className="w-4 h-4 shrink-0 text-[#8BB7A7]" />
-                          ))}
+                        {!sidebarCollapsed && (
+                          <ChevronRight
+                            className={`w-4 h-4 shrink-0 transition-transform duration-200 ${
+                              keuanganMenuOpen ? 'rotate-90 text-[#F3D88B]' : 'text-[#8BB7A7]'
+                            }`}
+                          />
+                        )}
                       </button>
 
+                      <AnimatePresence initial={false}>
                       {keuanganMenuOpen && !sidebarCollapsed && (
-                        <div className="ml-4 pl-3 border-l border-[#1C5E4A] space-y-1">
+                        <motion.div
+                          initial={{ opacity: 0, height: 0 }}
+                          animate={{ opacity: 1, height: 'auto' }}
+                          exit={{ opacity: 0, height: 0 }}
+                          transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                          className="overflow-hidden ml-4 pl-3 border-l border-[#1C5E4A] space-y-1"
+                        >
                           {KEUANGAN_SUBMENUS.map((sub) => {
                             const SubIcon = sub.icon;
                             const subActive = activeTab === 'keuangan' && keuanganSubmenu === sub.id;
@@ -1113,8 +1168,9 @@ export function DashboardWorkspace() {
                               </button>
                             );
                           })}
-                        </div>
+                        </motion.div>
                       )}
+                      </AnimatePresence>
                     </div>
                   );
                 }
@@ -1144,7 +1200,7 @@ export function DashboardWorkspace() {
                             setKeuanganMenuOpen(false);
                           }
                         }}
-                        className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer whitespace-nowrap border relative ${
+                        className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer whitespace-nowrap border relative click-scale ${
                           sidebarCollapsed ? 'lg:justify-center lg:px-2' : ''
                         } ${
                           active
@@ -1153,31 +1209,41 @@ export function DashboardWorkspace() {
                         }`}
                       >
                         {active && (
-                          <span
+                          <motion.span
+                            layoutId="sidebarActiveRail"
+                            transition={{ type: 'spring', stiffness: 450, damping: 34 }}
                             aria-hidden="true"
                             className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-[#D4A74A]"
                           />
                         )}
                         <span className="flex items-center gap-2.5 min-w-0">
                           <span
-                            className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 transition-colors ${
-                              active ? 'bg-[#D4A74A] text-[#062C21]' : item.iconIdleClass
+                            className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 transition-transform duration-200 ${
+                              active ? 'bg-[#D4A74A] text-[#062C21] scale-105' : item.iconIdleClass
                             }`}
                           >
                             <Icon className="w-3.5 h-3.5" />
                           </span>
                           {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
                         </span>
-                        {!sidebarCollapsed &&
-                          (administrasiMenuOpen ? (
-                            <ChevronDown className="w-4 h-4 shrink-0 text-[#F3D88B]" />
-                          ) : (
-                            <ChevronRight className="w-4 h-4 shrink-0 text-[#8BB7A7]" />
-                          ))}
+                        {!sidebarCollapsed && (
+                          <ChevronRight
+                            className={`w-4 h-4 shrink-0 transition-transform duration-200 ${
+                              administrasiMenuOpen ? 'rotate-90 text-[#F3D88B]' : 'text-[#8BB7A7]'
+                            }`}
+                          />
+                        )}
                       </button>
 
+                      <AnimatePresence initial={false}>
                       {administrasiMenuOpen && !sidebarCollapsed && (
-                        <div className="ml-4 pl-3 border-l border-[#1C5E4A] space-y-1">
+                        <motion.div
+                          initial={{ opacity: 0, height: 0 }}
+                          animate={{ opacity: 1, height: 'auto' }}
+                          exit={{ opacity: 0, height: 0 }}
+                          transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                          className="overflow-hidden ml-4 pl-3 border-l border-[#1C5E4A] space-y-1"
+                        >
                           <button
                             type="button"
                             onClick={() => {
@@ -1237,8 +1303,9 @@ export function DashboardWorkspace() {
                             </span>
                             <span className="truncate">Buku Surat Keluar</span>
                           </button>
-                        </div>
+                        </motion.div>
                       )}
+                      </AnimatePresence>
                     </div>
                   );
                 }
@@ -1271,7 +1338,7 @@ export function DashboardWorkspace() {
                             return next;
                           });
                         }}
-                        className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer whitespace-nowrap border relative ${
+                        className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer whitespace-nowrap border relative click-scale ${
                           sidebarCollapsed ? 'lg:justify-center lg:px-2' : ''
                         } ${
                           isRuangGuruActive || ruangGuruMenuOpen
@@ -1280,16 +1347,18 @@ export function DashboardWorkspace() {
                         }`}
                       >
                         {isRuangGuruActive && (
-                          <span
+                          <motion.span
+                            layoutId="sidebarActiveRail"
+                            transition={{ type: 'spring', stiffness: 450, damping: 34 }}
                             aria-hidden="true"
                             className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-[#D4A74A]"
                           />
                         )}
                         <span className="flex items-center gap-2.5 min-w-0">
                           <span
-                            className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 transition-colors ${
+                            className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 transition-transform duration-200 ${
                               isRuangGuruActive || ruangGuruMenuOpen
-                                ? 'bg-[#D4A74A] text-[#062C21]'
+                                ? 'bg-[#D4A74A] text-[#062C21] scale-105'
                                 : item.iconIdleClass
                             }`}
                           >
@@ -1297,16 +1366,24 @@ export function DashboardWorkspace() {
                           </span>
                           {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
                         </span>
-                        {!sidebarCollapsed &&
-                          (ruangGuruMenuOpen ? (
-                            <ChevronDown className="w-4 h-4 shrink-0 text-[#F3D88B]" />
-                          ) : (
-                            <ChevronRight className="w-4 h-4 shrink-0 text-[#8BB7A7]" />
-                          ))}
+                        {!sidebarCollapsed && (
+                          <ChevronRight
+                            className={`w-4 h-4 shrink-0 transition-transform duration-200 ${
+                              ruangGuruMenuOpen ? 'rotate-90 text-[#F3D88B]' : 'text-[#8BB7A7]'
+                            }`}
+                          />
+                        )}
                       </button>
 
+                      <AnimatePresence initial={false}>
                       {ruangGuruMenuOpen && !sidebarCollapsed && (
-                        <div className="ml-4 pl-3 border-l border-[#1C5E4A] space-y-1">
+                        <motion.div
+                          initial={{ opacity: 0, height: 0 }}
+                          animate={{ opacity: 1, height: 'auto' }}
+                          exit={{ opacity: 0, height: 0 }}
+                          transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                          className="overflow-hidden ml-4 pl-3 border-l border-[#1C5E4A] space-y-1"
+                        >
                           {ruangGuruSubmenus.map((sub) => {
                             const SubIcon = sub.icon;
                             const subActive = activeTab === sub.id;
@@ -1343,8 +1420,9 @@ export function DashboardWorkspace() {
                               </button>
                             );
                           })}
-                        </div>
+                        </motion.div>
                       )}
+                      </AnimatePresence>
                     </div>
                   );
                 }
@@ -1360,8 +1438,8 @@ export function DashboardWorkspace() {
                       setAdministrasiMenuOpen(false);
                       setMobileMenuOpen(false);
                     }}
-                    className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer whitespace-nowrap border relative ${
-                      sidebarCollapsed ? 'lg:justify-center lg:px-2' : ''
+                    className={`group w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-150 cursor-pointer whitespace-nowrap border relative click-scale ${
+                      sidebarCollapsed ? 'lg:justify-center lg:px-2' : 'hover:translate-x-0.5'
                     } ${
                       active
                         ? 'bg-[#0F533F] text-[#FAF8F2] border-[#2A7860] shadow-xs'
@@ -1369,15 +1447,17 @@ export function DashboardWorkspace() {
                     }`}
                   >
                     {active && (
-                      <span
+                      <motion.span
+                        layoutId="sidebarActiveRail"
+                        transition={{ type: 'spring', stiffness: 450, damping: 34 }}
                         aria-hidden="true"
                         className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-[#D4A74A]"
                       />
                     )}
                     <span className="flex items-center gap-2.5 min-w-0">
                       <span
-                        className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 transition-colors ${
-                          active ? 'bg-[#D4A74A] text-[#062C21]' : item.iconIdleClass
+                        className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-125 ${
+                          active ? 'bg-[#D4A74A] text-[#062C21] scale-105' : item.iconIdleClass
                         }`}
                       >
                         <Icon className="w-3.5 h-3.5" />
@@ -1470,10 +1550,21 @@ export function DashboardWorkspace() {
             >
               <Menu className="w-4 h-4" />
             </button>
-            <div className="text-xs sm:text-sm text-slate-500 truncate">
+            <div className="text-xs sm:text-sm text-slate-500 truncate flex items-center">
               <span className="font-semibold text-[#064E3B]">{portalLabel}</span>
               <span className="mx-1.5 text-slate-400">/</span>
-              <span className="text-slate-900 font-medium">{activeNavLabel}</span>
+              <AnimatePresence mode="wait">
+                <motion.span
+                  key={activeNavLabel}
+                  initial={{ opacity: 0, y: 4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                  className="text-slate-900 font-medium inline-block truncate"
+                >
+                  {activeNavLabel}
+                </motion.span>
+              </AnimatePresence>
             </div>
           </div>
 
@@ -1547,7 +1638,12 @@ export function DashboardWorkspace() {
               <div className="h-64 bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl animate-pulse" />
             </div>
           ) : (
-            <>
+            <motion.div
+              key={`${activeTab}_${effectiveRole}`}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+            >
               {(activeTab === 'overview' ||
                 activeTab === 'jadwal_pelajaran' ||
                 activeTab === 'absensi_pantau' ||
@@ -1616,6 +1712,14 @@ export function DashboardWorkspace() {
                 <IdentitasMadrasahView
                   identity={madrasahIdentity}
                   canEdit={isAdminView}
+                  onOpenSpmbReport={isAdminView ? () => setActiveTab('spmb') : undefined}
+                />
+              )}
+
+              {activeTab === 'spmb' && isAdminView && (
+                <SpmbReportView
+                  registrants={spmbRegistrants}
+                  madrasahName={madrasahIdentity?.namaMadrasah}
                 />
               )}
 
@@ -1735,6 +1839,18 @@ export function DashboardWorkspace() {
                 />
               )}
 
+              {activeTab === 'tabungan_kas' && canTeach && (
+                <TeacherSavingsCashView
+                  classes={scopedClasses}
+                  students={scopedStudents}
+                  savingsTransactions={scopedStudentSavings}
+                  cashTransactions={scopedClassCash}
+                  madrasahName={madrasahIdentity?.namaMadrasah}
+                  isScopedTeacherAccount={isScopedTeacherAccount}
+                  classTeacherUidsMap={classTeacherUidsMap}
+                />
+              )}
+
               {activeTab === 'ruang_guru_chat' && canTeach && (
                 <ClassChatAndPermitView
                   classes={scopedClasses}
@@ -1836,7 +1952,7 @@ export function DashboardWorkspace() {
                   }
                 />
               )}
-            </>
+            </motion.div>
           )}
         </main>
       </div>
@@ -1864,12 +1980,21 @@ export function DashboardWorkspace() {
         }}
       />
 
+      <AnimatePresence>
       {changePwModalOpen && (
-        <div
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.16 }}
           className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
           onClick={() => setChangePwModalOpen(false)}
         >
-          <div
+          <motion.div
+            initial={{ opacity: 0, scale: 0.95, y: 12 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: 8 }}
+            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
             className="bg-[#FAF9F5] border border-[#DDD9CE] rounded-2xl max-w-md w-full overflow-hidden shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
@@ -1947,9 +2072,10 @@ export function DashboardWorkspace() {
                 </button>
               </div>
             </form>
-          </div>
-        </div>
+          </motion.div>
+        </motion.div>
       )}
+      </AnimatePresence>
     </div>
   );
 }
@@ -1999,7 +2125,10 @@ function TeacherOverview({
   const bosSummary = useMemo(() => {
     let masuk = 0;
     let keluar = 0;
+    let count = 0;
     for (const tx of financeTransactions) {
+      if (tx.category !== 'bos_madrasah') continue;
+      count += 1;
       if (tx.transactionType === 'Masuk') masuk += tx.amount || 0;
       else if (tx.transactionType === 'Keluar') keluar += tx.amount || 0;
     }
@@ -2007,6 +2136,7 @@ function TeacherOverview({
       masuk,
       keluar,
       saldo: masuk - keluar,
+      count,
     };
   }, [financeTransactions]);
 
@@ -2025,53 +2155,88 @@ function TeacherOverview({
 
   return (
     <div className="space-y-6">
-      {/* Executive Madrasah Overview Banner */}
-      <div className="bg-[#062C21] bg-madrasah-lattice-dark text-[#FAF8F2] rounded-xl p-6 border border-[#144D3C] flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+      {/* Executive Madrasah Overview Banner with Interactive Text & Motion UI */}
+      <motion.div
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+        className="bg-[#062C21] bg-madrasah-lattice-dark text-[#FAF8F2] rounded-xl p-6 border border-[#144D3C] shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-5"
+      >
         <div className="flex items-start gap-4 min-w-0">
-          <MadrasahLogo
-            logoUrl={madrasahIdentity?.logoUrl}
-            alt={madrasahIdentity?.namaMadrasah || 'Logo Madrasah'}
-            className="w-12 h-12 shrink-0 mt-0.5"
-          />
+          <motion.div
+            whileHover={{ scale: 1.18, rotate: 3 }}
+            whileTap={{ scale: 0.92 }}
+            transition={{ type: 'spring', stiffness: 360, damping: 24 }}
+            className="shrink-0 mt-0.5 cursor-pointer"
+          >
+            <MadrasahLogo
+              logoUrl={madrasahIdentity?.logoUrl}
+              alt={madrasahIdentity?.namaMadrasah || 'Logo Madrasah'}
+              className="w-12 h-12"
+            />
+          </motion.div>
           <div className="min-w-0">
-            <p className="text-xs font-semibold text-[#F3D88B]">
+            <motion.p
+              initial={{ opacity: 0, x: -6 }}
+              animate={{ opacity: 1, x: 0 }}
+              transition={{ duration: 0.22, delay: 0.04 }}
+              className="text-xs font-semibold text-[#F3D88B]"
+            >
               {madrasahIdentity
                 ? `${madrasahIdentity.namaYayasan} · Akreditasi ${madrasahIdentity.statusAkreditasi}`
                 : 'Portal Akademik Madrasah Ibtidaiyah (MI)'}
-            </p>
-            <h1 className="font-display text-2xl font-bold text-[#FAF8F2] mt-0.5">
-              {madrasahIdentity ? madrasahIdentity.namaMadrasah : 'Ringkasan Akademik Madrasah (MI)'}
+            </motion.p>
+            <h1 className="font-display text-2xl font-bold text-[#FAF8F2] mt-0.5 leading-snug">
+              <InteractiveKineticText
+                text={madrasahIdentity ? madrasahIdentity.namaMadrasah : 'Ringkasan Akademik Madrasah (MI)'}
+                delayOffset={0.04}
+                wordClassName="interactive-text-shimmer bg-gradient-to-r from-[#FAF8F2] via-[#FFF5D6] to-[#F3D88B] bg-clip-text text-transparent hover:from-[#FFF5D6] hover:to-[#D4A74A]"
+              />
             </h1>
-            <p className="text-xs sm:text-sm text-[#C6DDD4] mt-1">
+            <motion.p
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={{ duration: 0.28, delay: 0.14 }}
+              className="text-xs sm:text-sm text-[#C6DDD4] mt-1"
+            >
               {madrasahIdentity
                 ? `NSM ${madrasahIdentity.nsm} · NPSN ${madrasahIdentity.npsn} · Kepala Madrasah: ${madrasahIdentity.namaKepalaMadrasah}`
                 : isAdmin
                 ? 'Pantau perkembangan data siswa kelas I–VI, keuangan BOS, agenda surat, dan pengumuman aktif secara terpadu.'
                 : 'Pantau perkembangan data siswa kelas yang Anda ampu, absensi bulanan, buku nilai, kedisiplinan, dan ujian LMS.'}
-            </p>
+            </motion.p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <button
+          <motion.button
             type="button"
+            whileHover={{ scale: 1.1, y: -2 }}
+            whileTap={{ scale: 0.92 }}
+            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
             onClick={() => onNavigate('data_siswa')}
-            className="px-4 py-2 rounded-lg bg-[#D4A74A] text-[#062C21] text-sm font-semibold hover:bg-[#DFB763] transition-colors whitespace-nowrap cursor-pointer"
+            className="px-4 py-2 rounded-lg bg-[#D4A74A] text-[#062C21] text-sm font-semibold hover:bg-[#DFB763] transition-colors whitespace-nowrap cursor-pointer shadow-xs"
           >
             Data Siswa
-          </button>
-          <button
+          </motion.button>
+          <motion.button
             type="button"
+            whileHover={{ scale: 1.1, y: -2 }}
+            whileTap={{ scale: 0.92 }}
+            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
             onClick={() => onNavigate('ujian_lms')}
-            className="px-4 py-2 rounded-lg border border-[#2C6B57] bg-[#0B3A2C] text-[#FAF8F2] text-sm font-medium hover:bg-[#104A39] transition-colors whitespace-nowrap cursor-pointer"
+            className="px-4 py-2 rounded-lg border border-[#2C6B57] bg-[#0B3A2C] text-[#FAF8F2] text-sm font-medium hover:bg-[#104A39] hover:border-[#D4A74A]/40 transition-colors whitespace-nowrap cursor-pointer"
           >
             Ujian LMS
-          </button>
+          </motion.button>
         </div>
-      </div>
+      </motion.div>
 
       {isScopedTeacherAccount && (
-        <div
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.22, delay: 0.06 }}
           className={`rounded-xl px-5 py-3.5 border flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
             assignedClassNames.length > 0
               ? 'bg-[#E4EFE9] border-[#B8D5C6] text-[#064E3B]'
@@ -2088,13 +2253,18 @@ function TeacherOverview({
               ? 'Data Siswa, Absensi, Buku Nilai, Kedisiplinan, dan Ujian LMS otomatis terfilter hanya untuk kelas Anda.'
               : 'Hubungi Administrator Madrasah agar menetapkan kelas atau status Wali Kelas pada akun NIK Anda.'}
           </p>
-        </div>
+        </motion.div>
       )}
 
       {/* Institutional Identity Strip / Setup Prompt (Admin Only) */}
       {isAdmin &&
         (madrasahIdentity ? (
-          <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <motion.div
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.22, delay: 0.06 }}
+            className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-shadow duration-200 hover:shadow-xs"
+          >
             <p className="text-xs text-slate-600 truncate">
               Berdiri Tahun <span className="font-mono font-semibold text-slate-900 tabular-nums">{madrasahIdentity.tahunBerdiri}</span> · {madrasahIdentity.alamat} · Kalender Hari Ini:{' '}
               <span className={`font-semibold ${todayHolidayInfo.isHoliday ? 'text-amber-800' : 'text-[#064E3B]'}`}>
@@ -2105,21 +2275,26 @@ function TeacherOverview({
               <button
                 type="button"
                 onClick={() => onNavigate('absensi_pantau')}
-                className="text-xs font-semibold text-teal-800 hover:text-teal-950 whitespace-nowrap cursor-pointer"
+                className="nav-link-motion text-xs font-semibold text-teal-800 hover:text-teal-950 whitespace-nowrap cursor-pointer"
               >
                 Buka Absensi Harian
               </button>
               <button
                 type="button"
                 onClick={() => onNavigate('identitas')}
-                className="text-xs font-semibold text-[#064E3B] hover:text-emerald-950 whitespace-nowrap cursor-pointer"
+                className="nav-link-motion text-xs font-semibold text-[#064E3B] hover:text-emerald-950 whitespace-nowrap cursor-pointer"
               >
                 Kelola Identitas Madrasah
               </button>
             </div>
-          </div>
+          </motion.div>
         ) : (
-          <div className="bg-[#FCFBF8] border border-amber-300/70 rounded-xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <motion.div
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.22, delay: 0.06 }}
+            className="bg-[#FCFBF8] border border-amber-300/70 rounded-xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          >
             <div>
               <p className="text-sm font-semibold text-slate-900">
                 Identitas Madrasah Belum Dilengkapi
@@ -2128,19 +2303,26 @@ function TeacherOverview({
                 Lengkapi Nama Yayasan, Nama Madrasah, NSM, NPSN, Akreditasi, Tahun Berdiri, Kepala Madrasah, Alamat, dan Logo Drive.
               </p>
             </div>
-            <button
+            <motion.button
               type="button"
+              whileHover={{ scale: 1.08, y: -2 }}
+              whileTap={{ scale: 0.92 }}
               onClick={() => onNavigate('identitas')}
               className="px-3.5 py-2 rounded-lg border border-amber-700/30 bg-amber-50 text-amber-900 text-xs font-semibold hover:bg-amber-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               Isi Identitas Madrasah
-            </button>
-          </div>
+            </motion.button>
+          </motion.div>
         ))}
 
       {/* Empty State Onboarding Banner */}
       {classesCount === 0 && studentsCount === 0 && isAdmin && (
-        <div className="bg-[#FCFBF8] border border-emerald-800/20 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.22, delay: 0.08 }}
+          className="bg-[#FCFBF8] border border-emerald-800/20 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+        >
           <div>
             <h2 className="font-display text-base font-bold text-slate-900">
               Mulai Cepat dengan Data Contoh Madrasah Ibtidaiyah (MI)
@@ -2149,63 +2331,88 @@ function TeacherOverview({
               Basis data masih kosong. Muat contoh kelas IV A &amp; V B, 5 siswa MI, serta pengumuman kegiatan madrasah.
             </p>
           </div>
-          <button
+          <motion.button
             type="button"
+            whileHover={{ scale: 1.08, y: -2 }}
+            whileTap={{ scale: 0.92 }}
             onClick={onSeed}
             disabled={seeding}
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#064E3B] text-[#FAF8F2] text-sm font-medium hover:bg-[#04392B] transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
           >
             <Database className="w-4 h-4" />
             <span>{seeding ? 'Memuat Data...' : 'Muat Data Contoh MI'}</span>
-          </button>
-        </div>
+          </motion.button>
+        </motion.div>
       )}
 
-      {/* Harmonized 4-Column Executive KPI Strip */}
+      {/* Harmonized 4-Column Executive KPI Strip with Motion UI, Hover Zoom & Click-to-Scale */}
       {isAdmin ? (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <button
+          <motion.button
             type="button"
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            whileHover={{ y: -6, scale: 1.08 }}
+            whileTap={{ scale: 0.92 }}
+            transition={{ duration: 0.22, delay: 0.06, ease: [0.16, 1, 0.3, 1] }}
             onClick={() => onNavigate('data_siswa')}
-            className="text-left bg-[#FCFBF8] border border-[#DDD9CE] hover:border-[#064E3B]/40 rounded-xl p-5 transition-colors cursor-pointer"
+            className="group text-left bg-[#FCFBF8] border border-[#DDD9CE] hover:border-[#064E3B]/50 relative hover:z-20 hover:shadow-xl rounded-xl p-5 cursor-pointer transition-colors"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-slate-600">Siswa &amp; Rombel</span>
-              <span className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 text-[#064E3B] flex items-center justify-center shrink-0">
+              <span className="text-xs font-semibold text-slate-600 group-hover:text-[#064E3B] transition-colors">
+                Siswa &amp; Rombel
+              </span>
+              <span className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 text-[#064E3B] flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-125 group-hover:-rotate-6">
                 <Users className="w-4 h-4" />
               </span>
             </div>
             <p className="font-mono text-2xl font-bold text-slate-900 tabular-nums mt-2.5">
-              {studentsCount} <span className="text-xs font-sans font-medium text-slate-500">Siswa</span>
+              <AnimatedMetricValue value={studentsCount} />{' '}
+              <span className="text-xs font-sans font-medium text-slate-500">Siswa</span>
             </p>
             <p className="text-xs text-slate-500 mt-1">{classesCount} Rombongan Belajar (I–VI)</p>
-          </button>
+          </motion.button>
 
-          <button
+          <motion.button
             type="button"
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            whileHover={{ y: -6, scale: 1.08 }}
+            whileTap={{ scale: 0.92 }}
+            transition={{ duration: 0.22, delay: 0.1, ease: [0.16, 1, 0.3, 1] }}
             onClick={() => onNavigate('guru')}
-            className="text-left bg-[#FCFBF8] border border-[#DDD9CE] hover:border-[#064E3B]/40 rounded-xl p-5 transition-colors cursor-pointer"
+            className="group text-left bg-[#FCFBF8] border border-[#DDD9CE] hover:border-violet-600/45 relative hover:z-20 hover:shadow-xl rounded-xl p-5 cursor-pointer transition-colors"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-slate-600">Guru &amp; Tendik Aktif</span>
-              <span className="w-8 h-8 rounded-lg bg-violet-50 border border-violet-200/70 text-violet-700 flex items-center justify-center shrink-0">
+              <span className="text-xs font-semibold text-slate-600 group-hover:text-violet-800 transition-colors">
+                Guru &amp; Tendik Aktif
+              </span>
+              <span className="w-8 h-8 rounded-lg bg-violet-50 border border-violet-200/70 text-violet-700 flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-125 group-hover:-rotate-6">
                 <GraduationCap className="w-4 h-4" />
               </span>
             </div>
             <p className="font-mono text-2xl font-bold text-slate-900 tabular-nums mt-2.5">
-              {activeTeachersCount} <span className="text-xs font-sans font-medium text-slate-500">Orang</span>
+              <AnimatedMetricValue value={activeTeachersCount} />{' '}
+              <span className="text-xs font-sans font-medium text-slate-500">Orang</span>
             </p>
             <p className="text-xs text-slate-500 mt-1">{teachers.length} total tercatat di direktori</p>
-          </button>
+          </motion.button>
 
-          <button
+          <motion.button
             type="button"
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            whileHover={{ y: -6, scale: 1.08 }}
+            whileTap={{ scale: 0.92 }}
+            transition={{ duration: 0.22, delay: 0.14, ease: [0.16, 1, 0.3, 1] }}
             onClick={() => onOpenKeuanganSubmenu('bos_madrasah')}
-            className="text-left bg-[#FCFBF8] border border-[#DDD9CE] hover:border-[#064E3B]/40 rounded-xl p-5 transition-colors cursor-pointer"
+            className="group text-left bg-[#FCFBF8] border border-[#DDD9CE] hover:border-amber-600/45 relative hover:z-20 hover:shadow-xl rounded-xl p-5 cursor-pointer transition-colors"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-slate-600">Saldo Kas BOS</span>
-              <span className="w-8 h-8 rounded-lg bg-amber-50 border border-amber-200/70 text-amber-700 flex items-center justify-center shrink-0">
+              <span className="text-xs font-semibold text-slate-600 group-hover:text-amber-800 transition-colors">
+                Saldo Kas BOS
+              </span>
+              <span className="w-8 h-8 rounded-lg bg-amber-50 border border-amber-200/70 text-amber-700 flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-125 group-hover:-rotate-6">
                 <Wallet className="w-4 h-4" />
               </span>
             </div>
@@ -2214,59 +2421,82 @@ function TeacherOverview({
                 bosSummary.saldo >= 0 ? 'text-[#064E3B]' : 'text-red-700'
               }`}
             >
-              {formatRupiah(bosSummary.saldo)}
+              <AnimatedMetricValue value={bosSummary.saldo} formatter={formatRupiah} />
             </p>
             <p className="text-xs text-slate-500 mt-1">
-              {financeTransactions.length} transaksi tercatat
+              {bosSummary.count} transaksi tercatat
             </p>
-          </button>
+          </motion.button>
 
-          <button
+          <motion.button
             type="button"
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            whileHover={{ y: -6, scale: 1.08 }}
+            whileTap={{ scale: 0.92 }}
+            transition={{ duration: 0.22, delay: 0.18, ease: [0.16, 1, 0.3, 1] }}
             onClick={onOpenSuratKeluar}
-            className="text-left bg-[#FCFBF8] border border-[#DDD9CE] hover:border-[#064E3B]/40 rounded-xl p-5 transition-colors cursor-pointer"
+            className="group text-left bg-[#FCFBF8] border border-[#DDD9CE] hover:border-sky-600/45 relative hover:z-20 hover:shadow-xl rounded-xl p-5 cursor-pointer transition-colors"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-slate-600">Agenda Surat Keluar</span>
-              <span className="w-8 h-8 rounded-lg bg-sky-50 border border-sky-200/70 text-sky-700 flex items-center justify-center shrink-0">
+              <span className="text-xs font-semibold text-slate-600 group-hover:text-sky-800 transition-colors">
+                Agenda Surat Keluar
+              </span>
+              <span className="w-8 h-8 rounded-lg bg-sky-50 border border-sky-200/70 text-sky-700 flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-125 group-hover:-rotate-6">
                 <Mail className="w-4 h-4" />
               </span>
             </div>
             <p className="font-mono text-2xl font-bold text-slate-900 tabular-nums mt-2.5">
-              {outgoingMails.length} <span className="text-xs font-sans font-medium text-slate-500">Surat</span>
+              <AnimatedMetricValue value={outgoingMails.length} />{' '}
+              <span className="text-xs font-sans font-medium text-slate-500">Surat</span>
             </p>
             <p className="text-xs text-slate-500 mt-1">
               {mailsThisMonthCount} diterbitkan bulan ini
             </p>
-          </button>
+          </motion.button>
         </div>
       ) : (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <button
+          <motion.button
             type="button"
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            whileHover={{ y: -6, scale: 1.08 }}
+            whileTap={{ scale: 0.92 }}
+            transition={{ duration: 0.22, delay: 0.06, ease: [0.16, 1, 0.3, 1] }}
             onClick={() => onNavigate('data_siswa')}
-            className="text-left bg-[#FCFBF8] border border-[#DDD9CE] hover:border-[#064E3B]/40 rounded-xl p-5 transition-colors cursor-pointer"
+            className="group text-left bg-[#FCFBF8] border border-[#DDD9CE] hover:border-[#064E3B]/50 relative hover:z-20 hover:shadow-xl rounded-xl p-5 cursor-pointer transition-colors"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-slate-600">Siswa Kelas Diampu</span>
-              <span className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 text-[#064E3B] flex items-center justify-center shrink-0">
+              <span className="text-xs font-semibold text-slate-600 group-hover:text-[#064E3B] transition-colors">
+                Siswa Kelas Diampu
+              </span>
+              <span className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/70 text-[#064E3B] flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-125 group-hover:-rotate-6">
                 <Users className="w-4 h-4" />
               </span>
             </div>
             <p className="font-mono text-2xl font-bold text-slate-900 tabular-nums mt-2.5">
-              {studentsCount} <span className="text-xs font-sans font-medium text-slate-500">Siswa</span>
+              <AnimatedMetricValue value={studentsCount} />{' '}
+              <span className="text-xs font-sans font-medium text-slate-500">Siswa</span>
             </p>
             <p className="text-xs text-slate-500 mt-1">{classesCount} Rombel yang Anda ampu</p>
-          </button>
+          </motion.button>
 
-          <button
+          <motion.button
             type="button"
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            whileHover={{ y: -6, scale: 1.08 }}
+            whileTap={{ scale: 0.92 }}
+            transition={{ duration: 0.22, delay: 0.1, ease: [0.16, 1, 0.3, 1] }}
             onClick={() => onNavigate('absensi_pantau')}
-            className="text-left bg-[#FCFBF8] border border-[#DDD9CE] hover:border-[#064E3B]/40 rounded-xl p-5 transition-colors cursor-pointer"
+            className="group text-left bg-[#FCFBF8] border border-[#DDD9CE] hover:border-teal-600/45 relative hover:z-20 hover:shadow-xl rounded-xl p-5 cursor-pointer transition-colors"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-slate-600">Absensi Hari Ini</span>
-              <span className="w-8 h-8 rounded-lg bg-teal-50 border border-teal-200/70 text-teal-700 flex items-center justify-center shrink-0">
+              <span className="text-xs font-semibold text-slate-600 group-hover:text-teal-800 transition-colors">
+                Absensi Hari Ini
+              </span>
+              <span className="w-8 h-8 rounded-lg bg-teal-50 border border-teal-200/70 text-teal-700 flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-125 group-hover:-rotate-6">
                 <CalendarCheck className="w-4 h-4" />
               </span>
             </div>
@@ -2275,7 +2505,7 @@ function TeacherOverview({
                 <span className="text-amber-700">Libur</span>
               ) : (
                 <>
-                  {todayAttendanceCount}{' '}
+                  <AnimatedMetricValue value={todayAttendanceCount} />{' '}
                   <span className="text-xs font-sans font-medium text-slate-500">Siswa</span>
                 </>
               )}
@@ -2285,53 +2515,74 @@ function TeacherOverview({
                 ? todayHolidayInfo.nationalHolidayName || 'Hari Minggu'
                 : 'Kehadiran tercatat hari ini'}
             </p>
-          </button>
+          </motion.button>
 
-          <button
+          <motion.button
             type="button"
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            whileHover={{ y: -6, scale: 1.08 }}
+            whileTap={{ scale: 0.92 }}
+            transition={{ duration: 0.22, delay: 0.14, ease: [0.16, 1, 0.3, 1] }}
             onClick={() => onNavigate('ujian_lms')}
-            className="text-left bg-[#FCFBF8] border border-[#DDD9CE] hover:border-[#064E3B]/40 rounded-xl p-5 transition-colors cursor-pointer"
+            className="group text-left bg-[#FCFBF8] border border-[#DDD9CE] hover:border-indigo-600/45 relative hover:z-20 hover:shadow-xl rounded-xl p-5 cursor-pointer transition-colors"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-slate-600">Ujian Berbasis LMS</span>
-              <span className="w-8 h-8 rounded-lg bg-indigo-50 border border-indigo-200/70 text-indigo-700 flex items-center justify-center shrink-0">
+              <span className="text-xs font-semibold text-slate-600 group-hover:text-indigo-800 transition-colors">
+                Ujian Berbasis LMS
+              </span>
+              <span className="w-8 h-8 rounded-lg bg-indigo-50 border border-indigo-200/70 text-indigo-700 flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-125 group-hover:-rotate-6">
                 <FileText className="w-4 h-4" />
               </span>
             </div>
             <p className="font-mono text-2xl font-bold text-slate-900 tabular-nums mt-2.5">
-              {lmsExamsCount} <span className="text-xs font-sans font-medium text-slate-500">Paket</span>
+              <AnimatedMetricValue value={lmsExamsCount} />{' '}
+              <span className="text-xs font-sans font-medium text-slate-500">Paket</span>
             </p>
             <p className="text-xs text-slate-500 mt-1">Ujian kelas yang Anda ampu</p>
-          </button>
+          </motion.button>
 
-          <button
+          <motion.button
             type="button"
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            whileHover={{ y: -6, scale: 1.08 }}
+            whileTap={{ scale: 0.92 }}
+            transition={{ duration: 0.22, delay: 0.18, ease: [0.16, 1, 0.3, 1] }}
             onClick={() => onNavigate('pengumuman')}
-            className="text-left bg-[#FCFBF8] border border-[#DDD9CE] hover:border-[#064E3B]/40 rounded-xl p-5 transition-colors cursor-pointer"
+            className="group text-left bg-[#FCFBF8] border border-[#DDD9CE] hover:border-amber-600/45 relative hover:z-20 hover:shadow-xl rounded-xl p-5 cursor-pointer transition-colors"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-slate-600">Pengumuman Aktif</span>
-              <span className="w-8 h-8 rounded-lg bg-amber-50 border border-amber-200/70 text-amber-700 flex items-center justify-center shrink-0">
+              <span className="text-xs font-semibold text-slate-600 group-hover:text-amber-800 transition-colors">
+                Pengumuman Aktif
+              </span>
+              <span className="w-8 h-8 rounded-lg bg-amber-50 border border-amber-200/70 text-amber-700 flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-125 group-hover:-rotate-6">
                 <Megaphone className="w-4 h-4" />
               </span>
             </div>
             <p className="font-mono text-2xl font-bold text-slate-900 tabular-nums mt-2.5">
-              {announcements.length} <span className="text-xs font-sans font-medium text-slate-500">Info</span>
+              <AnimatedMetricValue value={announcements.length} />{' '}
+              <span className="text-xs font-sans font-medium text-slate-500">Info</span>
             </p>
             <p className="text-xs text-slate-500 mt-1">Agenda resmi madrasah</p>
-          </button>
+          </motion.button>
         </div>
       )}
 
       {/* Akses Cepat Akademik: Absensi Harian, Jurnal Mengajar, Buku Nilai & Kedisiplinan */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <button
+        <motion.button
           type="button"
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          whileHover={{ y: -6, scale: 1.08 }}
+          whileTap={{ scale: 0.92 }}
+          transition={{ duration: 0.22, delay: 0.14, ease: [0.16, 1, 0.3, 1] }}
           onClick={() => onNavigate('absensi_pantau')}
-          className="flex items-center justify-between p-4 bg-[#FCFBF8] border border-[#DDD9CE] hover:border-teal-500/50 rounded-xl transition-all text-left group cursor-pointer"
+          className="flex items-center justify-between p-4 bg-[#FCFBF8] border border-[#DDD9CE] hover:border-teal-500/50 relative hover:z-20 hover:shadow-xl rounded-xl text-left group cursor-pointer transition-colors"
         >
           <div className="flex items-center gap-3.5">
-            <div className="w-10 h-10 rounded-lg bg-teal-50 border border-teal-200 text-teal-700 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+            <div className="w-10 h-10 rounded-lg bg-teal-50 border border-teal-200 text-teal-700 flex items-center justify-center shrink-0 group-hover:scale-125 group-hover:-rotate-6 transition-transform duration-200">
               <CalendarCheck className="w-5 h-5" />
             </div>
             <div>
@@ -2343,16 +2594,21 @@ function TeacherOverview({
               </p>
             </div>
           </div>
-          <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-teal-700 group-hover:translate-x-0.5 transition-all shrink-0 ml-2" />
-        </button>
+          <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-teal-700 group-hover:translate-x-1.5 transition-all duration-200 shrink-0 ml-2" />
+        </motion.button>
 
-        <button
+        <motion.button
           type="button"
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          whileHover={{ y: -6, scale: 1.08 }}
+          whileTap={{ scale: 0.92 }}
+          transition={{ duration: 0.22, delay: 0.18, ease: [0.16, 1, 0.3, 1] }}
           onClick={() => onNavigate('jurnal_mengajar')}
-          className="flex items-center justify-between p-4 bg-[#FCFBF8] border border-[#DDD9CE] hover:border-emerald-600/50 rounded-xl transition-all text-left group cursor-pointer"
+          className="flex items-center justify-between p-4 bg-[#FCFBF8] border border-[#DDD9CE] hover:border-emerald-600/50 relative hover:z-20 hover:shadow-xl rounded-xl text-left group cursor-pointer transition-colors"
         >
           <div className="flex items-center gap-3.5">
-            <div className="w-10 h-10 rounded-lg bg-emerald-50 border border-emerald-200 text-[#064E3B] flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+            <div className="w-10 h-10 rounded-lg bg-emerald-50 border border-emerald-200 text-[#064E3B] flex items-center justify-center shrink-0 group-hover:scale-125 group-hover:-rotate-6 transition-transform duration-200">
               <BookOpen className="w-5 h-5" />
             </div>
             <div>
@@ -2364,16 +2620,21 @@ function TeacherOverview({
               </p>
             </div>
           </div>
-          <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-[#064E3B] group-hover:translate-x-0.5 transition-all shrink-0 ml-2" />
-        </button>
+          <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-[#064E3B] group-hover:translate-x-1.5 transition-all duration-200 shrink-0 ml-2" />
+        </motion.button>
 
-        <button
+        <motion.button
           type="button"
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          whileHover={{ y: -6, scale: 1.08 }}
+          whileTap={{ scale: 0.92 }}
+          transition={{ duration: 0.22, delay: 0.22, ease: [0.16, 1, 0.3, 1] }}
           onClick={() => onNavigate('buku_nilai')}
-          className="flex items-center justify-between p-4 bg-[#FCFBF8] border border-[#DDD9CE] hover:border-amber-500/50 rounded-xl transition-all text-left group cursor-pointer"
+          className="flex items-center justify-between p-4 bg-[#FCFBF8] border border-[#DDD9CE] hover:border-amber-500/50 relative hover:z-20 hover:shadow-xl rounded-xl text-left group cursor-pointer transition-colors"
         >
           <div className="flex items-center gap-3.5">
-            <div className="w-10 h-10 rounded-lg bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+            <div className="w-10 h-10 rounded-lg bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center shrink-0 group-hover:scale-125 group-hover:-rotate-6 transition-transform duration-200">
               <Award className="w-5 h-5" />
             </div>
             <div>
@@ -2385,16 +2646,21 @@ function TeacherOverview({
               </p>
             </div>
           </div>
-          <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-amber-700 group-hover:translate-x-0.5 transition-all shrink-0 ml-2" />
-        </button>
+          <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-amber-700 group-hover:translate-x-1.5 transition-all duration-200 shrink-0 ml-2" />
+        </motion.button>
 
-        <button
+        <motion.button
           type="button"
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          whileHover={{ y: -6, scale: 1.08 }}
+          whileTap={{ scale: 0.92 }}
+          transition={{ duration: 0.22, delay: 0.26, ease: [0.16, 1, 0.3, 1] }}
           onClick={() => onNavigate('kedisiplinan')}
-          className="flex items-center justify-between p-4 bg-[#FCFBF8] border border-[#DDD9CE] hover:border-rose-500/50 rounded-xl transition-all text-left group cursor-pointer"
+          className="flex items-center justify-between p-4 bg-[#FCFBF8] border border-[#DDD9CE] hover:border-rose-500/50 relative hover:z-20 hover:shadow-xl rounded-xl text-left group cursor-pointer transition-colors"
         >
           <div className="flex items-center gap-3.5">
-            <div className="w-10 h-10 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
+            <div className="w-10 h-10 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 flex items-center justify-center shrink-0 group-hover:scale-125 group-hover:-rotate-6 transition-transform duration-200">
               <ShieldAlert className="w-5 h-5" />
             </div>
             <div>
@@ -2406,76 +2672,94 @@ function TeacherOverview({
               </p>
             </div>
           </div>
-          <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-rose-700 group-hover:translate-x-0.5 transition-all shrink-0 ml-2" />
-        </button>
+          <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-rose-700 group-hover:translate-x-1.5 transition-all duration-200 shrink-0 ml-2" />
+        </motion.button>
       </div>
 
       {/* 2-Column Executive Summary: Keuangan BOS (Admin Only) & Pengumuman Terbaru */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {isAdmin && (
-          <div className="lg:col-span-6 bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl overflow-hidden flex flex-col">
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.24, delay: 0.22, ease: [0.16, 1, 0.3, 1] }}
+            className="lg:col-span-6 bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl overflow-hidden flex flex-col hover:shadow-sm transition-shadow duration-200"
+          >
             <div className="px-5 py-4 border-b border-[#EAE6DB] bg-[#F5F3EC] flex items-center justify-between">
               <h2 className="text-base font-semibold text-slate-900">Ringkasan Keuangan &amp; BOS</h2>
               <button
                 type="button"
                 onClick={() => onNavigate('keuangan')}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-[#064E3B] hover:text-emerald-950 cursor-pointer"
+                className="group inline-flex items-center gap-1 text-xs font-semibold text-[#064E3B] hover:text-emerald-950 cursor-pointer click-scale"
               >
                 <span>Kelola Keuangan</span>
-                <ArrowRight className="w-3.5 h-3.5" />
+                <ArrowRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-1" />
               </button>
             </div>
             <div className="p-5 flex-1 flex flex-col justify-between gap-4">
               <div className="grid grid-cols-2 gap-3">
-                <div className="p-3.5 rounded-lg bg-[#FAF8F2] border border-[#EAE6DB]">
+                <div className="p-3.5 rounded-lg bg-[#FAF8F2] border border-[#EAE6DB] hover:border-[#064E3B]/35 hover-zoom-card">
                   <p className="text-xs text-slate-500">Total Penerimaan BOS</p>
                   <p className="font-mono text-base font-bold text-[#064E3B] tabular-nums mt-1">
-                    {formatRupiah(bosSummary.masuk)}
+                    <AnimatedMetricValue value={bosSummary.masuk} formatter={formatRupiah} />
                   </p>
                 </div>
-                <div className="p-3.5 rounded-lg bg-[#FAF8F2] border border-[#EAE6DB]">
+                <div className="p-3.5 rounded-lg bg-[#FAF8F2] border border-[#EAE6DB] hover:border-amber-600/35 hover-zoom-card">
                   <p className="text-xs text-slate-500">Total Belanja BOS</p>
                   <p className="font-mono text-base font-bold text-amber-700 tabular-nums mt-1">
-                    {formatRupiah(bosSummary.keluar)}
+                    <AnimatedMetricValue value={bosSummary.keluar} formatter={formatRupiah} />
                   </p>
                 </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#EAE6DB]">
-                <button
+                <motion.button
                   type="button"
+                  whileHover={{ scale: 1.1, y: -2 }}
+                  whileTap={{ scale: 0.92 }}
                   onClick={() => onOpenKeuanganSubmenu('erkam')}
-                  className="px-3 py-1.5 rounded-lg border border-[#D4CFC2] bg-white text-xs font-semibold text-slate-700 hover:bg-[#F5F3EC] cursor-pointer"
+                  className="px-3 py-1.5 rounded-lg border border-[#D4CFC2] bg-white text-xs font-semibold text-slate-700 hover:bg-[#F5F3EC] hover:border-[#064E3B]/40 transition-colors cursor-pointer"
                 >
                   ERKAM
-                </button>
-                <button
+                </motion.button>
+                <motion.button
                   type="button"
+                  whileHover={{ scale: 1.1, y: -2 }}
+                  whileTap={{ scale: 0.92 }}
                   onClick={() => onOpenKeuanganSubmenu('bos_madrasah')}
-                  className="px-3 py-1.5 rounded-lg border border-[#D4CFC2] bg-white text-xs font-semibold text-slate-700 hover:bg-[#F5F3EC] cursor-pointer"
+                  className="px-3 py-1.5 rounded-lg border border-[#D4CFC2] bg-white text-xs font-semibold text-slate-700 hover:bg-[#F5F3EC] hover:border-[#064E3B]/40 transition-colors cursor-pointer"
                 >
                   Buku Kas BOS
-                </button>
-                <button
+                </motion.button>
+                <motion.button
                   type="button"
+                  whileHover={{ scale: 1.1, y: -2 }}
+                  whileTap={{ scale: 0.92 }}
                   onClick={() => onOpenKeuanganSubmenu('cetak_kwitansi')}
-                  className="px-3 py-1.5 rounded-lg border border-[#D4CFC2] bg-white text-xs font-semibold text-slate-700 hover:bg-[#F5F3EC] cursor-pointer"
+                  className="px-3 py-1.5 rounded-lg border border-[#D4CFC2] bg-white text-xs font-semibold text-slate-700 hover:bg-[#F5F3EC] hover:border-[#064E3B]/40 transition-colors cursor-pointer"
                 >
                   Cetak Kwitansi
-                </button>
-                <button
+                </motion.button>
+                <motion.button
                   type="button"
+                  whileHover={{ scale: 1.1, y: -2 }}
+                  whileTap={{ scale: 0.92 }}
                   onClick={() => onOpenKeuanganSubmenu('bukti_fisik')}
-                  className="px-3 py-1.5 rounded-lg border border-[#D4CFC2] bg-white text-xs font-semibold text-slate-700 hover:bg-[#F5F3EC] cursor-pointer"
+                  className="px-3 py-1.5 rounded-lg border border-[#D4CFC2] bg-white text-xs font-semibold text-slate-700 hover:bg-[#F5F3EC] hover:border-[#064E3B]/40 transition-colors cursor-pointer"
                 >
                   Bukti Fisik
-                </button>
+                </motion.button>
               </div>
             </div>
-          </div>
+          </motion.div>
         )}
 
-        <div className={`${isAdmin ? 'lg:col-span-6' : 'lg:col-span-12'} bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl overflow-hidden flex flex-col`}>
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.24, delay: 0.26, ease: [0.16, 1, 0.3, 1] }}
+          className={`${isAdmin ? 'lg:col-span-6' : 'lg:col-span-12'} bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl overflow-hidden flex flex-col hover:shadow-sm transition-shadow duration-200`}
+        >
           <div className="px-5 py-4 border-b border-[#EAE6DB] bg-[#F5F3EC] flex items-center justify-between">
             <h2 className="text-base font-semibold text-slate-900">
               Pengumuman &amp; Agenda Terbaru ({announcements.length})
@@ -2483,10 +2767,10 @@ function TeacherOverview({
             <button
               type="button"
               onClick={() => onNavigate('pengumuman')}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-[#064E3B] hover:text-emerald-950 cursor-pointer"
+              className="group inline-flex items-center gap-1 text-xs font-semibold text-[#064E3B] hover:text-emerald-950 cursor-pointer click-scale"
             >
               <span>Lihat Semua</span>
-              <ArrowRight className="w-3.5 h-3.5" />
+              <ArrowRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-1" />
             </button>
           </div>
           <div className="p-5 flex-1">
@@ -2500,7 +2784,11 @@ function TeacherOverview({
             ) : (
               <ul className="divide-y divide-[#EAE6DB]">
                 {recentAnnouncements.map((item) => (
-                  <li key={item.id} className="py-2.5 first:pt-0 last:pb-0">
+                  <li
+                    key={item.id}
+                    onClick={() => onNavigate('pengumuman')}
+                    className="py-2.5 first:pt-0 last:pb-0 px-2 -mx-2 rounded-lg hover:bg-[#F5F3EC]/80 hover:translate-x-1 transition-all duration-150 cursor-pointer"
+                  >
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <p className="text-sm font-semibold text-slate-900 truncate">{item.title}</p>
@@ -2515,7 +2803,7 @@ function TeacherOverview({
               </ul>
             )}
           </div>
-        </div>
+        </motion.div>
       </div>
     </div>
   );

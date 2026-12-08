@@ -35,11 +35,16 @@ import { MadrasahLogo } from './MadrasahEmblem';
 interface IdentitasMadrasahViewProps {
   identity: MadrasahIdentity | null;
   canEdit: boolean;
+  onOpenSpmbReport?: () => void;
 }
 
 const ACCREDITATION_OPTIONS: AccreditationStatus[] = ['A', 'B', 'C', 'Belum Terakreditasi'];
 
-export function IdentitasMadrasahView({ identity, canEdit }: IdentitasMadrasahViewProps) {
+export function IdentitasMadrasahView({
+  identity,
+  canEdit,
+  onOpenSpmbReport,
+}: IdentitasMadrasahViewProps) {
   const { firebaseUser, profile } = useAuth();
   const [editing, setEditing] = useState(false);
 
@@ -800,6 +805,20 @@ export function IdentitasMadrasahView({ identity, canEdit }: IdentitasMadrasahVi
                   placeholder="https://forms.gle/... atau tautan pendaftaran online madrasah"
                   className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600/20 focus:border-emerald-700"
                 />
+                {onOpenSpmbReport && (
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-emerald-50 border border-emerald-200/80 text-xs text-emerald-950">
+                    <span>
+                      Daftar calon siswa yang sudah mendaftar di menu SPMB dikelola pada menu <strong>Laporan SPMB</strong>.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onOpenSpmbReport}
+                      className="px-3 py-1.5 rounded-md bg-[#064E3B] text-white font-semibold hover:bg-[#04392B] cursor-pointer whitespace-nowrap"
+                    >
+                      Buka Laporan SPMB
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

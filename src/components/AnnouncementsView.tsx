@@ -20,7 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import { isValidHttpsUrl, LIMITS, resolveJadwalDownloadUrl, todayIsoDate } from '../lib/validation';
+import { isValidHttpsUrl, LIMITS, resolveJadwalDownloadUrl } from '../lib/validation';
 import {
   deleteAnnouncementRecord,
   publishAnnouncementWithNotification,
@@ -70,7 +70,7 @@ export function AnnouncementsView({
   const [content, setContent] = useState('');
   const [category, setCategory] = useState<AnnouncementCategory>('Ujian');
   const [targetAudience, setTargetAudience] = useState<TargetAudience>('Orang Tua');
-  const [eventDate, setEventDate] = useState(todayIsoDate());
+  const [eventDate, setEventDate] = useState('');
   const [location, setLocation] = useState('MI Nurul Islam Gedangmas');
   const [driveUrl, setDriveUrl] = useState('');
   const [isPinned, setIsPinned] = useState(true);
@@ -98,7 +98,7 @@ export function AnnouncementsView({
     setContent('');
     setCategory('Ujian');
     setTargetAudience('Orang Tua');
-    setEventDate(todayIsoDate());
+    setEventDate('');
     setLocation('MI Nurul Islam Gedangmas');
     setDriveUrl('');
     setIsPinned(false);
@@ -117,7 +117,7 @@ export function AnnouncementsView({
     setContent(ann.content);
     setCategory(ann.category);
     setTargetAudience(ann.targetAudience);
-    setEventDate(ann.eventDate || todayIsoDate());
+    setEventDate(ann.eventDate || '');
     setLocation(ann.location || '');
     setDriveUrl(ann.driveUrl || '');
     setIsPinned(ann.isPinned);
@@ -311,8 +311,7 @@ export function AnnouncementsView({
       ann.content,
       ann.driveUrl ? `\n📂 Lampiran Google Drive: ${ann.driveUrl}` : null,
       '',
-      `Gedangmas, 21 November 2026`,
-      `Kepala Madrasah`,
+      `Kepala ${madrasahName || 'Madrasah'}`,
     ]
       .filter((l) => l !== null)
       .join('\n');
@@ -342,8 +341,7 @@ export function AnnouncementsView({
       '',
       `🔗 Tautan Resmi & Jadwal Lengkap: ${currentUrl}`,
       '',
-      `Gedangmas, 21 November 2026`,
-      `Kepala Madrasah`,
+      `Kepala ${madrasahName || 'Madrasah'}`,
     ]
       .filter((l) => l !== null)
       .join('\n');
@@ -558,9 +556,20 @@ export function AnnouncementsView({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#4A5550] mb-1.5">
-                  Tanggal Pelaksanaan Kegiatan
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label className="block text-xs font-semibold text-[#4A5550]">
+                    Tanggal Pelaksanaan Kegiatan (Opsional)
+                  </label>
+                  {eventDate && (
+                    <button
+                      type="button"
+                      onClick={() => setEventDate('')}
+                      className="text-[11px] font-medium text-red-700 hover:underline cursor-pointer"
+                    >
+                      Kosongkan
+                    </button>
+                  )}
+                </div>
                 <input
                   type="date"
                   value={eventDate}

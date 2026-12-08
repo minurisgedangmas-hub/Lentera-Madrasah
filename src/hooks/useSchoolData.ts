@@ -20,6 +20,7 @@ import {
   playNotificationChime,
   showExternalSystemNotification,
   syncAppBadge,
+  wasRecentlySavedLocally,
 } from '../utils/externalNotifications';
 import { AttendancePermitRequestRecord, ClassChatMessageRecord } from '../types/chatAndPermit';
 import {
@@ -46,6 +47,10 @@ import {
   ClassScheduleRecord,
   UserProfile,
   MadrasahRegistrationRecord,
+  SpmbRegistrantRecord,
+  PublicSpmbRegistrantRecord,
+  StudentSavingsRecord,
+  ClassCashRecord,
 } from '../types/school';
 
 function sortByCreatedDesc<T extends { createdAt?: { toMillis?: () => number } }>(items: T[]): T[] {
@@ -140,6 +145,38 @@ export function usePublicAnnouncements() {
   return { announcements, announcementsLoading };
 }
 
+export function usePublicSpmbRegistrants() {
+  const [publicSpmbRegistrants, setPublicSpmbRegistrants] = useState<PublicSpmbRegistrantRecord[]>([]);
+  const [publicSpmbLoading, setPublicSpmbLoading] = useState(true);
+
+  useEffect(() => {
+    const q = query(
+      collection(db, 'publicSpmbRegistrants'),
+      where('isPublic', '==', true),
+      limit(500)
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const rows = snap.docs.map((d) => ({ ...(d.data() as PublicSpmbRegistrantRecord), id: d.id }));
+        rows.sort((a, b) => {
+          const orderDiff = (a.orderNo || 0) - (b.orderNo || 0);
+          return orderDiff !== 0 ? orderDiff : a.fullName.localeCompare(b.fullName, 'id-ID');
+        });
+        setPublicSpmbRegistrants(rows);
+        setPublicSpmbLoading(false);
+      },
+      (err) => {
+        console.warn('Public SPMB registrants listener error:', err);
+        setPublicSpmbLoading(false);
+      }
+    );
+    return () => unsub();
+  }, []);
+
+  return { publicSpmbRegistrants, publicSpmbLoading };
+}
+
 export function useSchoolData() {
   const { firebaseUser, profile, authReady } = useAuth();
   const { madrasahIdentity } = useMadrasahIdentity();
@@ -166,17 +203,61 @@ export function useSchoolData() {
   const [studentViolations, setStudentViolations] = useState<StudentViolationRecord[]>([]);
   const [teachingJournals, setTeachingJournals] = useState<TeachingJournalRecord[]>([]);
   const [classSchedules, setClassSchedules] = useState<ClassScheduleRecord[]>([]);
+  const [spmbRegistrants, setSpmbRegistrants] = useState<SpmbRegistrantRecord[]>([]);
+  const [studentSavingsTransactions, setStudentSavingsTransactions] = useState<StudentSavingsRecord[]>([]);
+  const [classCashTransactions, setClassCashTransactions] = useState<ClassCashRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [latestToast, setLatestToast] = useState<NotificationRecord | null>(null);
 
   const knownNotifIdsRef = useRef<Set<string>>(new Set());
   const initialNotifLoadedRef = useRef(false);
+  const personalNotifLoadedRef = useRef(false);
+  const broadcastNotifLoadedRef = useRef(false);
   const knownAnnouncementSignaturesRef = useRef<Map<string, string>>(new Map());
   const initialAnnounceLoadedRef = useRef(false);
+  const announceSnapshotReadyRef = useRef(false);
+  const knownAttendanceSignaturesRef = useRef<Map<string, string>>(new Map());
+  const initialAttendanceLoadedRef = useRef(false);
+  const attendanceSnapshotReadyRef = useRef(false);
+  const recentAttendanceToastKeysRef = useRef<Map<string, number>>(new Map());
   const knownChatIdsRef = useRef<Set<string>>(new Set());
   const knownPermitSignaturesRef = useRef<Map<string, string>>(new Map());
   const toastTimerRef = useRef<number | null>(null);
   const cleanedLegacyScheduleRef = useRef(false);
+
+  const showTimedToast = (toast: NotificationRecord, durationMs = 6000) => {
+    setLatestToast(toast);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setLatestToast((prev) => (prev?.id === toast.id ? null : prev));
+      toastTimerRef.current = null;
+    }, durationMs);
+  };
+
+  const claimAttendanceAlertKey = (attId: string, status: string): boolean => {
+    const cleanId = attId.trim();
+    const cleanStatus = status.trim();
+    if (!cleanId || !cleanStatus) return true;
+    if (wasRecentlySavedLocally(cleanId, cleanStatus)) return false;
+
+    const now = Date.now();
+    const key = `${cleanId}::${cleanStatus}`;
+    const prev = recentAttendanceToastKeysRef.current.get(key);
+    if (prev && now - prev < 20000) {
+      return false;
+    }
+    recentAttendanceToastKeysRef.current.set(key, now);
+    if (recentAttendanceToastKeysRef.current.size > 500) {
+      for (const [k, ts] of recentAttendanceToastKeysRef.current.entries()) {
+        if (now - ts > 30000) {
+          recentAttendanceToastKeysRef.current.delete(k);
+        }
+      }
+    }
+    return true;
+  };
 
   useEffect(() => {
     initNotificationAudioUnlock();
@@ -207,17 +288,38 @@ export function useSchoolData() {
       setStudentViolations([]);
       setTeachingJournals([]);
       setClassSchedules([]);
+      setSpmbRegistrants([]);
+      setStudentSavingsTransactions([]);
+      setClassCashTransactions([]);
       setLoading(false);
       initialNotifLoadedRef.current = false;
+      personalNotifLoadedRef.current = false;
+      broadcastNotifLoadedRef.current = false;
       knownNotifIdsRef.current.clear();
       initialAnnounceLoadedRef.current = false;
+      announceSnapshotReadyRef.current = false;
       knownAnnouncementSignaturesRef.current.clear();
+      initialAttendanceLoadedRef.current = false;
+      attendanceSnapshotReadyRef.current = false;
+      knownAttendanceSignaturesRef.current.clear();
+      recentAttendanceToastKeysRef.current.clear();
       knownChatIdsRef.current.clear();
       knownPermitSignaturesRef.current.clear();
       return;
     }
 
     setLoading(true);
+    initialNotifLoadedRef.current = false;
+    personalNotifLoadedRef.current = false;
+    broadcastNotifLoadedRef.current = false;
+    knownNotifIdsRef.current.clear();
+    initialAnnounceLoadedRef.current = false;
+    announceSnapshotReadyRef.current = false;
+    knownAnnouncementSignaturesRef.current.clear();
+    initialAttendanceLoadedRef.current = false;
+    attendanceSnapshotReadyRef.current = false;
+    knownAttendanceSignaturesRef.current.clear();
+    recentAttendanceToastKeysRef.current.clear();
     const uid = firebaseUser.uid;
     const role = profile.role;
     const unsubs: Array<() => void> = [];
@@ -274,10 +376,13 @@ export function useSchoolData() {
     if (role === 'guru') {
       attachMergedSnapshots<AttendanceRecord>(
         [
-          query(collection(db, 'attendance'), where('teacherUid', '==', uid), limit(1500)),
-          query(collection(db, 'attendance'), where('teacherUids', 'array-contains', uid), limit(1500)),
+          query(collection(db, 'attendance'), where('teacherUid', '==', uid), limit(4000)),
+          query(collection(db, 'attendance'), where('teacherUids', 'array-contains', uid), limit(4000)),
         ],
-        setAttendance,
+        (items) => {
+          attendanceSnapshotReadyRef.current = true;
+          setAttendance(items);
+        },
         'attendance',
         (items) => [...items].sort((a, b) => b.date.localeCompare(a.date)),
         unsubs
@@ -287,6 +392,7 @@ export function useSchoolData() {
         onSnapshot(
           query(collection(db, 'attendance'), orderBy('date', 'desc'), limit(2500)),
           (snap) => {
+            attendanceSnapshotReadyRef.current = true;
             setAttendance(
               [...snap.docs.map((d) => ({ ...(d.data() as AttendanceRecord), id: d.id }))].sort((a, b) =>
                 b.date.localeCompare(a.date)
@@ -299,13 +405,14 @@ export function useSchoolData() {
     } else {
       const attQuery =
         role === 'siswa'
-          ? query(collection(db, 'attendance'), where('studentUid', '==', uid), limit(400))
-          : query(collection(db, 'attendance'), where('parentUids', 'array-contains', uid), limit(400));
+          ? query(collection(db, 'attendance'), where('studentUid', '==', uid), limit(1200))
+          : query(collection(db, 'attendance'), where('parentUids', 'array-contains', uid), limit(1200));
 
       unsubs.push(
         onSnapshot(
           attQuery,
           (snap) => {
+            attendanceSnapshotReadyRef.current = true;
             setAttendance(
               [...snap.docs.map((d) => ({ ...(d.data() as AttendanceRecord), id: d.id }))].sort((a, b) =>
                 b.date.localeCompare(a.date)
@@ -493,23 +600,25 @@ export function useSchoolData() {
               .map((d) => d.data() as AnnouncementRecord)
           );
           rows.sort((a, b) => Number(b.isPinned) - Number(a.isPinned));
+          announceSnapshotReadyRef.current = true;
           setAnnouncements(rows);
         },
         (err) => handleFirestoreError(err, OperationType.LIST, 'announcements')
       )
     );
 
-    // 7. Personal Notifications
+    // 7. Personal Notifications (Admin orders newest first without composite index; others scoped by recipientUid)
     const personalNotifQuery =
       role === 'admin'
-        ? query(collection(db, 'notifications'), where('isBroadcast', '==', false), limit(300))
-        : query(collection(db, 'notifications'), where('recipientUid', '==', uid), limit(200));
+        ? query(collection(db, 'notifications'), orderBy('createdAt', 'desc'), limit(500))
+        : query(collection(db, 'notifications'), where('recipientUid', '==', uid), limit(500));
 
     unsubs.push(
       onSnapshot(
         personalNotifQuery,
         (snap) => {
           const items = snap.docs.map((d) => d.data() as NotificationRecord);
+          personalNotifLoadedRef.current = true;
           setPersonalNotifs(items);
         },
         (err) => handleFirestoreError(err, OperationType.LIST, 'notifications')
@@ -521,6 +630,7 @@ export function useSchoolData() {
       onSnapshot(
         query(collection(db, 'notifications'), where('isBroadcast', '==', true), limit(250)),
         (snap) => {
+          broadcastNotifLoadedRef.current = true;
           setBroadcastNotifs(snap.docs.map((d) => d.data() as NotificationRecord));
         },
         (err) => handleFirestoreError(err, OperationType.LIST, 'notifications')
@@ -715,6 +825,111 @@ export function useSchoolData() {
           (err) => handleFirestoreError(err, OperationType.LIST, 'outgoingMails')
         )
       );
+
+      // 13. SPMB Registrants (Admin only)
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'spmbRegistrants'), limit(500)),
+          (snap) => {
+            const rows = snap.docs.map((d) => ({ ...(d.data() as SpmbRegistrantRecord), id: d.id }));
+            rows.sort((a, b) => {
+              const orderDiff = (a.orderNo || 0) - (b.orderNo || 0);
+              return orderDiff !== 0 ? orderDiff : a.fullName.localeCompare(b.fullName, 'id-ID');
+            });
+            setSpmbRegistrants(rows);
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'spmbRegistrants')
+        )
+      );
+    }
+
+    // 14. Ruang Guru: Student Savings (Tabungan Siswa)
+    const sortByDateAndCreatedDesc = <
+      T extends { date: string; createdAt?: { toMillis?: () => number } }
+    >(
+      items: T[]
+    ): T[] =>
+      [...items].sort((a, b) => {
+        const dateDiff = b.date.localeCompare(a.date);
+        if (dateDiff !== 0) return dateDiff;
+        const ta = a.createdAt?.toMillis ? a.createdAt.toMillis() : 0;
+        const tb = b.createdAt?.toMillis ? b.createdAt.toMillis() : 0;
+        return tb - ta;
+      });
+
+    if (role === 'guru') {
+      attachMergedSnapshots<StudentSavingsRecord>(
+        [
+          query(collection(db, 'studentSavingsTransactions'), where('teacherUid', '==', uid), limit(1500)),
+          query(
+            collection(db, 'studentSavingsTransactions'),
+            where('teacherUids', 'array-contains', uid),
+            limit(1500)
+          ),
+        ],
+        setStudentSavingsTransactions,
+        'studentSavingsTransactions',
+        sortByDateAndCreatedDesc,
+        unsubs
+      );
+    } else {
+      const savingsQuery =
+        role === 'admin'
+          ? query(collection(db, 'studentSavingsTransactions'), orderBy('date', 'desc'), limit(2500))
+          : role === 'siswa'
+          ? query(collection(db, 'studentSavingsTransactions'), where('studentUid', '==', uid), limit(400))
+          : query(
+              collection(db, 'studentSavingsTransactions'),
+              where('parentUids', 'array-contains', uid),
+              limit(400)
+            );
+      unsubs.push(
+        onSnapshot(
+          savingsQuery,
+          (snap) => {
+            setStudentSavingsTransactions(
+              sortByDateAndCreatedDesc(
+                snap.docs.map((d) => ({ ...(d.data() as StudentSavingsRecord), id: d.id }))
+              )
+            );
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'studentSavingsTransactions')
+        )
+      );
+    }
+
+    // 15. Ruang Guru: Class Cash (KAS Kelas - Admin & Guru only)
+    if (role === 'guru') {
+      attachMergedSnapshots<ClassCashRecord>(
+        [
+          query(collection(db, 'classCashTransactions'), where('teacherUid', '==', uid), limit(1500)),
+          query(
+            collection(db, 'classCashTransactions'),
+            where('teacherUids', 'array-contains', uid),
+            limit(1500)
+          ),
+        ],
+        setClassCashTransactions,
+        'classCashTransactions',
+        sortByDateAndCreatedDesc,
+        unsubs
+      );
+    } else if (role === 'admin') {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'classCashTransactions'), orderBy('date', 'desc'), limit(2500)),
+          (snap) => {
+            setClassCashTransactions(
+              sortByDateAndCreatedDesc(
+                snap.docs.map((d) => ({ ...(d.data() as ClassCashRecord), id: d.id }))
+              )
+            );
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'classCashTransactions')
+        )
+      );
+    } else {
+      setClassCashTransactions([]);
     }
 
     return () => {
@@ -733,7 +948,7 @@ export function useSchoolData() {
   useEffect(() => {
     if (!firebaseUser) return;
     if (!initialNotifLoadedRef.current) {
-      if (notifications.length > 0 || !loading) {
+      if (personalNotifLoadedRef.current && broadcastNotifLoadedRef.current) {
         notifications.forEach((n) => knownNotifIdsRef.current.add(n.id));
         initialNotifLoadedRef.current = true;
       }
@@ -752,11 +967,22 @@ export function useSchoolData() {
       );
       if (incoming.length === 0) return;
 
-      const targetList = incoming;
-      const attendanceItem = targetList.find((n) => n.type === 'absensi');
-      const primary = attendanceItem || targetList[0];
+      // Deduplicate attendance notifications that were already alerted by the direct attendance watcher
+      const deliverable = incoming.filter((n) => {
+        if (n.type === 'absensi' && n.relatedId && n.relatedId.startsWith('att_')) {
+          const statusMatch = /\b(Hadir|Izin|Sakit|Alpha)\b/.exec(n.title);
+          if (statusMatch) {
+            return claimAttendanceAlertKey(n.relatedId, statusMatch[1]);
+          }
+        }
+        return true;
+      });
+      if (deliverable.length === 0) return;
 
-      setLatestToast(primary);
+      const attendanceItem = deliverable.find((n) => n.type === 'absensi');
+      const primary = attendanceItem || deliverable[0];
+
+      showTimedToast(primary, 6000);
 
       const resolveSoundKind = (n: NotificationRecord) => {
         if (n.type === 'absensi') {
@@ -784,8 +1010,8 @@ export function useSchoolData() {
       ).length;
 
       if (isExternalNotifEnabled()) {
-        if (targetList.length <= 2) {
-          for (const item of targetList) {
+        if (deliverable.length <= 2) {
+          for (const item of deliverable) {
             const soundKind = resolveSoundKind(item);
             void showExternalSystemNotification(
               {
@@ -800,8 +1026,8 @@ export function useSchoolData() {
             );
           }
         } else {
-          const attCount = targetList.filter((n) => n.type === 'absensi').length;
-          const hasAlert = targetList.some(
+          const attCount = deliverable.filter((n) => n.type === 'absensi').length;
+          const hasAlert = deliverable.some(
             (n) =>
               n.type === 'absensi' && /Alpha|Sakit|Izin|Ditolak/i.test(`${n.title} ${n.message}`)
           );
@@ -811,7 +1037,7 @@ export function useSchoolData() {
               title:
                 attCount > 0
                   ? `📋 ${attCount} Pembaruan Absensi & Info Madrasah`
-                  : `🔔 ${targetList.length} Pemberitahuan Baru Madrasah`,
+                  : `🔔 ${deliverable.length} Pemberitahuan Baru Madrasah`,
               message: `${primary.title} — ${primary.message}`,
               url: resolveUrl(primary),
               soundKind: attCount > 0 ? (hasAlert ? 'absensi_alert' : 'absensi') : 'default',
@@ -823,25 +1049,108 @@ export function useSchoolData() {
       } else if (isExternalSoundEnabled()) {
         playNotificationChime(resolveSoundKind(primary));
       }
-
-      const timer = window.setTimeout(() => {
-        setLatestToast((prev) => (prev?.id === primary.id ? null : prev));
-      }, 6000);
-      return () => window.clearTimeout(timer);
     }
-  }, [notifications, firebaseUser, profile?.role, loading]);
+  }, [notifications, firebaseUser, profile?.role]);
+
+  // Direct real-time attendance watcher (guarantees instant absensi chime even if notifications hit query caps or another teacher/admin updates a record)
+  useEffect(() => {
+    if (!firebaseUser) return;
+    if (!attendanceSnapshotReadyRef.current) return;
+
+    const toSig = (rec: AttendanceRecord) => `${rec.status}|${rec.notes || ''}`;
+
+    if (!initialAttendanceLoadedRef.current) {
+      attendance.forEach((rec) => {
+        knownAttendanceSignaturesRef.current.set(rec.id, toSig(rec));
+      });
+      initialAttendanceLoadedRef.current = true;
+      return;
+    }
+
+    const uid = firebaseUser.uid;
+    const changedRecords: AttendanceRecord[] = [];
+
+    for (const rec of attendance) {
+      const sig = toSig(rec);
+      const prevSig = knownAttendanceSignaturesRef.current.get(rec.id);
+      knownAttendanceSignaturesRef.current.set(rec.id, sig);
+
+      if (!prevSig || prevSig !== sig) {
+        // Skip initial self-created records or records saved locally in this tab
+        if (!prevSig && rec.teacherUid === uid) continue;
+        if (!claimAttendanceAlertKey(rec.id, rec.status)) continue;
+        changedRecords.push(rec);
+      }
+    }
+
+    if (changedRecords.length === 0) return;
+
+    const alertRecord =
+      changedRecords.find((r) => r.status === 'Alpha' || r.status === 'Sakit' || r.status === 'Izin') ||
+      changedRecords[0];
+    const hasAlert = changedRecords.some(
+      (r) => r.status === 'Alpha' || r.status === 'Sakit' || r.status === 'Izin'
+    );
+    const soundKind = hasAlert ? 'absensi_alert' : 'absensi';
+
+    const toastTitle =
+      changedRecords.length === 1
+        ? `Absensi ${alertRecord.status} · ${alertRecord.studentName}`
+        : `📋 ${changedRecords.length} Pembaruan Absensi Siswa`;
+    const toastMessage =
+      changedRecords.length === 1
+        ? `Kehadiran tanggal ${alertRecord.date} (${alertRecord.className}): ${alertRecord.status}.${
+            alertRecord.notes ? ` Keterangan: ${alertRecord.notes}` : ''
+          }`
+        : `${alertRecord.studentName} (${alertRecord.className}) tercatat ${alertRecord.status} dan ${
+            changedRecords.length - 1
+          } siswa lainnya.`;
+
+    const syntheticAttToast: NotificationRecord = {
+      id: `att_toast_${alertRecord.id}_${Date.now()}`,
+      recipientUid: uid,
+      isBroadcast: false,
+      type: 'absensi',
+      title: toastTitle,
+      message: toastMessage,
+      studentId: alertRecord.studentId,
+      studentName: alertRecord.studentName,
+      relatedId: alertRecord.id,
+      isRead: false,
+      readByUids: [],
+      senderUid: alertRecord.teacherUid,
+      senderName: alertRecord.teacherName || 'Guru Madrasah',
+      createdAt: alertRecord.updatedAt || alertRecord.createdAt,
+      updatedAt: alertRecord.updatedAt || alertRecord.createdAt,
+    };
+
+    showTimedToast(syntheticAttToast, 6000);
+
+    if (isExternalNotifEnabled()) {
+      void showExternalSystemNotification({
+        id: `att_rt_${alertRecord.id}_${alertRecord.status}`,
+        title: toastTitle,
+        message: toastMessage,
+        url: '/?tab=absensi',
+        soundKind,
+        requireInteraction: hasAlert,
+      });
+    } else if (isExternalSoundEnabled()) {
+      playNotificationChime(soundKind);
+    }
+  }, [attendance, firebaseUser]);
 
   // Real-time toast & external system notification when an announcement is posted or updated
   useEffect(() => {
     if (!firebaseUser) return;
+    if (!announceSnapshotReadyRef.current) return;
+
     if (!initialAnnounceLoadedRef.current) {
-      if (announcements.length > 0 || !loading) {
-        announcements.forEach((a) => {
-          const sig = `${a.title}_${a.updatedAt?.seconds || a.createdAt?.seconds || ''}_${a.isPublished}`;
-          knownAnnouncementSignaturesRef.current.set(a.id, sig);
-        });
-        initialAnnounceLoadedRef.current = true;
-      }
+      announcements.forEach((a) => {
+        const sig = `${a.title}_${a.updatedAt?.seconds || a.createdAt?.seconds || ''}_${a.isPublished}`;
+        knownAnnouncementSignaturesRef.current.set(a.id, sig);
+      });
+      initialAnnounceLoadedRef.current = true;
       return;
     }
 
@@ -875,7 +1184,7 @@ export function useSchoolData() {
         createdAt: changed.updatedAt || changed.createdAt,
         updatedAt: changed.updatedAt || changed.createdAt,
       };
-      setLatestToast(syntheticNotif);
+      showTimedToast(syntheticNotif, 6500);
       if (isExternalNotifEnabled()) {
         void showExternalSystemNotification({
           id: `ann-${changed.id}`,
@@ -887,12 +1196,8 @@ export function useSchoolData() {
       } else if (isExternalSoundEnabled()) {
         playNotificationChime('pengumuman');
       }
-      const timer = window.setTimeout(() => {
-        setLatestToast((prev) => (prev?.relatedId === changed.id ? null : prev));
-      }, 6500);
-      return () => window.clearTimeout(timer);
     }
-  }, [announcements, firebaseUser, loading]);
+  }, [announcements, firebaseUser]);
 
   const teacherClassIdsKey = useMemo(() => {
     if (!firebaseUser || !profile || profile.role !== 'guru') return '';
@@ -1127,6 +1432,9 @@ export function useSchoolData() {
     studentViolations,
     teachingJournals,
     classSchedules,
+    spmbRegistrants,
+    studentSavingsTransactions,
+    classCashTransactions,
     loading,
     latestToast,
     dismissToast: () => setLatestToast(null),
