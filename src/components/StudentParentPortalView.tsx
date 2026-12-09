@@ -11,9 +11,11 @@ import {
   CalendarDays,
   CalendarOff,
   CheckCircle2,
+  Crown,
   Download,
   GraduationCap,
   Megaphone,
+  MessageSquare,
   Printer,
   Shield,
   ShieldAlert,
@@ -52,11 +54,13 @@ import {
   AttendanceRecord,
   ClassScheduleRecord,
   GradeRecord,
+  PublicProfile,
   SchoolClass,
   StudentRecord,
   StudentViolationRecord,
 } from '../types/school';
 import { ClassScheduleView } from './ClassScheduleView';
+import { StudentChatGroupsView } from './StudentChatGroupsView';
 
 const ASSESSMENT_TYPE_LABELS: Record<AssessmentType, string> = {
   UH: 'Ulangan Harian (UH)',
@@ -83,6 +87,7 @@ export function StudentParentPortalView({
   studentViolations = [],
   classes = [],
   classSchedules = [],
+  publicProfiles = [],
   initialTab = 'overview',
 }: {
   mode: 'siswa' | 'orangtua';
@@ -93,9 +98,25 @@ export function StudentParentPortalView({
   studentViolations?: StudentViolationRecord[];
   classes?: SchoolClass[];
   classSchedules?: ClassScheduleRecord[];
-  initialTab?: 'overview' | 'schedule' | 'attendance_monitor' | 'grades' | 'violations' | 'permits';
+  publicProfiles?: PublicProfile[];
+  initialTab?:
+    | 'overview'
+    | 'schedule'
+    | 'attendance_monitor'
+    | 'grades'
+    | 'violations'
+    | 'permits'
+    | 'student_groups';
 }) {
-  const [activeTab, setActiveTab] = useState<'overview' | 'schedule' | 'attendance_monitor' | 'grades' | 'violations' | 'permits'>(initialTab);
+  const [activeTab, setActiveTab] = useState<
+    | 'overview'
+    | 'schedule'
+    | 'attendance_monitor'
+    | 'grades'
+    | 'violations'
+    | 'permits'
+    | 'student_groups'
+  >(initialTab);
   const { firebaseUser, profile } = useAuth();
   const [permits, setPermits] = useState<AttendancePermitRequestRecord[]>([]);
   const [permitDate, setPermitDate] = useState<string>(() => todayIsoDate());
@@ -214,6 +235,16 @@ export function StudentParentPortalView({
   }, [students, selectedStudentId]);
 
   const activeStudent = students.find((s) => s.id === selectedStudentId) || null;
+  const activeStudentClass = useMemo(
+    () => classes.find((c) => c.id === activeStudent?.classId) || null,
+    [classes, activeStudent?.classId]
+  );
+  const isClassLeaderUser = Boolean(
+    mode === 'siswa' &&
+      firebaseUser?.uid &&
+      activeStudentClass?.classLeaderUid &&
+      activeStudentClass.classLeaderUid === firebaseUser.uid
+  );
 
   const studentPermits = useMemo(
     () => permits.filter((p) => p.studentId === activeStudent?.id),
@@ -455,11 +486,19 @@ export function StudentParentPortalView({
               'Portal Siswa'
             )}
           </h1>
-          <p className="text-sm text-[#C6DDD4] mt-1">
-            Kelas {activeStudent?.className} · NISN{' '}
-            <span className="font-mono tabular-nums text-[#FAF8F2] font-semibold">
-              {activeStudent?.nisn}
+          <p className="text-sm text-[#C6DDD4] mt-1 flex flex-wrap items-center gap-2">
+            <span>
+              Kelas {activeStudent?.className} · NISN{' '}
+              <span className="font-mono tabular-nums text-[#FAF8F2] font-semibold">
+                {activeStudent?.nisn}
+              </span>
             </span>
+            {isClassLeaderUser && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-400/20 border border-amber-300/40 text-[#F3D88B] text-xs font-semibold">
+                <Crown className="w-3 h-3" />
+                Ketua Kelas {activeStudent?.className}
+              </span>
+            )}
           </p>
         </div>
 
@@ -564,7 +603,38 @@ export function StudentParentPortalView({
           <FileText className="w-3.5 h-3.5" />
           <span>Pengajuan Izin / Sakit ({studentPermits.length})</span>
         </button>
+
+        {mode === 'siswa' && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('student_groups')}
+            className={`click-scale px-4 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-2 ${
+              activeTab === 'student_groups'
+                ? 'bg-[#064E3B] text-white shadow-sm'
+                : 'bg-white text-[#5C6660] border border-[#DDD9CE] hover:bg-[#FAF8F2] hover:border-[#064E3B]/35'
+            }`}
+          >
+            <MessageSquare className="w-3.5 h-3.5" />
+            <span>Grup Chat Siswa</span>
+            {isClassLeaderUser && (
+              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-bold">
+                <Crown className="w-2.5 h-2.5" />
+                Ketua Kelas
+              </span>
+            )}
+          </button>
+        )}
       </div>
+
+      {activeTab === 'student_groups' && mode === 'siswa' && (
+        <StudentChatGroupsView
+          classes={classes}
+          students={students}
+          publicProfiles={publicProfiles}
+          lockedClassId={activeStudent?.classId}
+          isAdmin={profile?.role === 'admin'}
+        />
+      )}
 
       {activeTab === 'schedule' && (
         <ClassScheduleView

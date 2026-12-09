@@ -114,6 +114,7 @@ type NavTab =
   | 'reset_password'
   | 'change_own_password'
   | 'perizinan'
+  | 'grup_chat_siswa'
   | 'ruang_guru'
   | 'ruang_guru_chat';
 
@@ -223,10 +224,11 @@ export function DashboardWorkspace() {
     dismissToast,
   } = useSchoolData();
 
-  const [chatInitialSubtab, setChatInitialSubtab] = useState<'chat' | 'permits'>(() => {
+  const [chatInitialSubtab, setChatInitialSubtab] = useState<'chat' | 'permits' | 'student_groups'>(() => {
     if (typeof window !== 'undefined') {
       const subParam = new URLSearchParams(window.location.search).get('sub');
       if (subParam === 'permits') return 'permits';
+      if (subParam === 'student_groups') return 'student_groups';
     }
     return 'chat';
   });
@@ -238,6 +240,7 @@ export function DashboardWorkspace() {
       if (tabParam === 'absensi') return 'absensi_pantau';
       if (tabParam === 'pengumuman') return 'pengumuman';
       if (tabParam === 'perizinan') return 'perizinan';
+      if (tabParam === 'grup_chat_siswa') return 'grup_chat_siswa';
       if (tabParam === 'ruang_guru_chat') {
         return profile?.role === 'siswa' || profile?.role === 'orangtua'
           ? 'perizinan'
@@ -274,7 +277,7 @@ export function DashboardWorkspace() {
     const applyRouteFromSearch = (searchParams: URLSearchParams) => {
       const tab = searchParams.get('tab');
       const sub = searchParams.get('sub');
-      if (sub === 'permits' || sub === 'chat') {
+      if (sub === 'permits' || sub === 'chat' || sub === 'student_groups') {
         setChatInitialSubtab(sub);
       }
       if (tab === 'notifikasi') {
@@ -287,6 +290,16 @@ export function DashboardWorkspace() {
       }
       if (tab === 'pengumuman') {
         setActiveTab('pengumuman');
+        return true;
+      }
+      if (tab === 'grup_chat_siswa') {
+        if (effectiveRole === 'siswa') {
+          setActiveTab('grup_chat_siswa');
+        } else if (!isParentOrStudentRole) {
+          setChatInitialSubtab('student_groups');
+          setActiveTab('ruang_guru_chat');
+          setRuangGuruMenuOpen(true);
+        }
         return true;
       }
       if (tab === 'perizinan') {
@@ -684,6 +697,17 @@ export function DashboardWorkspace() {
           icon: FileText,
           iconIdleClass: 'bg-cyan-500/20 text-cyan-300',
         },
+        ...(effectiveRole === 'siswa'
+          ? [
+              {
+                id: 'grup_chat_siswa' as NavTab,
+                label: 'Grup Chat Siswa',
+                section: 'utama' as NavSectionId,
+                icon: MessageSquare,
+                iconIdleClass: 'bg-emerald-500/20 text-emerald-300',
+              },
+            ]
+          : []),
         {
           id: 'buku_nilai',
           label: effectiveRole === 'orangtua' ? 'Nilai Akademik Anak' : 'Nilai Akademik Saya',
@@ -1648,6 +1672,7 @@ export function DashboardWorkspace() {
                 activeTab === 'jadwal_pelajaran' ||
                 activeTab === 'absensi_pantau' ||
                 activeTab === 'perizinan' ||
+                activeTab === 'grup_chat_siswa' ||
                 activeTab === 'buku_nilai' ||
                 activeTab === 'kedisiplinan') &&
                 (effectiveRole === 'siswa' || effectiveRole === 'orangtua') && (
@@ -1660,6 +1685,7 @@ export function DashboardWorkspace() {
                     studentViolations={studentViolations}
                     classes={classes}
                     classSchedules={classSchedules}
+                    publicProfiles={publicProfiles}
                     initialTab={
                       activeTab === 'jadwal_pelajaran'
                         ? 'schedule'
@@ -1667,6 +1693,8 @@ export function DashboardWorkspace() {
                         ? 'attendance_monitor'
                         : activeTab === 'perizinan'
                         ? 'permits'
+                        : activeTab === 'grup_chat_siswa' && effectiveRole === 'siswa'
+                        ? 'student_groups'
                         : activeTab === 'buku_nilai'
                         ? 'grades'
                         : activeTab === 'kedisiplinan'
@@ -1855,6 +1883,7 @@ export function DashboardWorkspace() {
                 <ClassChatAndPermitView
                   classes={scopedClasses}
                   students={scopedStudents}
+                  publicProfiles={publicProfiles}
                   canTeach={canTeach}
                   isAdmin={isAdminView}
                   isParentOrStudent={false}

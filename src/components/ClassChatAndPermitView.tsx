@@ -8,6 +8,7 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  Crown,
   FileText,
   MessageSquare,
   Send,
@@ -22,7 +23,8 @@ import { useAuth } from '../contexts/AuthContext';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { todayIsoDate } from '../lib/validation';
 import { AttendancePermitRequestRecord, ClassChatMessageRecord } from '../types/chatAndPermit';
-import { SchoolClass, StudentRecord } from '../types/school';
+import { PublicProfile, SchoolClass, StudentRecord } from '../types/school';
+import { StudentChatGroupsView } from './StudentChatGroupsView';
 import {
   getBrowserNotificationPermission,
   isExternalNotifEnabled,
@@ -45,6 +47,7 @@ import {
 export function ClassChatAndPermitView({
   classes,
   students,
+  publicProfiles = [],
   canTeach,
   isAdmin,
   isParentOrStudent,
@@ -52,13 +55,14 @@ export function ClassChatAndPermitView({
 }: {
   classes: SchoolClass[];
   students: StudentRecord[];
+  publicProfiles?: PublicProfile[];
   canTeach: boolean;
   isAdmin: boolean;
   isParentOrStudent: boolean;
-  initialSubtab?: 'chat' | 'permits';
+  initialSubtab?: 'chat' | 'permits' | 'student_groups';
 }) {
   const { firebaseUser, profile } = useAuth();
-  const [activeTab, setActiveTab] = useState<'chat' | 'permits'>(initialSubtab);
+  const [activeTab, setActiveTab] = useState<'chat' | 'permits' | 'student_groups'>(initialSubtab);
 
   useEffect(() => {
     setActiveTab(initialSubtab);
@@ -448,6 +452,21 @@ export function ClassChatAndPermitView({
             <FileText className="w-3.5 h-3.5" />
             <span>Pengajuan Izin / Sakit ({visiblePermits.length})</span>
           </button>
+
+          {(isAdmin || canTeach) && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('student_groups')}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                activeTab === 'student_groups'
+                  ? 'bg-[#064E3B] text-[#FAF8F2]'
+                  : 'bg-[#FCFBF8] text-[#4A5550] border border-[#DDD9CE] hover:bg-[#F5F3EC]'
+              }`}
+            >
+              <Crown className="w-3.5 h-3.5 text-[#D4A74A]" />
+              <span>Grup Siswa &amp; Ketua Kelas</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -476,6 +495,17 @@ export function ClassChatAndPermitView({
             <X className="w-4 h-4" />
           </button>
         </div>
+      )}
+
+      {activeTab === 'student_groups' && (isAdmin || canTeach) && (
+        <StudentChatGroupsView
+          classes={classes}
+          students={students}
+          publicProfiles={publicProfiles}
+          isAdmin={isAdmin}
+          canTeach={canTeach}
+          canManageClassLeader={isAdmin || canTeach}
+        />
       )}
 
       {activeTab === 'chat' && (

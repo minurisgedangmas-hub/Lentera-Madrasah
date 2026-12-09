@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  ArrowRight,
   Award,
   BookOpen,
   Building2,
@@ -24,6 +25,7 @@ import {
   ShieldCheck,
   Trophy,
   UserCheck,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react';
@@ -136,7 +138,8 @@ export function LandingPage() {
         item.birthPlace.toLowerCase().includes(q) ||
         item.fatherName.toLowerCase().includes(q) ||
         item.motherName.toLowerCase().includes(q) ||
-        item.address.toLowerCase().includes(q)
+        item.address.toLowerCase().includes(q) ||
+        (item.previousSchool || '').toLowerCase().includes(q)
     );
   }, [publicSpmbRegistrants, spmbSearch]);
 
@@ -330,11 +333,13 @@ export function LandingPage() {
               type="button"
               data-active={activeModal === 'spmb'}
               onClick={() => handleSelectMenu('spmb')}
-              className={`nav-link-motion flex items-center gap-1.5 cursor-pointer ${
-                activeModal === 'spmb' ? 'text-emerald-800' : 'hover:text-emerald-800'
+              className={`spmb-nav-spotlight inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs sm:text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                activeModal === 'spmb'
+                  ? 'bg-[#04392B] border-[#F3D88B] text-[#F3D88B] shadow-sm'
+                  : 'bg-[#062C21] border-[#D4A74A]/70 text-[#F3D88B] hover:bg-[#064E3B] shadow-xs'
               }`}
             >
-              <Users className="w-4 h-4" />
+              <UserPlus className="w-4 h-4 shrink-0" />
               <span>SPMB</span>
             </button>
             <button
@@ -426,19 +431,22 @@ export function LandingPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleSelectMenu('spmb')}
-                  className="flex items-center gap-2 px-3 py-2.5 rounded-lg bg-white border border-[#E5E1D6] hover:border-emerald-700 text-left cursor-pointer click-scale"
-                >
-                  <Users className="w-4 h-4 text-[#064E3B]" />
-                  <span>SPMB</span>
-                </button>
-                <button
-                  type="button"
                   onClick={() => handleSelectMenu('kontak')}
-                  className="col-span-2 flex items-center gap-2 px-3 py-2.5 rounded-lg bg-white border border-[#E5E1D6] hover:border-emerald-700 text-left cursor-pointer click-scale"
+                  className="flex items-center gap-2 px-3 py-2.5 rounded-lg bg-white border border-[#E5E1D6] hover:border-emerald-700 text-left cursor-pointer click-scale"
                 >
                   <MapPin className="w-4 h-4 text-[#064E3B]" />
                   <span>Kontak Madrasah</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSelectMenu('spmb')}
+                  className="spmb-nav-spotlight col-span-2 flex items-center justify-between gap-2 px-3.5 py-3 rounded-xl bg-gradient-to-r from-[#062C21] to-[#064E3B] border border-[#D4A74A]/70 text-[#FAF8F2] text-left cursor-pointer shadow-sm"
+                >
+                  <span className="flex items-center gap-2 font-bold text-[#F3D88B]">
+                    <UserPlus className="w-4 h-4 shrink-0" />
+                    <span>SPMB · Pendaftaran Murid Baru</span>
+                  </span>
+                  <ArrowRight className="w-4 h-4 text-[#F3D88B] shrink-0" />
                 </button>
               </div>
             </motion.div>
@@ -486,7 +494,7 @@ export function LandingPage() {
                   className="border border-[#D4A74A]/35 hover:border-[#D4A74A]/65 bg-[#04231A]/75 px-5 sm:px-6 py-4 rounded-2xl shadow-md hover-zoom-card"
                 >
                   <p
-                    className="font-slogan text-2xl sm:text-4xl lg:text-[2.75rem] font-bold tracking-normal leading-snug py-0.5"
+                    className="font-display text-2xl sm:text-4xl lg:text-[2.75rem] font-bold tracking-tight leading-snug py-0.5"
                     style={{ textWrap: 'balance' }}
                   >
                     <InteractiveKineticText
@@ -506,18 +514,68 @@ export function LandingPage() {
                   {heroDescription}
                 </motion.p>
 
-                <div className="flex flex-wrap items-center gap-3 pt-2">
-                  <motion.button
-                    type="button"
-                    whileHover={{ scale: 1.1, y: -2 }}
-                    whileTap={{ scale: 0.92 }}
-                    transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                    onClick={() => handleSelectMenu('pengumuman')}
-                    className="group inline-flex items-center gap-2 px-5 py-3 rounded-xl border border-[#2C6B57] bg-[#0B3A2C] text-[#FAF8F2] text-sm font-semibold hover:bg-[#104A39] hover:border-[#D4A74A]/50 transition-colors whitespace-nowrap cursor-pointer shadow-sm"
-                  >
-                    <Megaphone className="w-4 h-4 text-[#F3D88B] transition-transform duration-200 group-hover:-rotate-12 group-hover:scale-125" />
-                    <span>Lihat Pengumuman</span>
-                  </motion.button>
+                {/* Primary Focal Highlight: Animated, Pulsing & Zooming SPMB Spotlight */}
+                <div className="pt-2 space-y-3.5">
+                  <div className="relative inline-block w-full sm:w-auto max-w-full">
+                    <span
+                      aria-hidden="true"
+                      className="spmb-pulse-ring pointer-events-none absolute -inset-1 rounded-2xl border-2 border-[#F3D88B]/75"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="spmb-pulse-ring-delayed pointer-events-none absolute -inset-1 rounded-2xl border-2 border-[#D4A74A]/65"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleSelectMenu('spmb')}
+                      className="spmb-spotlight-card group relative overflow-hidden w-full sm:w-auto min-w-[290px] inline-flex items-center justify-between gap-4 px-5 py-3.5 rounded-2xl bg-gradient-to-r from-[#F3D88B] via-[#FCE6A6] to-[#DFAC46] text-[#062C21] border border-[#FFF5D6]/80 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FFF5D6] focus-visible:ring-offset-2 focus-visible:ring-offset-[#062C21]"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="spmb-gold-sweep pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/60 to-transparent"
+                      />
+                      <span className="relative z-10 flex items-center gap-3.5 min-w-0">
+                        <span className="w-11 h-11 rounded-xl bg-[#062C21] text-[#F3D88B] flex items-center justify-center shrink-0 shadow-sm transition-transform duration-200 group-hover:scale-110">
+                          <UserPlus className="w-5 h-5" />
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block text-[11px] font-bold tracking-wide text-[#064E3B] whitespace-nowrap truncate">
+                            SPMB 2026/2027 · Penerimaan Murid Baru
+                          </span>
+                          <span className="block font-display text-base sm:text-lg font-extrabold text-[#062C21] leading-snug whitespace-nowrap truncate">
+                            Menu Utama SPMB Madrasah
+                          </span>
+                          <span className="block text-xs font-semibold text-[#0B3A2C]/90 tabular-nums whitespace-nowrap truncate">
+                            {publicSpmbRegistrants.length > 0
+                              ? `${publicSpmbRegistrants.length} Calon Siswa Terdaftar · Buka Laporan & Info`
+                              : 'Lihat Info Pendaftaran & Laporan Pendaftar'}
+                          </span>
+                        </span>
+                      </span>
+                      <motion.span
+                        aria-hidden="true"
+                        animate={{ x: [0, 5, 0] }}
+                        transition={{ duration: 1.5, repeat: Infinity, ease: 'easeInOut' }}
+                        className="relative z-10 w-9 h-9 rounded-xl bg-[#062C21]/10 text-[#062C21] flex items-center justify-center shrink-0 group-hover:bg-[#062C21] group-hover:text-[#F3D88B] transition-colors"
+                      >
+                        <ArrowRight className="w-4 h-4" />
+                      </motion.span>
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3">
+                    <motion.button
+                      type="button"
+                      whileHover={{ scale: 1.05, y: -1 }}
+                      whileTap={{ scale: 0.94 }}
+                      transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                      onClick={() => handleSelectMenu('pengumuman')}
+                      className="group inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-[#2C6B57] bg-[#0B3A2C]/85 text-[#FAF8F2] text-xs sm:text-sm font-semibold hover:bg-[#104A39] hover:border-[#D4A74A]/50 transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      <Megaphone className="w-4 h-4 text-[#F3D88B] transition-transform duration-200 group-hover:-rotate-12 group-hover:scale-110" />
+                      <span>Lihat Pengumuman</span>
+                    </motion.button>
+                  </div>
                 </div>
 
                 {authError && (
@@ -1281,7 +1339,7 @@ export function LandingPage() {
                       type="text"
                       value={spmbSearch}
                       onChange={(e) => setSpmbSearch(e.target.value)}
-                      placeholder="Cari nama siswa / orang tua..."
+                      placeholder="Cari nama siswa / asal TK / orang tua..."
                       className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-[#D4CFC2] bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#064E3B]/20"
                     />
                   </div>
@@ -1315,6 +1373,7 @@ export function LandingPage() {
                           <th className="py-2.5 px-3 font-bold whitespace-nowrap">Nama Ayah</th>
                           <th className="py-2.5 px-3 font-bold whitespace-nowrap">Nama Ibu</th>
                           <th className="py-2.5 px-3 font-bold min-w-[160px]">Alamat</th>
+                          <th className="py-2.5 px-3 font-bold whitespace-nowrap">Asal TK/RA/PAUD</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#EAE6DB]">
@@ -1346,6 +1405,9 @@ export function LandingPage() {
                             </td>
                             <td className="py-2.5 px-3 text-slate-600">
                               {item.address || '-'}
+                            </td>
+                            <td className="py-2.5 px-3 text-slate-700 whitespace-nowrap">
+                              {item.previousSchool || '-'}
                             </td>
                           </tr>
                         ))}

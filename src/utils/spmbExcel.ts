@@ -12,6 +12,7 @@ export const SPMB_EXCEL_HEADERS = [
   'Nama Ayah',
   'Nama Ibu',
   'Alamat',
+  'Asal TK/RA/PAUD',
 ] as const;
 
 function sanitizeExcelCell(val: string): string {
@@ -46,6 +47,7 @@ export function exportSpmbToExcel(input: {
       sanitizeExcelCell(item.fatherName || '-'),
       sanitizeExcelCell(item.motherName || '-'),
       sanitizeExcelCell(item.address || '-'),
+      sanitizeExcelCell(item.previousSchool || '-'),
     ]),
   ];
 
@@ -60,6 +62,7 @@ export function exportSpmbToExcel(input: {
     { wch: 24 },
     { wch: 24 },
     { wch: 36 },
+    { wch: 26 },
   ];
 
   // Ensure NIK and NISN cells stay text so Excel never turns 16 digits into scientific notation
@@ -96,6 +99,7 @@ export function downloadSpmbExcelTemplate(): void {
       'Budi Santoso',
       'Siti Aminah',
       'Dusun Krajan RT 02 RW 01, Gedangmas',
+      'TK Muslimat NU 01',
     ],
     [
       2,
@@ -107,6 +111,7 @@ export function downloadSpmbExcelTemplate(): void {
       'Hendra Wijaya',
       'Dewi Lestari',
       'Jl. KH. Hasyim Asyari No. 15, Gedangmas',
+      'RA Perwanida Gedangmas',
     ],
   ];
 
@@ -121,6 +126,7 @@ export function downloadSpmbExcelTemplate(): void {
     { wch: 24 },
     { wch: 24 },
     { wch: 36 },
+    { wch: 26 },
   ];
   for (const addr of ['E2', 'F2', 'E3', 'F3']) {
     if (ws[addr]) ws[addr].t = 's';
@@ -139,6 +145,7 @@ export interface ParsedSpmbInput {
   fatherName: string;
   motherName: string;
   address: string;
+  previousSchool: string;
 }
 
 export interface ParsedSpmbRow {
@@ -163,7 +170,8 @@ type SpmbFieldKey =
   | 'nisn'
   | 'fatherName'
   | 'motherName'
-  | 'address';
+  | 'address'
+  | 'previousSchool';
 
 function mapSpmbHeader(header: string): SpmbFieldKey | null {
   if (!header) return null;
@@ -178,6 +186,17 @@ function mapSpmbHeader(header: string): SpmbFieldKey | null {
   if (header.includes('ayah') || header === 'bapak' || header === 'namaayah') return 'fatherName';
   if (header.includes('ibu') || header === 'namaibu') return 'motherName';
   if (['alamat', 'alamatlengkap', 'alamt', 'domisili'].includes(header)) return 'address';
+  if (
+    header.includes('tk') ||
+    header.includes('paud') ||
+    header.includes('asalsekolah') ||
+    header.includes('sekolahasal') ||
+    header === 'asalra' ||
+    header === 'asaltkra' ||
+    header === 'ra'
+  ) {
+    return 'previousSchool';
+  }
   return null;
 }
 
@@ -304,6 +323,7 @@ export async function parseSpmbExcelFile(file: File): Promise<{
     const fatherName = clampString(String(getVal('fatherName') ?? ''), LIMITS.PARENT_NAME_MAX);
     const motherName = clampString(String(getVal('motherName') ?? ''), LIMITS.PARENT_NAME_MAX);
     const address = clampString(String(getVal('address') ?? ''), LIMITS.ADDRESS_MAX);
+    const previousSchool = clampString(String(getVal('previousSchool') ?? ''), LIMITS.SCHOOL_NAME_MAX);
 
     const errors: string[] = [];
     if (fullName.length < 2) {
@@ -312,7 +332,18 @@ export async function parseSpmbExcelFile(file: File): Promise<{
 
     rows.push({
       rowNumber: r + 1,
-      data: { orderNo, fullName, birthPlace, birthDate, nik, nisn, fatherName, motherName, address },
+      data: {
+        orderNo,
+        fullName,
+        birthPlace,
+        birthDate,
+        nik,
+        nisn,
+        fatherName,
+        motherName,
+        address,
+        previousSchool,
+      },
       errors,
       isValid: errors.length === 0,
     });

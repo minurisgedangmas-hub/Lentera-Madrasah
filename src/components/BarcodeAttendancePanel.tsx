@@ -663,13 +663,14 @@ export function BarcodeAttendancePanel({
       if (explicitId) {
         candidateSources.push(explicitId);
       }
-      // Lock strictly to rear camera with lightweight resolution for instant startup & zero decoding lag
+      // Use robust ideal constraints with fallback to rear/any camera
       candidateSources.push({
-        facingMode: { exact: 'environment' },
-        width: { ideal: 720 },
-        height: { ideal: 480 },
+        facingMode: { ideal: 'environment' },
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
       });
-      candidateSources.push({ facingMode: { exact: 'environment' } });
+      candidateSources.push({ facingMode: 'environment' });
+      candidateSources.push(true as unknown as MediaTrackConstraints);
 
       let started = false;
       let lastStartError: unknown = null;
@@ -685,14 +686,13 @@ export function BarcodeAttendancePanel({
         } catch (err) {
           lastStartError = err;
           const msg = err instanceof Error ? err.message : String(err || '');
-          // Don't keep retrying constraints if OS/browser explicitly denied permission
           if (/NotAllowedError|Permission denied|Permission dismissed/i.test(msg)) {
             break;
           }
         }
       }
 
-      // Rear-only enumerated fallback (never falls back to front/selfie camera)
+      // Enumerated fallback if constraints fail
       if (!started) {
         try {
           const fetched = await Html5Qrcode.getCameras();
@@ -703,7 +703,7 @@ export function BarcodeAttendancePanel({
             }))
             .filter((d) => !isFrontCameraLabel(d.label));
           const rearOnly = nonFront.filter((d) => isRearCameraLabel(d.label));
-          const rearList = rearOnly.length > 0 ? rearOnly : nonFront;
+          const rearList = rearOnly.length > 0 ? rearOnly : (fetched.length > 0 ? fetched : nonFront);
           setCameras(rearList);
 
           const targetId = rearList[0]?.id;
@@ -715,7 +715,7 @@ export function BarcodeAttendancePanel({
             started = true;
             setSelectedCameraId(targetId);
           } else if (rearList.length === 0) {
-            lastStartError = new Error('NO_REAR_CAMERA');
+            lastStartError = new Error('NO_CAMERA');
           }
         } catch {
           // Preserve original error
@@ -723,7 +723,7 @@ export function BarcodeAttendancePanel({
       }
 
       if (!started) {
-        throw lastStartError || new Error('Gagal menginisialisasi kamera belakang.');
+        throw lastStartError || new Error('Gagal menginisialisasi kamera perangkat.');
       }
 
       setCameraActive(true);

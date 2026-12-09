@@ -82,6 +82,7 @@ export function SpmbReportView({
   const [fatherName, setFatherName] = useState('');
   const [motherName, setMotherName] = useState('');
   const [address, setAddress] = useState('');
+  const [previousSchool, setPreviousSchool] = useState('');
   const [academicYear, setAcademicYear] = useState('2026/2027');
   const [registrationDate, setRegistrationDate] = useState(todayIsoDate());
   const [status, setStatus] = useState<SpmbRegistrationStatus>('Terdaftar');
@@ -109,7 +110,8 @@ export function SpmbReportView({
         item.nisn.toLowerCase().includes(q) ||
         item.fatherName.toLowerCase().includes(q) ||
         item.motherName.toLowerCase().includes(q) ||
-        item.address.toLowerCase().includes(q)
+        item.address.toLowerCase().includes(q) ||
+        (item.previousSchool || '').toLowerCase().includes(q)
       );
     });
   }, [registrants, searchQuery, statusFilter]);
@@ -135,6 +137,7 @@ export function SpmbReportView({
     setFatherName('');
     setMotherName('');
     setAddress('');
+    setPreviousSchool('');
     setAcademicYear('2026/2027');
     setRegistrationDate(todayIsoDate());
     setStatus('Terdaftar');
@@ -155,6 +158,7 @@ export function SpmbReportView({
     setFatherName(item.fatherName || '');
     setMotherName(item.motherName || '');
     setAddress(item.address || '');
+    setPreviousSchool(item.previousSchool || '');
     setAcademicYear(item.academicYear || '2026/2027');
     setRegistrationDate(item.registrationDate || todayIsoDate());
     setStatus(item.status || 'Terdaftar');
@@ -181,6 +185,7 @@ export function SpmbReportView({
         fatherName,
         motherName,
         address,
+        previousSchool,
         academicYear,
         registrationDate,
         status,
@@ -417,7 +422,7 @@ export function SpmbReportView({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari nama, NIK, NISN, tempat lahir, nama ayah/ibu, alamat..."
+              placeholder="Cari nama, NIK, NISN, asal TK/RA/PAUD, orang tua, alamat..."
               className="w-full pl-9 pr-3 py-2 rounded-lg border border-[#D4CFC2] bg-white text-xs text-[#111C18]"
             />
           </div>
@@ -493,6 +498,7 @@ export function SpmbReportView({
                   <th className="py-3 px-3 font-bold whitespace-nowrap">Nama Ayah</th>
                   <th className="py-3 px-3 font-bold whitespace-nowrap">Nama Ibu</th>
                   <th className="py-3 px-3 font-bold min-w-[180px]">Alamat</th>
+                  <th className="py-3 px-3 font-bold whitespace-nowrap">Asal TK/RA/PAUD</th>
                   <th className="py-3 px-3 font-bold whitespace-nowrap no-print">Status</th>
                   <th className="py-3 px-3 font-bold whitespace-nowrap text-right no-print">Aksi</th>
                 </tr>
@@ -541,6 +547,9 @@ export function SpmbReportView({
                         {item.motherName || '-'}
                       </td>
                       <td className="py-2.5 px-3 text-[#4A5550]">{item.address || '-'}</td>
+                      <td className="py-2.5 px-3 text-[#2E3A34] whitespace-nowrap">
+                        {item.previousSchool || '-'}
+                      </td>
                       <td className="py-2.5 px-3 whitespace-nowrap no-print">
                         <span
                           className={`inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold border ${getStatusBadgeClass(
@@ -751,6 +760,20 @@ export function SpmbReportView({
                 />
               </div>
 
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Asal TK / RA / PAUD
+                </label>
+                <input
+                  type="text"
+                  maxLength={LIMITS.SCHOOL_NAME_MAX}
+                  value={previousSchool}
+                  onChange={(e) => setPreviousSchool(e.target.value)}
+                  placeholder="Contoh: TK Muslimat NU 01 / RA Perwanida / PAUD Melati"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm text-slate-900"
+                />
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -876,6 +899,7 @@ export function SpmbReportView({
                     <th className="py-2 px-2.5">Tanggal Lahir</th>
                     <th className="py-2 px-2.5">NIK</th>
                     <th className="py-2 px-2.5">NISN</th>
+                    <th className="py-2 px-2.5">Asal TK/RA/PAUD</th>
                     <th className="py-2 px-2.5">Status</th>
                   </tr>
                 </thead>
@@ -890,6 +914,7 @@ export function SpmbReportView({
                       </td>
                       <td className="py-2 px-2.5 font-mono">{row.data.nik || '-'}</td>
                       <td className="py-2 px-2.5 font-mono">{row.data.nisn || '-'}</td>
+                      <td className="py-2 px-2.5">{row.data.previousSchool || '-'}</td>
                       <td className="py-2 px-2.5">
                         {row.isValid ? (
                           <span className="text-emerald-700 font-semibold">Valid</span>

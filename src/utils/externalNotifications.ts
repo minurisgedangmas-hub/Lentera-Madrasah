@@ -243,13 +243,32 @@ function getFallbackWavBlobUrl(cacheKey: string, notes: ChimeToneSpec[]): string
   return url;
 }
 
+const activeAudioElements = new Set<HTMLAudioElement>();
+
 function playWavFallback(cacheKey: string, notes: ChimeToneSpec[]): void {
   try {
     const url = getFallbackWavBlobUrl(cacheKey, notes);
     if (!url) return;
     const audio = new Audio(url);
     audio.volume = 0.85;
-    void audio.play().catch(() => {});
+    activeAudioElements.add(audio);
+    audio.onended = () => {
+      activeAudioElements.delete(audio);
+    };
+    audio.onerror = () => {
+      activeAudioElements.delete(audio);
+    };
+    window.setTimeout(() => {
+      const p = audio.play();
+      if (p !== undefined) {
+        p.catch((err) => {
+          activeAudioElements.delete(audio);
+          if (err instanceof Error && err.name !== 'AbortError') {
+            // Ignore AbortError
+          }
+        });
+      }
+    }, 10);
   } catch {
     // Ignore if browser strictly blocks audio before first gesture
   }

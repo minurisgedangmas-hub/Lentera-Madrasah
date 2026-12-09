@@ -30,3 +30,40 @@ export interface ClassChatMessageRecord {
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }
+
+export type StudentGroupCategory =
+  | 'Belajar Bersama'
+  | 'Tugas Kelompok'
+  | 'Diskusi Kelas'
+  | 'Ekstrakurikuler'
+  | 'Lainnya';
+
+export interface StudentChatGroupRecord {
+  id: string;
+  classId: string;
+  className: string;
+  groupName: string;
+  description: string;
+  category: StudentGroupCategory;
+  creatorUid: string;
+  creatorName: string;
+  leaderUids: string[];
+  memberUids: string[];
+  isOpenToClass: boolean;
+  isLocked: boolean;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface StudentGroupMessageRecord {
+  id: string;
+  groupId: string;
+  classId: string;
+  senderUid: string;
+  senderName: string;
+  senderRole: 'admin' | 'guru' | 'siswa' | 'ketua_kelas';
+  message: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+

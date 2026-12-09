@@ -3,6 +3,7 @@ import {
   AlertCircle,
   BookOpen,
   CheckCircle2,
+  Crown,
   Plus,
   Search,
   Trash2,
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { LIMITS } from '../lib/validation';
+import { assignClassLeader } from '../services/chatAndPermitService';
 import {
   assignHomeroomTeacher,
   clearHomeroomTeacher,
@@ -69,6 +71,8 @@ export function HomeroomTeacherSettingsView({
   const [selectedMap, setSelectedMap] = useState<Record<string, string>>({});
   const [savingClassId, setSavingClassId] = useState<string | null>(null);
   const [clearingClassId, setClearingClassId] = useState<string | null>(null);
+  const [leaderSelectedMap, setLeaderSelectedMap] = useState<Record<string, string>>({});
+  const [savingLeaderClassId, setSavingLeaderClassId] = useState<string | null>(null);
   const [confirmDeleteClassId, setConfirmDeleteClassId] = useState<string | null>(null);
   const [deletingClassId, setDeletingClassId] = useState<string | null>(null);
 
@@ -122,10 +126,12 @@ export function HomeroomTeacherSettingsView({
     });
   }, [classes]);
 
-  // Pre-populate draft selection based on current homeroomTeacherUid / homeroomTeacherName
+  // Pre-populate draft selection based on current homeroomTeacherUid / classLeaderStudentId
   useEffect(() => {
     const next: Record<string, string> = {};
+    const nextLeaders: Record<string, string> = {};
     for (const cls of classes) {
+      nextLeaders[cls.id] = cls.classLeaderStudentId || '';
       const byUid = candidates.find((c) => c.uid === cls.homeroomTeacherUid);
       if (byUid) {
         next[cls.id] = byUid.key;
@@ -141,6 +147,7 @@ export function HomeroomTeacherSettingsView({
       }
     }
     setSelectedMap(next);
+    setLeaderSelectedMap(nextLeaders);
   }, [classes, candidates]);
 
   const filteredClasses = useMemo(() => {
@@ -297,6 +304,38 @@ export function HomeroomTeacherSettingsView({
       });
     } finally {
       setClearingClassId(null);
+    }
+  };
+
+  const handleSaveClassLeader = async (cls: SchoolClass) => {
+    const draftStudentId = leaderSelectedMap[cls.id] || '';
+    const classStudents = students.filter(
+      (s) => s.classId === cls.id && (!s.status || s.status === 'Aktif')
+    );
+    const chosenStudent = draftStudentId
+      ? classStudents.find((s) => s.id === draftStudentId) || null
+      : null;
+
+    setSavingLeaderClassId(cls.id);
+    setFeedback(null);
+    try {
+      await assignClassLeader({
+        classId: cls.id,
+        student: chosenStudent,
+      });
+      setFeedback({
+        type: 'success',
+        text: chosenStudent
+          ? `${chosenStudent.fullName} resmi ditetapkan sebagai Ketua Kelas ${cls.name}.`
+          : `Ketua Kelas ${cls.name} berhasil dikosongkan.`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : `Gagal memperbarui Ketua Kelas ${cls.name}.`,
+      });
+    } finally {
+      setSavingLeaderClassId(null);
     }
   };
 
@@ -658,6 +697,7 @@ export function HomeroomTeacherSettingsView({
                   <th className="px-4 py-3 whitespace-nowrap">Siswa</th>
                   <th className="px-4 py-3 whitespace-nowrap">Wali Kelas Saat Ini</th>
                   <th className="px-4 py-3 whitespace-nowrap">Pilih Wali Kelas Baru</th>
+                  <th className="px-4 py-3 whitespace-nowrap">Ketua Kelas (Grup Siswa)</th>
                   <th className="px-4 py-3 whitespace-nowrap text-right">Aksi</th>
                 </tr>
               </thead>
@@ -756,6 +796,61 @@ export function HomeroomTeacherSettingsView({
                             </optgroup>
                           )}
                         </select>
+                      </td>
+                      <td className="px-4 py-3.5 min-w-[230px]">
+                        {(() => {
+                          const classActiveStudents = students
+                            .filter((s) => s.classId === cls.id && (!s.status || s.status === 'Aktif'))
+                            .sort((a, b) => a.fullName.localeCompare(b.fullName, 'id-ID'));
+                          const draftLeaderId = leaderSelectedMap[cls.id] ?? (cls.classLeaderStudentId || '');
+                          const leaderChanged = draftLeaderId !== (cls.classLeaderStudentId || '');
+                          return (
+                            <div className="space-y-1.5">
+                              {cls.classLeaderName ? (
+                                <p className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-900 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded">
+                                  <Crown className="w-3 h-3 text-amber-700" />
+                                  <span>{cls.classLeaderName}</span>
+                                </p>
+                              ) : (
+                                <p className="text-[11px] text-slate-400">Belum ditetapkan</p>
+                              )}
+                              <div className="flex items-center gap-1.5">
+                                <select
+                                  value={draftLeaderId}
+                                  onChange={(e) =>
+                                    setLeaderSelectedMap((prev) => ({
+                                      ...prev,
+                                      [cls.id]: e.target.value,
+                                    }))
+                                  }
+                                  disabled={classActiveStudents.length === 0}
+                                  className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-[#D4CFC2] bg-white text-xs text-slate-900"
+                                >
+                                  <option value="">
+                                    {classActiveStudents.length === 0
+                                      ? 'Belum ada siswa'
+                                      : '-- Kosongkan / Pilih --'}
+                                  </option>
+                                  {classActiveStudents.map((stu) => (
+                                    <option key={stu.id} value={stu.id}>
+                                      {stu.fullName} {stu.studentUid ? '✓' : '(Belum NISN)'}
+                                    </option>
+                                  ))}
+                                </select>
+                                {leaderChanged && (
+                                  <button
+                                    type="button"
+                                    disabled={savingLeaderClassId === cls.id}
+                                    onClick={() => void handleSaveClassLeader(cls)}
+                                    className="px-2.5 py-1.5 rounded-lg bg-[#064E3B] text-[#FAF8F2] text-[11px] font-semibold hover:bg-[#04392B] cursor-pointer disabled:opacity-50 shrink-0"
+                                  >
+                                    {savingLeaderClassId === cls.id ? '...' : 'Set'}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })()}
                       </td>
                       <td className="px-4 py-3.5 whitespace-nowrap text-right">
                         {confirmDeleteClassId === cls.id ? (

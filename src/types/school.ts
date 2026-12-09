@@ -47,6 +47,9 @@ export interface SchoolClass {
   gradeLevel: GradeLevel;
   homeroomTeacherUid: string;
   homeroomTeacherName: string;
+  classLeaderUid?: string;
+  classLeaderStudentId?: string;
+  classLeaderName?: string;
   academicYear: string;
   isActive: boolean;
   subjects: string[];
@@ -649,6 +652,7 @@ export interface SpmbRegistrantRecord {
   fatherName: string;
   motherName: string;
   address: string;
+  previousSchool?: string;
   academicYear: string;
   registrationDate: string;
   status: SpmbRegistrationStatus;
@@ -671,6 +675,7 @@ export interface PublicSpmbRegistrantRecord {
   fatherName: string;
   motherName: string;
   address: string;
+  previousSchool?: string;
   academicYear: string;
   registrationDate: string;
   status: SpmbRegistrationStatus;

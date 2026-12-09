@@ -1,20 +1,21 @@
 import {
-  addDoc,
   collection,
   deleteDoc,
   doc,
   getDoc,
   getDocs,
-  query,
   serverTimestamp,
   setDoc,
   updateDoc,
-  where,
   writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { clampString, LIMITS, todayIsoDate } from '../lib/validation';
-import { AttendancePermitRequestRecord, ClassChatMessageRecord } from '../types/chatAndPermit';
+import { clampString, LIMITS, makeDocId, todayIsoDate } from '../lib/validation';
+import {
+  AttendancePermitRequestRecord,
+  StudentChatGroupRecord,
+  StudentGroupCategory,
+} from '../types/chatAndPermit';
 import { StudentRecord } from '../types/school';
 
 export async function submitParentPermitRequest(input: {
@@ -278,6 +279,268 @@ export async function clearClassChatMessages(msgIds: string[]) {
     return cleanIds.length;
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, 'classChatMessages');
+    return 0;
+  }
+}
+
+export async function assignClassLeader(input: {
+  classId: string;
+  student: StudentRecord | null;
+}) {
+  const cleanClassId = clampString(input.classId, LIMITS.ID_MAX);
+  if (!cleanClassId) {
+    throw new Error('ID kelas tidak valid.');
+  }
+  const path = `classes/${cleanClassId}`;
+  try {
+    if (!input.student) {
+      await updateDoc(doc(db, 'classes', cleanClassId), {
+        classLeaderUid: '',
+        classLeaderStudentId: '',
+        classLeaderName: '',
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+
+    const leaderUid = clampString(input.student.studentUid || '', LIMITS.ID_MAX);
+    if (!leaderUid) {
+      throw new Error(
+        `Siswa ${input.student.fullName} belum memiliki akun login NISN. Aktifkan akun siswa terlebih dahulu agar dapat menjadi Ketua Kelas.`
+      );
+    }
+
+    await updateDoc(doc(db, 'classes', cleanClassId), {
+      classLeaderUid: leaderUid,
+      classLeaderStudentId: clampString(input.student.id, LIMITS.ID_MAX),
+      classLeaderName: clampString(input.student.fullName, LIMITS.DISPLAY_NAME_MAX),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function createStudentChatGroup(input: {
+  classId: string;
+  className: string;
+  groupName: string;
+  description: string;
+  category: StudentGroupCategory;
+  creatorUid: string;
+  creatorName: string;
+  initialMemberUids?: string[];
+  isOpenToClass: boolean;
+}) {
+  const groupId = makeDocId('sgrp');
+  const path = `studentChatGroups/${groupId}`;
+  const cleanGroupName = clampString(input.groupName, LIMITS.STUDENT_GROUP_NAME_MAX);
+  if (cleanGroupName.length < 2) {
+    throw new Error('Nama grup minimal 2 karakter.');
+  }
+
+  const creatorUid = clampString(input.creatorUid, LIMITS.ID_MAX);
+  const memberSet = new Set<string>([creatorUid]);
+  for (const uid of input.initialMemberUids || []) {
+    const cleanUid = clampString(uid, LIMITS.ID_MAX);
+    if (cleanUid) memberSet.add(cleanUid);
+  }
+  const memberUids = Array.from(memberSet).slice(0, LIMITS.STUDENT_GROUP_MEMBERS_MAX);
+  const leaderUids = [creatorUid];
+
+  try {
+    await setDoc(doc(db, 'studentChatGroups', groupId), {
+      id: groupId,
+      classId: clampString(input.classId, LIMITS.ID_MAX),
+      className: clampString(input.className, LIMITS.CLASS_NAME_MAX),
+      groupName: cleanGroupName,
+      description: clampString(input.description || '', LIMITS.STUDENT_GROUP_DESC_MAX),
+      category: input.category,
+      creatorUid,
+      creatorName: clampString(input.creatorName || 'Siswa', LIMITS.DISPLAY_NAME_MAX),
+      leaderUids,
+      memberUids,
+      isOpenToClass: Boolean(input.isOpenToClass),
+      isLocked: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return groupId;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function updateStudentChatGroupSettings(input: {
+  group: StudentChatGroupRecord;
+  groupName: string;
+  description: string;
+  category: StudentGroupCategory;
+  leaderUids: string[];
+  memberUids: string[];
+  isOpenToClass: boolean;
+  isLocked: boolean;
+}) {
+  const path = `studentChatGroups/${input.group.id}`;
+  const cleanName = clampString(input.groupName, LIMITS.STUDENT_GROUP_NAME_MAX);
+  if (cleanName.length < 2) {
+    throw new Error('Nama grup minimal 2 karakter.');
+  }
+
+  const leaderSet = new Set<string>();
+  for (const uid of input.leaderUids) {
+    const clean = clampString(uid, LIMITS.ID_MAX);
+    if (clean) leaderSet.add(clean);
+  }
+  if (leaderSet.size === 0 && input.group.creatorUid) {
+    leaderSet.add(input.group.creatorUid);
+  }
+  const finalLeaders = Array.from(leaderSet).slice(0, LIMITS.STUDENT_GROUP_LEADERS_MAX);
+
+  const memberSet = new Set<string>(finalLeaders);
+  for (const uid of input.memberUids) {
+    const clean = clampString(uid, LIMITS.ID_MAX);
+    if (clean) memberSet.add(clean);
+  }
+  if (memberSet.size === 0 && input.group.creatorUid) {
+    memberSet.add(input.group.creatorUid);
+  }
+  const finalMembers = Array.from(memberSet).slice(0, LIMITS.STUDENT_GROUP_MEMBERS_MAX);
+
+  try {
+    await updateDoc(doc(db, 'studentChatGroups', input.group.id), {
+      groupName: cleanName,
+      description: clampString(input.description || '', LIMITS.STUDENT_GROUP_DESC_MAX),
+      category: input.category,
+      leaderUids: finalLeaders,
+      memberUids: finalMembers,
+      isOpenToClass: Boolean(input.isOpenToClass),
+      isLocked: Boolean(input.isLocked),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function joinStudentChatGroup(group: StudentChatGroupRecord, uid: string) {
+  const cleanUid = clampString(uid, LIMITS.ID_MAX);
+  if (!cleanUid || group.memberUids.includes(cleanUid)) return;
+  const dedupExisting = Array.from(new Set(group.memberUids.filter(Boolean)));
+  const nextMembers = [...dedupExisting, cleanUid].slice(0, LIMITS.STUDENT_GROUP_MEMBERS_MAX);
+  const path = `studentChatGroups/${group.id}`;
+  try {
+    await updateDoc(doc(db, 'studentChatGroups', group.id), {
+      memberUids: nextMembers,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function leaveStudentChatGroup(group: StudentChatGroupRecord, uid: string) {
+  const cleanUid = clampString(uid, LIMITS.ID_MAX);
+  const dedupExisting = Array.from(new Set(group.memberUids.filter(Boolean)));
+  const nextMembers = dedupExisting.filter((id) => id !== cleanUid);
+  if (nextMembers.length === 0) {
+    throw new Error('Anda adalah anggota terakhir. Gunakan opsi Hapus Grup jika ingin membubarkan grup.');
+  }
+  const path = `studentChatGroups/${group.id}`;
+  try {
+    await updateDoc(doc(db, 'studentChatGroups', group.id), {
+      memberUids: nextMembers,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteStudentChatGroup(groupId: string) {
+  const cleanId = clampString(groupId, LIMITS.ID_MAX);
+  if (!cleanId) return;
+  const path = `studentChatGroups/${cleanId}`;
+  try {
+    // Delete child messages first while parent group still exists (satisfies Master Gate rule)
+    const msgsSnap = await getDocs(collection(db, 'studentChatGroups', cleanId, 'messages'));
+    const docs = msgsSnap.docs;
+    const CHUNK = 350;
+    for (let i = 0; i < docs.length; i += CHUNK) {
+      const batch = writeBatch(db);
+      for (const d of docs.slice(i, i + CHUNK)) {
+        batch.delete(d.ref);
+      }
+      await batch.commit();
+    }
+    await deleteDoc(doc(db, 'studentChatGroups', cleanId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function sendStudentGroupMessage(input: {
+  groupId: string;
+  classId: string;
+  senderUid: string;
+  senderName: string;
+  senderRole: 'admin' | 'guru' | 'siswa' | 'ketua_kelas';
+  message: string;
+}) {
+  const cleanGroupId = clampString(input.groupId, LIMITS.ID_MAX);
+  const cleanMsg = clampString(input.message, LIMITS.STUDENT_GROUP_MSG_MAX);
+  if (!cleanGroupId || !cleanMsg) return;
+  const msgId = makeDocId('smsg');
+  const path = `studentChatGroups/${cleanGroupId}/messages/${msgId}`;
+  try {
+    await setDoc(doc(db, 'studentChatGroups', cleanGroupId, 'messages', msgId), {
+      id: msgId,
+      groupId: cleanGroupId,
+      classId: clampString(input.classId, LIMITS.ID_MAX),
+      senderUid: clampString(input.senderUid, LIMITS.ID_MAX),
+      senderName: clampString(input.senderName || 'Siswa', LIMITS.DISPLAY_NAME_MAX),
+      senderRole: input.senderRole,
+      message: cleanMsg,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return msgId;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteStudentGroupMessage(groupId: string, msgId: string) {
+  const cleanGroupId = clampString(groupId, LIMITS.ID_MAX);
+  const cleanMsgId = clampString(msgId, LIMITS.ID_MAX);
+  if (!cleanGroupId || !cleanMsgId) return;
+  const path = `studentChatGroups/${cleanGroupId}/messages/${cleanMsgId}`;
+  try {
+    await deleteDoc(doc(db, 'studentChatGroups', cleanGroupId, 'messages', cleanMsgId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function clearStudentGroupMessages(groupId: string, msgIds: string[]) {
+  const cleanGroupId = clampString(groupId, LIMITS.ID_MAX);
+  const cleanIds = Array.from(
+    new Set(msgIds.map((id) => clampString(id, LIMITS.ID_MAX)).filter(Boolean))
+  );
+  if (!cleanGroupId || cleanIds.length === 0) return 0;
+
+  try {
+    const CHUNK = 350;
+    for (let i = 0; i < cleanIds.length; i += CHUNK) {
+      const batch = writeBatch(db);
+      for (const id of cleanIds.slice(i, i + CHUNK)) {
+        batch.delete(doc(db, 'studentChatGroups', cleanGroupId, 'messages', id));
+      }
+      await batch.commit();
+    }
+    return cleanIds.length;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `studentChatGroups/${cleanGroupId}/messages`);
     return 0;
   }
 }

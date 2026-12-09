@@ -24,7 +24,7 @@
 }
 
 .font-slogan {
-  font-family: 'Playfair Display', Georgia, 'Times New Roman', serif;
+  font-family: var(--font-display);
 }
 
 /* Subtle Madrasah 8-point star geometric lattice on warm light parchment */
@@ -143,9 +143,113 @@ button:not(:disabled):active {
   transform: scale(0.92);
 }
 
+/* SPMB Highlight Spotlight: rhythmic zoom + pulse aura + gentle gold sheen */
+@keyframes spmbZoomPulse {
+  0%,
+  100% {
+    transform: scale(1);
+    box-shadow: 0 10px 26px -6px rgba(243, 216, 139, 0.34), 0 0 0 0 rgba(243, 216, 139, 0.45);
+  }
+  50% {
+    transform: scale(1.035);
+    box-shadow: 0 18px 40px -6px rgba(243, 216, 139, 0.56), 0 0 0 6px rgba(243, 216, 139, 0.12);
+  }
+}
+
+@keyframes spmbHaloPulse {
+  0% {
+    transform: scale(0.98);
+    opacity: 0.72;
+  }
+  70% {
+    transform: scale(1.06, 1.16);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.06, 1.16);
+    opacity: 0;
+  }
+}
+
+@keyframes spmbGoldSweep {
+  0%,
+  55% {
+    transform: translateX(-140%) skewX(-20deg);
+    opacity: 0;
+  }
+  65% {
+    opacity: 0.55;
+  }
+  85%,
+  100% {
+    transform: translateX(280%) skewX(-20deg);
+    opacity: 0;
+  }
+}
+
+@keyframes spmbNavPulse {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.065);
+  }
+}
+
+.spmb-spotlight-card {
+  animation: spmbZoomPulse 2.6s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+  transition:
+    transform 220ms var(--ease-spring-ui),
+    box-shadow 220ms var(--ease-spring-ui),
+    filter 200ms ease;
+  will-change: transform;
+}
+
+.spmb-spotlight-card:hover {
+  animation-play-state: paused;
+  transform: translateY(-2px) scale(1.055);
+  box-shadow: 0 22px 44px -8px rgba(243, 216, 139, 0.65);
+}
+
+.spmb-spotlight-card:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.spmb-pulse-ring {
+  animation: spmbHaloPulse 2.4s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.spmb-pulse-ring-delayed {
+  animation: spmbHaloPulse 2.4s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  animation-delay: 1.2s;
+  will-change: transform, opacity;
+}
+
+.spmb-gold-sweep {
+  animation: spmbGoldSweep 4s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.spmb-nav-spotlight {
+  animation: spmbNavPulse 2.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+.spmb-nav-spotlight:hover {
+  animation-play-state: paused;
+  transform: scale(1.08);
+}
+
 /* Respect accessibility reduced-motion preference */
 @media (prefers-reduced-motion: reduce) {
-  .interactive-text-shimmer {
+  .interactive-text-shimmer,
+  .spmb-spotlight-card,
+  .spmb-pulse-ring,
+  .spmb-pulse-ring-delayed,
+  .spmb-gold-sweep,
+  .spmb-nav-spotlight {
     animation: none !important;
   }
   .click-scale,

@@ -5361,6 +5361,7 @@ export async function saveSpmbRegistrant(input: {
   fatherName: string;
   motherName: string;
   address: string;
+  previousSchool?: string;
   academicYear?: string;
   registrationDate?: string;
   status?: SpmbRegistrationStatus;
@@ -5386,6 +5387,7 @@ export async function saveSpmbRegistrant(input: {
   const cleanFather = clampString(input.fatherName || '', LIMITS.PARENT_NAME_MAX);
   const cleanMother = clampString(input.motherName || '', LIMITS.PARENT_NAME_MAX);
   const cleanAddress = clampString(input.address || '', LIMITS.ADDRESS_MAX);
+  const cleanPreviousSchool = clampString(input.previousSchool || '', LIMITS.SCHOOL_NAME_MAX);
   const cleanYear = clampString(input.academicYear || '2026/2027', LIMITS.ACADEMIC_YEAR_MAX) || '2026/2027';
   const rawRegDate = (input.registrationDate || '').trim();
   const cleanRegDate = DATE_PATTERN.test(rawRegDate) ? rawRegDate : todayIsoDate();
@@ -5412,6 +5414,7 @@ export async function saveSpmbRegistrant(input: {
       fatherName: cleanFather,
       motherName: cleanMother,
       address: cleanAddress,
+      previousSchool: cleanPreviousSchool,
       academicYear: cleanYear,
       registrationDate: cleanRegDate,
       status: cleanStatus,
@@ -5432,6 +5435,7 @@ export async function saveSpmbRegistrant(input: {
         fatherName: cleanFather,
         motherName: cleanMother,
         address: cleanAddress,
+        previousSchool: cleanPreviousSchool,
         academicYear: cleanYear,
         registrationDate: cleanRegDate,
         status: cleanStatus,
@@ -5452,6 +5456,7 @@ export async function saveSpmbRegistrant(input: {
       fatherName: cleanFather,
       motherName: cleanMother,
       address: cleanAddress,
+      previousSchool: cleanPreviousSchool,
       academicYear: cleanYear,
       registrationDate: cleanRegDate,
       status: cleanStatus,
@@ -5473,6 +5478,7 @@ export async function saveSpmbRegistrant(input: {
       fatherName: cleanFather,
       motherName: cleanMother,
       address: cleanAddress,
+      previousSchool: cleanPreviousSchool,
       academicYear: cleanYear,
       registrationDate: cleanRegDate,
       status: cleanStatus,
@@ -5501,6 +5507,7 @@ export async function importSpmbRegistrantsBatch(input: {
     fatherName: string;
     motherName: string;
     address: string;
+    previousSchool?: string;
   }>;
   academicYear: string;
   adminUid: string;
@@ -5530,6 +5537,7 @@ export async function importSpmbRegistrantsBatch(input: {
       const cleanFather = clampString(row.fatherName || '', LIMITS.PARENT_NAME_MAX);
       const cleanMother = clampString(row.motherName || '', LIMITS.PARENT_NAME_MAX);
       const cleanAddress = clampString(row.address || '', LIMITS.ADDRESS_MAX);
+      const cleanPreviousSchool = clampString(row.previousSchool || '', LIMITS.SCHOOL_NAME_MAX);
 
       batch.set(doc(db, 'spmbRegistrants', id), {
         id,
@@ -5542,6 +5550,7 @@ export async function importSpmbRegistrantsBatch(input: {
         fatherName: cleanFather,
         motherName: cleanMother,
         address: cleanAddress,
+        previousSchool: cleanPreviousSchool,
         academicYear: cleanYear,
         registrationDate: regDate,
         status: 'Terdaftar',
@@ -5564,6 +5573,7 @@ export async function importSpmbRegistrantsBatch(input: {
         fatherName: cleanFather,
         motherName: cleanMother,
         address: cleanAddress,
+        previousSchool: cleanPreviousSchool,
         academicYear: cleanYear,
         registrationDate: regDate,
         status: 'Terdaftar',
