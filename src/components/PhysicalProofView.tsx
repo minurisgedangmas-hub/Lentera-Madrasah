@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   CheckCircle2,
   ClipboardList,
+  Copy,
   Download,
   Edit3,
   Eye,
@@ -1002,6 +1003,63 @@ export function PhysicalProofView({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  {proofs.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const currentTitleLower = title.toLowerCase();
+                        const isOperatorTarget = currentTitleLower.includes('operator') || currentTitleLower.endsWith('operator');
+                        const isExtracurricularTarget = currentTitleLower.includes('ekstra') || currentTitleLower.includes('pembina');
+                        const isCleaningTarget = currentTitleLower.includes('kebersihan') || currentTitleLower.includes('penjaga');
+
+                        const sorted = [...proofs].sort((a, b) => {
+                          const timeA = a.createdAt?.toMillis?.() || 0;
+                          const timeB = b.createdAt?.toMillis?.() || 0;
+                          return timeB - timeA;
+                        });
+
+                        // Try to find a previous proof matching the same category / title type first
+                        const matchedProof = sorted.find((p) => {
+                          if (!p.recipients || p.recipients.length === 0) return false;
+                          const pt = (p.title || '').toLowerCase();
+                          if (isOperatorTarget && (pt.includes('operator') || pt.includes('tendik'))) return true;
+                          if (isExtracurricularTarget && pt.includes('ekstra')) return true;
+                          if (isCleaningTarget && (pt.includes('kebersihan') || pt.includes('penjaga'))) return true;
+                          if (!isOperatorTarget && !isExtracurricularTarget && !isCleaningTarget && !pt.includes('operator') && !pt.includes('ekstra') && !pt.includes('kebersihan')) return true;
+                          return false;
+                        });
+
+                        const targetProof = matchedProof || sorted.find((p) => p.recipients && p.recipients.length > 0);
+
+                        if (!targetProof || !targetProof.recipients || targetProof.recipients.length === 0) {
+                          setFeedback({ type: 'error', text: 'Belum ada dokumen bukti fisik sebelumnya dengan peruntukan yang sesuai.' });
+                          return;
+                        }
+
+                        const copied: PhysicalProofRecipientItem[] = targetProof.recipients.map((r) => ({
+                          recipientName: r.recipientName || '',
+                          roleTitle: r.roleTitle || 'Guru Madrasah',
+                          volume: r.volume ?? 1,
+                          unitLabel: r.unitLabel || 'Bulan',
+                          unitRate: r.unitRate ?? 0,
+                          grossAmount: r.grossAmount ?? Math.round((r.volume ?? 1) * (r.unitRate ?? 0)),
+                          taxAmount: r.taxAmount ?? 0,
+                          netAmount: r.netAmount ?? Math.max(0, Math.round((r.volume ?? 1) * (r.unitRate ?? 0)) - (r.taxAmount ?? 0)),
+                          notes: r.notes || '',
+                        }));
+                        setRecipients(copied);
+                        setFeedback({
+                          type: 'success',
+                          text: `Berhasil menyalin ${copied.length} daftar penerima dari dokumen sejenis ("${targetProof.title}").`,
+                        });
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#D4A74A]/60 bg-[#FAF3DC] text-[#7A5B00] text-xs font-semibold hover:bg-[#F3E8B5] cursor-pointer"
+                      title="Salin daftar penerima dari dokumen sebelumnya yang sesuai peruntukannya (honor guru, operator, dll.)"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Salin dari Dokumen Sesuai</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={handleLoadFromTeachers}

@@ -3692,6 +3692,28 @@ class PasswordApiError extends Error {
   }
 }
 
+class FirebaseRateLimitError extends Error {
+  constructor() {
+    super(
+      'Terlalu banyak permintaan pembuatan/reset akun ke Firebase Auth dari perangkat ini dalam waktu singkat (auth/too-many-requests). Silakan tunggu sekitar 15–30 menit sebelum mencoba lagi, atau jalankan reset lewat server AI Studio.'
+    );
+  }
+}
+
+function getAuthErrorCode(err: unknown): string {
+  return typeof err === 'object' && err !== null && 'code' in err
+    ? String((err as { code?: string }).code)
+    : '';
+}
+
+function isFirebaseRateLimitError(err: unknown): boolean {
+  if (err instanceof FirebaseRateLimitError) return true;
+  const code = getAuthErrorCode(err);
+  if (code === 'auth/too-many-requests') return true;
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return msg.includes('auth/too-many-requests');
+}
+
 function shouldFallbackToClientProvisioning(err: unknown): boolean {
   if (err instanceof PasswordApiError) {
     return err.status === 403 || err.status === 404 || err.status === 405 || err.status >= 500 || err.status === 0;
@@ -3735,10 +3757,11 @@ async function provisionOrRotateAuthUser(input: {
       return { uid, email: candidateEmail };
     } catch (createErr: unknown) {
       lastErr = createErr;
-      const code =
-        typeof createErr === 'object' && createErr !== null && 'code' in createErr
-          ? String((createErr as { code?: string }).code)
-          : '';
+      const code = getAuthErrorCode(createErr);
+      if (isFirebaseRateLimitError(createErr)) {
+        await firebaseSignOut(secondaryAuth).catch(() => undefined);
+        throw new FirebaseRateLimitError();
+      }
       if (code === 'auth/operation-not-allowed') {
         throw new Error(
           'Penyedia login Email/Password belum diaktifkan di Firebase Console → Authentication → Sign-in method.'
@@ -3773,6 +3796,9 @@ async function provisionOrRotateAuthUser(input: {
         } catch (signInErr: unknown) {
           lastErr = signInErr;
           await firebaseSignOut(secondaryAuth).catch(() => undefined);
+          if (isFirebaseRateLimitError(signInErr)) {
+            throw new FirebaseRateLimitError();
+          }
           continue;
         }
       }
@@ -4314,14 +4340,26 @@ export async function provisionStudentNisnAccountsBatch(input: {
       }
     } catch (err) {
       if (!shouldFallbackToClientProvisioning(err)) throw err;
+      let rateLimited = false;
       for (const entry of chunk) {
+        if (rateLimited) {
+          failed.push({
+            studentId: entry.studentId,
+            nisn: entry.nisn,
+            fullName: entry.fullName,
+            reason: new FirebaseRateLimitError().message,
+          });
+          continue;
+        }
         try {
           const cred = await clientResetOrProvisionStudent({
             student: entry.student,
             password: entry.password,
           });
           created.push(cred);
+          await new Promise((r) => setTimeout(r, 150));
         } catch (itemErr) {
+          if (isFirebaseRateLimitError(itemErr)) rateLimited = true;
           failed.push({
             studentId: entry.studentId,
             nisn: entry.nisn,
@@ -4458,7 +4496,17 @@ export async function provisionTeacherNikAccountsBatch(input: {
       for (const f of res.failed || []) failed.push(f);
     } catch (err) {
       if (!shouldFallbackToClientProvisioning(err)) throw err;
+      let rateLimited = false;
       for (const item of chunk) {
+        if (rateLimited) {
+          failed.push({
+            teacherId: item.teacherId,
+            nik: item.nik,
+            fullName: item.fullName,
+            reason: new FirebaseRateLimitError().message,
+          });
+          continue;
+        }
         try {
           const cred = await clientProvisionOrResetTeacher({
             teacher: item.teacher,
@@ -4472,7 +4520,9 @@ export async function provisionTeacherNikAccountsBatch(input: {
             actorUid: input.actorUid,
           });
           created.push(cred);
+          await new Promise((r) => setTimeout(r, 150));
         } catch (itemErr) {
+          if (isFirebaseRateLimitError(itemErr)) rateLimited = true;
           failed.push({
             teacherId: item.teacherId,
             nik: item.nik,
@@ -5257,7 +5307,16 @@ export async function batchResetStudentPasswords(input: {
       for (const f of res.failures || []) failures.push(f);
     } catch (err) {
       if (!shouldFallbackToClientProvisioning(err)) throw err;
+      let rateLimited = false;
       for (const entry of chunk) {
+        if (rateLimited) {
+          failures.push({
+            studentId: entry.studentId,
+            fullName: entry.fullName,
+            reason: new FirebaseRateLimitError().message,
+          });
+          continue;
+        }
         try {
           const cred = await clientResetOrProvisionStudent({
             student: entry.student,
@@ -5272,7 +5331,9 @@ export async function batchResetStudentPasswords(input: {
             fullName: cred.fullName,
             role: 'siswa',
           });
+          await new Promise((r) => setTimeout(r, 150));
         } catch (itemErr) {
+          if (isFirebaseRateLimitError(itemErr)) rateLimited = true;
           failures.push({
             studentId: entry.studentId,
             fullName: entry.fullName,
