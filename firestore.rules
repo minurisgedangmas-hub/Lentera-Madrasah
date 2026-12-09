@@ -93,6 +93,48 @@ service cloud.firestore {
       );
     }
 
+    function isStudentInClass(classId) {
+      return isValidId(classId) &&
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'siswa' &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.classIds is list &&
+        classId in get(/databases/$(database)/documents/users/$(request.auth.uid)).data.classIds;
+    }
+
+    function isClassLeader(classId) {
+      return isValidId(classId) &&
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/classes/$(classId)) &&
+        'classLeaderUid' in get(/databases/$(database)/documents/classes/$(classId)).data &&
+        get(/databases/$(database)/documents/classes/$(classId)).data.classLeaderUid is string &&
+        get(/databases/$(database)/documents/classes/$(classId)).data.classLeaderUid != '' &&
+        get(/databases/$(database)/documents/classes/$(classId)).data.classLeaderUid == request.auth.uid;
+    }
+
+    function isStudentGroupMemberOrManager(groupId) {
+      return isValidId(groupId) &&
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/studentChatGroups/$(groupId)) && (
+          get(/databases/$(database)/documents/studentChatGroups/$(groupId)).data.creatorUid == request.auth.uid ||
+          (request.auth.uid in get(/databases/$(database)/documents/studentChatGroups/$(groupId)).data.leaderUids) ||
+          (request.auth.uid in get(/databases/$(database)/documents/studentChatGroups/$(groupId)).data.memberUids) ||
+          isClassLeader(get(/databases/$(database)/documents/studentChatGroups/$(groupId)).data.classId) ||
+          (isTeacher() && isAssignedToClass(get(/databases/$(database)/documents/studentChatGroups/$(groupId)).data.classId))
+        );
+    }
+
+    function isStudentGroupManager(groupId) {
+      return isValidId(groupId) &&
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/studentChatGroups/$(groupId)) && (
+          get(/databases/$(database)/documents/studentChatGroups/$(groupId)).data.creatorUid == request.auth.uid ||
+          (request.auth.uid in get(/databases/$(database)/documents/studentChatGroups/$(groupId)).data.leaderUids) ||
+          isClassLeader(get(/databases/$(database)/documents/studentChatGroups/$(groupId)).data.classId) ||
+          (isTeacher() && isAssignedToClass(get(/databases/$(database)/documents/studentChatGroups/$(groupId)).data.classId))
+        );
+    }
+
     function emailKey() {
       return request.auth.token.email.lower().replace('[^a-z0-9]', '_');
     }
@@ -170,12 +212,15 @@ service cloud.firestore {
 
     function isValidSchoolClass(data) {
       return data.keys().hasAll(['id', 'name', 'gradeLevel', 'homeroomTeacherUid', 'homeroomTeacherName', 'academicYear', 'isActive', 'subjects', 'createdBy', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'name', 'gradeLevel', 'homeroomTeacherUid', 'homeroomTeacherName', 'academicYear', 'isActive', 'subjects', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'name', 'gradeLevel', 'homeroomTeacherUid', 'homeroomTeacherName', 'classLeaderUid', 'classLeaderStudentId', 'classLeaderName', 'academicYear', 'isActive', 'subjects', 'createdBy', 'createdAt', 'updatedAt']) &&
         isValidId(data.id) &&
         isBoundedString(data.name, 1, 60) &&
         data.gradeLevel in ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'] &&
         isValidId(data.homeroomTeacherUid) &&
         isBoundedString(data.homeroomTeacherName, 1, 100) &&
+        (!('classLeaderUid' in data) || data.classLeaderUid == '' || isValidId(data.classLeaderUid)) &&
+        (!('classLeaderStudentId' in data) || data.classLeaderStudentId == '' || isValidId(data.classLeaderStudentId)) &&
+        (!('classLeaderName' in data) || isBoundedString(data.classLeaderName, 0, 100)) &&
         isBoundedString(data.academicYear, 4, 20) &&
         data.isActive is bool &&
         isBoundedStringList(data.subjects, 20) &&
@@ -775,7 +820,7 @@ service cloud.firestore {
 
     function isValidSpmbRegistrant(data) {
       return data.keys().hasAll(['id', 'orderNo', 'fullName', 'birthPlace', 'birthDate', 'nik', 'nisn', 'fatherName', 'motherName', 'address', 'academicYear', 'registrationDate', 'status', 'notes', 'isPublic', 'createdBy', 'createdByName', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'orderNo', 'fullName', 'birthPlace', 'birthDate', 'nik', 'nisn', 'fatherName', 'motherName', 'address', 'academicYear', 'registrationDate', 'status', 'notes', 'isPublic', 'createdBy', 'createdByName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'orderNo', 'fullName', 'birthPlace', 'birthDate', 'nik', 'nisn', 'fatherName', 'motherName', 'address', 'previousSchool', 'academicYear', 'registrationDate', 'status', 'notes', 'isPublic', 'createdBy', 'createdByName', 'createdAt', 'updatedAt']) &&
         isValidId(data.id) &&
         data.orderNo is int && data.orderNo >= 0 && data.orderNo <= 99999 &&
         isBoundedString(data.fullName, 2, 100) &&
@@ -786,6 +831,7 @@ service cloud.firestore {
         isBoundedString(data.fatherName, 0, 120) &&
         isBoundedString(data.motherName, 0, 120) &&
         isBoundedString(data.address, 0, 300) &&
+        (!('previousSchool' in data) || isBoundedString(data.previousSchool, 0, 140)) &&
         isBoundedString(data.academicYear, 4, 20) &&
         data.registrationDate is string && data.registrationDate.size() == 10 && data.registrationDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
         data.status in ['Terdaftar', 'Diverifikasi', 'Diterima', 'Cadangan'] &&
@@ -799,7 +845,7 @@ service cloud.firestore {
 
     function isValidPublicSpmbRegistrant(data) {
       return data.keys().hasAll(['id', 'orderNo', 'fullName', 'birthPlace', 'maskedBirthDate', 'maskedNik', 'maskedNisn', 'fatherName', 'motherName', 'address', 'academicYear', 'registrationDate', 'status', 'isPublic', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'orderNo', 'fullName', 'birthPlace', 'maskedBirthDate', 'maskedNik', 'maskedNisn', 'fatherName', 'motherName', 'address', 'academicYear', 'registrationDate', 'status', 'isPublic', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'orderNo', 'fullName', 'birthPlace', 'maskedBirthDate', 'maskedNik', 'maskedNisn', 'fatherName', 'motherName', 'address', 'previousSchool', 'academicYear', 'registrationDate', 'status', 'isPublic', 'createdAt', 'updatedAt']) &&
         isValidId(data.id) &&
         data.orderNo is int && data.orderNo >= 0 && data.orderNo <= 99999 &&
         isBoundedString(data.fullName, 2, 100) &&
@@ -810,6 +856,7 @@ service cloud.firestore {
         isBoundedString(data.fatherName, 0, 120) &&
         isBoundedString(data.motherName, 0, 120) &&
         isBoundedString(data.address, 0, 300) &&
+        (!('previousSchool' in data) || isBoundedString(data.previousSchool, 0, 140)) &&
         isBoundedString(data.academicYear, 4, 20) &&
         data.registrationDate is string && data.registrationDate.size() == 10 && data.registrationDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
         data.status in ['Terdaftar', 'Diverifikasi', 'Diterima', 'Cadangan'] &&
@@ -856,6 +903,41 @@ service cloud.firestore {
         isValidId(data.teacherUid) &&
         isBoundedString(data.teacherName, 1, 100) &&
         (!('teacherUids' in data) || isBoundedStringList(data.teacherUids, 20)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStudentChatGroup(data) {
+      return data.keys().hasAll(['id', 'classId', 'className', 'groupName', 'description', 'category', 'creatorUid', 'creatorName', 'leaderUids', 'memberUids', 'isOpenToClass', 'isLocked', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'classId', 'className', 'groupName', 'description', 'category', 'creatorUid', 'creatorName', 'leaderUids', 'memberUids', 'isOpenToClass', 'isLocked', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.classId) &&
+        isBoundedString(data.className, 1, 60) &&
+        isBoundedString(data.groupName, 2, 80) &&
+        isBoundedString(data.description, 0, 300) &&
+        data.category in ['Belajar Bersama', 'Tugas Kelompok', 'Diskusi Kelas', 'Ekstrakurikuler', 'Lainnya'] &&
+        isValidId(data.creatorUid) &&
+        isBoundedString(data.creatorName, 1, 100) &&
+        isBoundedStringList(data.leaderUids, 10) &&
+        data.leaderUids.size() >= 1 &&
+        isBoundedStringList(data.memberUids, 80) &&
+        data.memberUids.size() >= 1 &&
+        data.isOpenToClass is bool &&
+        data.isLocked is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStudentGroupMessage(data) {
+      return data.keys().hasAll(['id', 'groupId', 'classId', 'senderUid', 'senderName', 'senderRole', 'message', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'groupId', 'classId', 'senderUid', 'senderName', 'senderRole', 'message', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.groupId) &&
+        isValidId(data.classId) &&
+        isValidId(data.senderUid) &&
+        isBoundedString(data.senderName, 1, 100) &&
+        data.senderRole in ['admin', 'guru', 'siswa', 'ketua_kelas'] &&
+        isBoundedString(data.message, 1, 1000) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -1054,13 +1136,23 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
       allow update: if isValidId(classId) &&
-        isAdmin() &&
         isValidSchoolClass(incoming()) &&
         incoming().id == existing().id &&
         incoming().createdBy == existing().createdBy &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'gradeLevel', 'homeroomTeacherUid', 'homeroomTeacherName', 'academicYear', 'isActive', 'subjects', 'updatedAt']);
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'gradeLevel', 'homeroomTeacherUid', 'homeroomTeacherName', 'classLeaderUid', 'classLeaderStudentId', 'classLeaderName', 'academicYear', 'isActive', 'subjects', 'updatedAt'])
+          ) ||
+          (
+            isVerifiedOrNikTeacher() &&
+            isTeacher() &&
+            isAssignedToClass(existing().id) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['classLeaderUid', 'classLeaderStudentId', 'classLeaderName', 'updatedAt'])
+          )
+        );
       allow delete: if isValidId(classId) && isAdmin();
     }
 
@@ -1823,7 +1915,7 @@ service cloud.firestore {
         incoming().createdBy == existing().createdBy &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['orderNo', 'fullName', 'birthPlace', 'birthDate', 'nik', 'nisn', 'fatherName', 'motherName', 'address', 'academicYear', 'registrationDate', 'status', 'notes', 'isPublic', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['orderNo', 'fullName', 'birthPlace', 'birthDate', 'nik', 'nisn', 'fatherName', 'motherName', 'address', 'previousSchool', 'academicYear', 'registrationDate', 'status', 'notes', 'isPublic', 'updatedAt']);
       allow delete: if isValidId(regId) && isAdmin();
     }
 
@@ -1842,7 +1934,7 @@ service cloud.firestore {
         incoming().id == existing().id &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['orderNo', 'fullName', 'birthPlace', 'maskedBirthDate', 'maskedNik', 'maskedNisn', 'fatherName', 'motherName', 'address', 'academicYear', 'registrationDate', 'status', 'isPublic', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['orderNo', 'fullName', 'birthPlace', 'maskedBirthDate', 'maskedNik', 'maskedNisn', 'fatherName', 'motherName', 'address', 'previousSchool', 'academicYear', 'registrationDate', 'status', 'isPublic', 'updatedAt']);
       allow delete: if isValidId(regId) && isAdmin();
     }
 
@@ -1916,6 +2008,131 @@ service cloud.firestore {
         (isAdmin() || existing().teacherUid == request.auth.uid || (isTeacher() && ((('teacherUids' in existing()) && (request.auth.uid in existing().teacherUids)) || isAssignedToClass(existing().classId)))) &&
         incoming().diff(existing()).affectedKeys().hasOnly(['date', 'transactionType', 'category', 'title', 'amount', 'studentId', 'studentName', 'notes', 'teacherUids', 'updatedAt']);
       allow delete: if isValidId(cashId) && (isAdmin() || existing().teacherUid == request.auth.uid || (isTeacher() && ('teacherUids' in existing()) && (request.auth.uid in existing().teacherUids)));
+    }
+
+    match /studentChatGroups/{groupId} {
+      allow get: if isValidId(groupId) && isSignedIn() && (
+        isAdmin() ||
+        existing().creatorUid == request.auth.uid ||
+        (request.auth.uid in existing().leaderUids) ||
+        (request.auth.uid in existing().memberUids) ||
+        (isTeacher() && isAssignedToClass(existing().classId)) ||
+        isClassLeader(existing().classId) ||
+        (existing().isOpenToClass == true && isStudentInClass(existing().classId))
+      );
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        isTeacher() ||
+        resource.data.creatorUid == request.auth.uid ||
+        (('leaderUids' in resource.data) && (request.auth.uid in resource.data.leaderUids)) ||
+        (('memberUids' in resource.data) && (request.auth.uid in resource.data.memberUids)) ||
+        (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.classIds is list &&
+          resource.data.classId in get(/databases/$(database)/documents/users/$(request.auth.uid)).data.classIds
+        )
+      );
+      allow create: if isValidId(groupId) &&
+        (isVerifiedOrNisnStudent() || isVerifiedOrNikTeacher()) &&
+        isValidStudentChatGroup(incoming()) &&
+        incoming().id == groupId &&
+        incoming().creatorUid == request.auth.uid &&
+        (request.auth.uid in incoming().leaderUids) &&
+        (request.auth.uid in incoming().memberUids) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/classes/$(incoming().classId)) &&
+        (
+          isAdmin() ||
+          (isTeacher() && isAssignedToClass(incoming().classId)) ||
+          isStudentInClass(incoming().classId) ||
+          isClassLeader(incoming().classId)
+        );
+      allow update: if isValidId(groupId) &&
+        (isVerifiedOrNisnStudent() || isVerifiedOrNikTeacher()) &&
+        isValidStudentChatGroup(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().classId == existing().classId &&
+        incoming().creatorUid == existing().creatorUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            (
+              isAdmin() ||
+              existing().creatorUid == request.auth.uid ||
+              (request.auth.uid in existing().leaderUids) ||
+              (isTeacher() && isAssignedToClass(existing().classId)) ||
+              isClassLeader(existing().classId)
+            ) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['groupName', 'description', 'category', 'leaderUids', 'memberUids', 'isOpenToClass', 'isLocked', 'updatedAt'])
+          ) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+            (
+              (
+                existing().isOpenToClass == true &&
+                isStudentInClass(existing().classId) &&
+                !(request.auth.uid in existing().memberUids) &&
+                (request.auth.uid in incoming().memberUids) &&
+                incoming().memberUids.hasAll(existing().memberUids) &&
+                incoming().memberUids.size() == existing().memberUids.size() + 1
+              ) ||
+              (
+                (request.auth.uid in existing().memberUids) &&
+                !(request.auth.uid in incoming().memberUids) &&
+                existing().memberUids.hasAll(incoming().memberUids) &&
+                incoming().memberUids.size() == existing().memberUids.size() - 1 &&
+                incoming().memberUids.size() >= 1
+              )
+            )
+          )
+        );
+      allow delete: if isValidId(groupId) &&
+        (isVerifiedOrNisnStudent() || isVerifiedOrNikTeacher()) &&
+        (
+          isAdmin() ||
+          existing().creatorUid == request.auth.uid ||
+          (request.auth.uid in existing().leaderUids) ||
+          (isTeacher() && isAssignedToClass(existing().classId)) ||
+          isClassLeader(existing().classId)
+        );
+
+      match /messages/{msgId} {
+        allow get: if isValidId(groupId) &&
+          isValidId(msgId) &&
+          isSignedIn() &&
+          (isAdmin() || isStudentGroupMemberOrManager(groupId));
+        allow list: if isValidId(groupId) &&
+          isSignedIn() &&
+          (isAdmin() || isStudentGroupMemberOrManager(groupId));
+        allow create: if isValidId(groupId) &&
+          isValidId(msgId) &&
+          (isVerifiedOrNisnStudent() || isVerifiedOrNikTeacher()) &&
+          isValidStudentGroupMessage(incoming()) &&
+          incoming().id == msgId &&
+          incoming().groupId == groupId &&
+          incoming().senderUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/studentChatGroups/$(groupId)) &&
+          incoming().classId == get(/databases/$(database)/documents/studentChatGroups/$(groupId)).data.classId &&
+          (isAdmin() || isStudentGroupMemberOrManager(groupId)) &&
+          (
+            get(/databases/$(database)/documents/studentChatGroups/$(groupId)).data.isLocked == false ||
+            isAdmin() ||
+            isStudentGroupManager(groupId)
+          );
+        allow update: if false;
+        allow delete: if isValidId(groupId) &&
+          isValidId(msgId) &&
+          (isVerifiedOrNisnStudent() || isVerifiedOrNikTeacher()) &&
+          (
+            isAdmin() ||
+            existing().senderUid == request.auth.uid ||
+            isStudentGroupManager(groupId)
+          );
+      }
     }
   }
 }

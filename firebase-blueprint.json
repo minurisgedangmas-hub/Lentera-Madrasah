@@ -166,6 +166,18 @@
           "minLength": 1,
           "maxLength": 100
         },
+        "classLeaderUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "classLeaderStudentId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "classLeaderName": {
+          "type": "string",
+          "maxLength": 100
+        },
         "academicYear": {
           "type": "string",
           "minLength": 4,
@@ -1236,6 +1248,7 @@
         "fatherName": { "type": "string", "maxLength": 120 },
         "motherName": { "type": "string", "maxLength": 120 },
         "address": { "type": "string", "maxLength": 300 },
+        "previousSchool": { "type": "string", "maxLength": 140 },
         "academicYear": { "type": "string", "minLength": 4, "maxLength": 20 },
         "registrationDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
         "status": { "type": "string", "enum": ["Terdaftar", "Diverifikasi", "Diterima", "Cadangan"] },
@@ -1263,6 +1276,7 @@
         "fatherName": { "type": "string", "maxLength": 120 },
         "motherName": { "type": "string", "maxLength": 120 },
         "address": { "type": "string", "maxLength": 300 },
+        "previousSchool": { "type": "string", "maxLength": 140 },
         "academicYear": { "type": "string", "minLength": 4, "maxLength": 20 },
         "registrationDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
         "status": { "type": "string", "enum": ["Terdaftar", "Diverifikasi", "Diterima", "Cadangan"] },
@@ -1319,6 +1333,45 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "classId", "className", "date", "transactionType", "category", "title", "amount", "studentId", "studentName", "notes", "teacherUid", "teacherName", "createdAt", "updatedAt"]
+    },
+    "StudentChatGroup": {
+      "title": "StudentChatGroup",
+      "description": "Student-created study or class chat group manageable by the class leader (Ketua Kelas).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "classId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "className": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "groupName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 300 },
+        "category": { "type": "string", "enum": ["Belajar Bersama", "Tugas Kelompok", "Diskusi Kelas", "Ekstrakurikuler", "Lainnya"] },
+        "creatorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "creatorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "leaderUids": { "type": "array", "description": "Bounded list of group leaders/admins (max 10)" },
+        "memberUids": { "type": "array", "description": "Bounded list of group student member UIDs (max 80)" },
+        "isOpenToClass": { "type": "boolean" },
+        "isLocked": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "classId", "className", "groupName", "description", "category", "creatorUid", "creatorName", "leaderUids", "memberUids", "isOpenToClass", "isLocked", "createdAt", "updatedAt"]
+    },
+    "StudentGroupMessage": {
+      "title": "StudentGroupMessage",
+      "description": "Real-time message inside a student chat group.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "classId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "senderRole": { "type": "string", "enum": ["admin", "guru", "siswa", "ketua_kelas"] },
+        "message": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "groupId", "classId", "senderUid", "senderName", "senderRole", "message", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1441,6 +1494,18 @@
         "$ref": "ClassCashTransaction"
       },
       "description": "Per-class KAS cashbook entries managed in Ruang Guru"
+    },
+    "/studentChatGroups/{groupId}": {
+      "schema": {
+        "$ref": "StudentChatGroup"
+      },
+      "description": "Student-created chat groups manageable by the class leader (Ketua Kelas)"
+    },
+    "/studentChatGroups/{groupId}/messages/{msgId}": {
+      "schema": {
+        "$ref": "StudentGroupMessage"
+      },
+      "description": "Real-time messages inside a student chat group"
     }
   }
 }
