@@ -734,3 +734,55 @@ export interface ClassCashRecord {
   updatedAt: Timestamp;
 }
 
+export type LabVisitStatus = 'Menunggu' | 'Diterima' | 'Ditolak' | 'Dibatalkan';
+
+export interface LabSessionRecord {
+  id: string;
+  sessionName: string;
+  labRoom: string;
+  startTime: string; // HH:MM
+  endTime: string; // HH:MM
+  quota: number;
+  orderNo: number;
+  description: string;
+  isActive: boolean;
+  createdBy: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface LabVisitRecord {
+  id: string;
+  studentId: string;
+  studentName: string;
+  nisn: string;
+  classId: string;
+  className: string;
+  studentUid: string;
+  visitDate: string; // YYYY-MM-DD
+  sessionId: string;
+  sessionName: string;
+  sessionTime: string;
+  labRoom: string;
+  purpose: string;
+  notes: string;
+  status: LabVisitStatus;
+  adminNote: string;
+  reviewedByUid: string;
+  reviewedByName: string;
+  reviewedAt?: Timestamp;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface LabSlotReservationRecord {
+  id: string;
+  visitDate: string; // YYYY-MM-DD
+  sessionId: string;
+  status: LabVisitStatus;
+  isActiveSlot: boolean;
+  studentUid: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+

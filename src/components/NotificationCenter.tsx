@@ -122,6 +122,8 @@ export function NotificationToast({
               ? 'Buka Obrolan Grup'
               : notification.relatedId?.startsWith('permit_')
               ? 'Buka Pengajuan Izin'
+              : notification.relatedId?.startsWith('labv_')
+              ? 'Buka Kunjungan Lab'
               : 'Lihat Semua Notifikasi'}
           </button>
         </div>

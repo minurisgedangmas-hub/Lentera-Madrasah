@@ -17,6 +17,7 @@ import {
   Eye,
   FileCheck2,
   FileText,
+  FlaskConical,
   FolderKanban,
   GraduationCap,
   KeyRound,
@@ -90,6 +91,7 @@ import { ResetPasswordManagementView } from './ResetPasswordManagementView';
 import { ClassChatAndPermitView } from './ClassChatAndPermitView';
 import { SpmbReportView } from './SpmbReportView';
 import { TeacherSavingsCashView } from './TeacherSavingsCashView';
+import { LabVisitView } from './LabVisitView';
 import { AnimatedMetricValue, InteractiveKineticText } from './MotionPrimitives';
 
 type NavTab =
@@ -114,6 +116,7 @@ type NavTab =
   | 'reset_password'
   | 'change_own_password'
   | 'perizinan'
+  | 'kunjungan_lab'
   | 'grup_chat_siswa'
   | 'ruang_guru'
   | 'ruang_guru_chat';
@@ -219,6 +222,9 @@ export function DashboardWorkspace() {
     spmbRegistrants,
     studentSavingsTransactions,
     classCashTransactions,
+    labSessions,
+    labVisits,
+    labSlotReservations,
     loading,
     latestToast,
     dismissToast,
@@ -240,6 +246,7 @@ export function DashboardWorkspace() {
       if (tabParam === 'absensi') return 'absensi_pantau';
       if (tabParam === 'pengumuman') return 'pengumuman';
       if (tabParam === 'perizinan') return 'perizinan';
+      if (tabParam === 'kunjungan_lab') return 'kunjungan_lab';
       if (tabParam === 'grup_chat_siswa') return 'grup_chat_siswa';
       if (tabParam === 'ruang_guru_chat') {
         return profile?.role === 'siswa' || profile?.role === 'orangtua'
@@ -307,6 +314,12 @@ export function DashboardWorkspace() {
         if (!isParentOrStudentRole) {
           setChatInitialSubtab('permits');
           setRuangGuruMenuOpen(true);
+        }
+        return true;
+      }
+      if (tab === 'kunjungan_lab') {
+        if (effectiveRole === 'siswa' || effectiveRole === 'admin') {
+          setActiveTab('kunjungan_lab');
         }
         return true;
       }
@@ -574,6 +587,21 @@ export function DashboardWorkspace() {
     return pendingUsers + pendingMadrasahs;
   }, [isAdminAccount, allUsers, madrasahRegistrations]);
 
+  const pendingLabVisitsCount = useMemo(
+    () => labVisits.filter((v) => v.status === 'Menunggu').length,
+    [labVisits]
+  );
+
+  const acceptedStudentLabVisitsCount = useMemo(() => {
+    if (effectiveRole !== 'siswa' || !firebaseUser?.uid) return 0;
+    const studentIds = new Set(students.map((s) => s.id));
+    return labVisits.filter(
+      (v) =>
+        v.status === 'Diterima' &&
+        (studentIds.has(v.studentId) || v.studentUid === firebaseUser.uid)
+    ).length;
+  }, [effectiveRole, firebaseUser?.uid, students, labVisits]);
+
   const ruangGuruSubmenus = useMemo<
     Array<{
       id: NavTab;
@@ -699,6 +727,15 @@ export function DashboardWorkspace() {
         },
         ...(effectiveRole === 'siswa'
           ? [
+              {
+                id: 'kunjungan_lab' as NavTab,
+                label: 'Pendaftaran Kunjungan Lab',
+                section: 'utama' as NavSectionId,
+                icon: FlaskConical,
+                iconIdleClass: 'bg-emerald-500/20 text-emerald-300',
+                badgeCount:
+                  acceptedStudentLabVisitsCount > 0 ? acceptedStudentLabVisitsCount : undefined,
+              },
               {
                 id: 'grup_chat_siswa' as NavTab,
                 label: 'Grup Chat Siswa',
@@ -863,6 +900,14 @@ export function DashboardWorkspace() {
         badgeCount: spmbRegistrants.length > 0 ? spmbRegistrants.length : undefined,
       },
       {
+        id: 'kunjungan_lab' as NavTab,
+        label: 'Kunjungan Lab',
+        section: 'akademik' as NavSectionId,
+        icon: FlaskConical,
+        iconIdleClass: 'bg-cyan-500/20 text-cyan-300',
+        badgeCount: pendingLabVisitsCount > 0 ? pendingLabVisitsCount : undefined,
+      },
+      {
         id: 'keuangan' as NavTab,
         label: 'Keuangan Madrasah',
         section: 'keuangan_tu' as NavSectionId,
@@ -911,6 +956,8 @@ export function DashboardWorkspace() {
     scopedClassSchedules.length,
     scopedTeachingJournals.length,
     spmbRegistrants.length,
+    pendingLabVisitsCount,
+    acceptedStudentLabVisitsCount,
   ]);
 
   useEffect(() => {
@@ -922,7 +969,8 @@ export function DashboardWorkspace() {
         activeTab === 'keuangan' ||
         activeTab === 'administrasi' ||
         activeTab === 'backup_restore' ||
-        activeTab === 'admin'
+        activeTab === 'admin' ||
+        (activeTab === 'kunjungan_lab' && effectiveRole !== 'siswa')
       ) {
         setActiveTab('overview');
       }
@@ -930,7 +978,7 @@ export function DashboardWorkspace() {
         setSiswaSubmenu('daftar');
       }
     }
-  }, [isAdminView, activeTab, siswaSubmenu]);
+  }, [isAdminView, effectiveRole, activeTab, siswaSubmenu]);
 
   const groupedNavSections = useMemo(() => {
     return NAV_SECTIONS.map((sec) => ({
@@ -1672,6 +1720,7 @@ export function DashboardWorkspace() {
                 activeTab === 'jadwal_pelajaran' ||
                 activeTab === 'absensi_pantau' ||
                 activeTab === 'perizinan' ||
+                activeTab === 'kunjungan_lab' ||
                 activeTab === 'grup_chat_siswa' ||
                 activeTab === 'buku_nilai' ||
                 activeTab === 'kedisiplinan') &&
@@ -1686,6 +1735,9 @@ export function DashboardWorkspace() {
                     classes={classes}
                     classSchedules={classSchedules}
                     publicProfiles={publicProfiles}
+                    labSessions={labSessions}
+                    labVisits={labVisits}
+                    labSlotReservations={labSlotReservations}
                     initialTab={
                       activeTab === 'jadwal_pelajaran'
                         ? 'schedule'
@@ -1693,6 +1745,8 @@ export function DashboardWorkspace() {
                         ? 'attendance_monitor'
                         : activeTab === 'perizinan'
                         ? 'permits'
+                        : activeTab === 'kunjungan_lab' && effectiveRole === 'siswa'
+                        ? 'lab_visit'
                         : activeTab === 'grup_chat_siswa' && effectiveRole === 'siswa'
                         ? 'student_groups'
                         : activeTab === 'buku_nilai'
@@ -1703,6 +1757,15 @@ export function DashboardWorkspace() {
                     }
                   />
                 )}
+
+              {activeTab === 'kunjungan_lab' && isAdminView && (
+                <LabVisitView
+                  mode="admin"
+                  labSessions={labSessions}
+                  labVisits={labVisits}
+                  labSlotReservations={labSlotReservations}
+                />
+              )}
 
               {activeTab === 'overview' && canTeach && (
                 <TeacherOverview
@@ -1994,6 +2057,8 @@ export function DashboardWorkspace() {
           if (relatedId.startsWith('chat_') && canTeach) {
             setChatInitialSubtab('chat');
             handleNavigateTab('ruang_guru_chat');
+          } else if (relatedId.startsWith('labv_')) {
+            handleNavigateTab('kunjungan_lab');
           } else if (relatedId.startsWith('permit_')) {
             if (canTeach) {
               setChatInitialSubtab('permits');

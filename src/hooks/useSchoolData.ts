@@ -51,6 +51,9 @@ import {
   PublicSpmbRegistrantRecord,
   StudentSavingsRecord,
   ClassCashRecord,
+  LabSessionRecord,
+  LabVisitRecord,
+  LabSlotReservationRecord,
 } from '../types/school';
 
 function sortByCreatedDesc<T extends { createdAt?: { toMillis?: () => number } }>(items: T[]): T[] {
@@ -206,6 +209,9 @@ export function useSchoolData() {
   const [spmbRegistrants, setSpmbRegistrants] = useState<SpmbRegistrantRecord[]>([]);
   const [studentSavingsTransactions, setStudentSavingsTransactions] = useState<StudentSavingsRecord[]>([]);
   const [classCashTransactions, setClassCashTransactions] = useState<ClassCashRecord[]>([]);
+  const [labSessions, setLabSessions] = useState<LabSessionRecord[]>([]);
+  const [labVisits, setLabVisits] = useState<LabVisitRecord[]>([]);
+  const [labSlotReservations, setLabSlotReservations] = useState<LabSlotReservationRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [latestToast, setLatestToast] = useState<NotificationRecord | null>(null);
 
@@ -291,6 +297,9 @@ export function useSchoolData() {
       setSpmbRegistrants([]);
       setStudentSavingsTransactions([]);
       setClassCashTransactions([]);
+      setLabSessions([]);
+      setLabVisits([]);
+      setLabSlotReservations([]);
       setLoading(false);
       initialNotifLoadedRef.current = false;
       personalNotifLoadedRef.current = false;
@@ -932,6 +941,63 @@ export function useSchoolData() {
       setClassCashTransactions([]);
     }
 
+    // 16. Lab Visit Sessions, Registrations, and Non-PII Quota Reservations
+    const labSessionsQuery =
+      role === 'admin'
+        ? collection(db, 'labSessions')
+        : query(collection(db, 'labSessions'), where('isActive', '==', true));
+
+    unsubs.push(
+      onSnapshot(
+        labSessionsQuery,
+        (snap) => {
+          const rows = snap.docs.map((d) => ({ ...(d.data() as LabSessionRecord), id: d.id }));
+          rows.sort((a, b) => {
+            const orderDiff = (a.orderNo || 0) - (b.orderNo || 0);
+            return orderDiff !== 0 ? orderDiff : (a.startTime || '').localeCompare(b.startTime || '');
+          });
+          setLabSessions(rows);
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'labSessions')
+      )
+    );
+
+    if (role === 'admin' || role === 'siswa') {
+      const labVisitsQuery =
+        role === 'admin'
+          ? query(collection(db, 'labVisits'), orderBy('createdAt', 'desc'), limit(800))
+          : query(collection(db, 'labVisits'), where('studentUid', '==', uid), limit(200));
+
+      unsubs.push(
+        onSnapshot(
+          labVisitsQuery,
+          (snap) => {
+            setLabVisits(
+              sortByCreatedDesc(
+                snap.docs.map((d) => ({ ...(d.data() as LabVisitRecord), id: d.id }))
+              )
+            );
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'labVisits')
+        )
+      );
+
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'labSlotReservations'), where('isActiveSlot', '==', true), limit(1500)),
+          (snap) => {
+            setLabSlotReservations(
+              snap.docs.map((d) => ({ ...(d.data() as LabSlotReservationRecord), id: d.id }))
+            );
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'labSlotReservations')
+        )
+      );
+    } else {
+      setLabVisits([]);
+      setLabSlotReservations([]);
+    }
+
     return () => {
       unsubs.forEach((fn) => fn());
     };
@@ -995,6 +1061,9 @@ export function useSchoolData() {
       };
 
       const resolveUrl = (n: NotificationRecord) => {
+        if (n.relatedId?.startsWith('labv_')) {
+          return '/?tab=kunjungan_lab';
+        }
         if (n.relatedId?.startsWith('permit_')) {
           return profile?.role === 'orangtua' || profile?.role === 'siswa'
             ? '/?tab=perizinan'
@@ -1435,6 +1504,9 @@ export function useSchoolData() {
     spmbRegistrants,
     studentSavingsTransactions,
     classCashTransactions,
+    labSessions,
+    labVisits,
+    labSlotReservations,
     loading,
     latestToast,
     dismissToast: () => setLatestToast(null),

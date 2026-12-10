@@ -22,6 +22,7 @@ import {
   ShieldCheck,
   User,
   FileText,
+  FlaskConical,
   Bell,
   BellRing,
   Smartphone,
@@ -54,6 +55,9 @@ import {
   AttendanceRecord,
   ClassScheduleRecord,
   GradeRecord,
+  LabSessionRecord,
+  LabSlotReservationRecord,
+  LabVisitRecord,
   PublicProfile,
   SchoolClass,
   StudentRecord,
@@ -61,6 +65,7 @@ import {
 } from '../types/school';
 import { ClassScheduleView } from './ClassScheduleView';
 import { StudentChatGroupsView } from './StudentChatGroupsView';
+import { LabVisitView } from './LabVisitView';
 
 const ASSESSMENT_TYPE_LABELS: Record<AssessmentType, string> = {
   UH: 'Ulangan Harian (UH)',
@@ -88,6 +93,9 @@ export function StudentParentPortalView({
   classes = [],
   classSchedules = [],
   publicProfiles = [],
+  labSessions = [],
+  labVisits = [],
+  labSlotReservations = [],
   initialTab = 'overview',
 }: {
   mode: 'siswa' | 'orangtua';
@@ -99,6 +107,9 @@ export function StudentParentPortalView({
   classes?: SchoolClass[];
   classSchedules?: ClassScheduleRecord[];
   publicProfiles?: PublicProfile[];
+  labSessions?: LabSessionRecord[];
+  labVisits?: LabVisitRecord[];
+  labSlotReservations?: LabSlotReservationRecord[];
   initialTab?:
     | 'overview'
     | 'schedule'
@@ -106,6 +117,7 @@ export function StudentParentPortalView({
     | 'grades'
     | 'violations'
     | 'permits'
+    | 'lab_visit'
     | 'student_groups';
 }) {
   const [activeTab, setActiveTab] = useState<
@@ -115,6 +127,7 @@ export function StudentParentPortalView({
     | 'grades'
     | 'violations'
     | 'permits'
+    | 'lab_visit'
     | 'student_groups'
   >(initialTab);
   const { firebaseUser, profile } = useAuth();
@@ -249,6 +262,18 @@ export function StudentParentPortalView({
   const studentPermits = useMemo(
     () => permits.filter((p) => p.studentId === activeStudent?.id),
     [permits, activeStudent]
+  );
+
+  const acceptedLabCount = useMemo(
+    () =>
+      labVisits.filter(
+        (v) =>
+          v.status === 'Diterima' &&
+          (activeStudent
+            ? v.studentId === activeStudent.id || v.studentUid === firebaseUser?.uid
+            : v.studentUid === firebaseUser?.uid)
+      ).length,
+    [labVisits, activeStudent, firebaseUser?.uid]
   );
 
   const handleSubmitPermit = async (e: React.FormEvent) => {
@@ -607,6 +632,27 @@ export function StudentParentPortalView({
         {mode === 'siswa' && (
           <button
             type="button"
+            onClick={() => setActiveTab('lab_visit')}
+            className={`click-scale px-4 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-2 ${
+              activeTab === 'lab_visit'
+                ? 'bg-[#064E3B] text-white shadow-sm'
+                : 'bg-white text-[#5C6660] border border-[#DDD9CE] hover:bg-[#FAF8F2] hover:border-[#064E3B]/35'
+            }`}
+          >
+            <FlaskConical className="w-3.5 h-3.5" />
+            <span>Pendaftaran Kunjungan Lab</span>
+            {acceptedLabCount > 0 && (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-900 border border-emerald-300 text-[10px] font-bold">
+                <CheckCircle2 className="w-2.5 h-2.5" />
+                <span>Diterima ({acceptedLabCount})</span>
+              </span>
+            )}
+          </button>
+        )}
+
+        {mode === 'siswa' && (
+          <button
+            type="button"
             onClick={() => setActiveTab('student_groups')}
             className={`click-scale px-4 py-2 rounded-lg text-xs font-semibold transition-all cursor-pointer flex items-center gap-2 ${
               activeTab === 'student_groups'
@@ -625,6 +671,16 @@ export function StudentParentPortalView({
           </button>
         )}
       </div>
+
+      {activeTab === 'lab_visit' && mode === 'siswa' && (
+        <LabVisitView
+          mode="siswa"
+          activeStudent={activeStudent}
+          labSessions={labSessions}
+          labVisits={labVisits}
+          labSlotReservations={labSlotReservations}
+        />
+      )}
 
       {activeTab === 'student_groups' && mode === 'siswa' && (
         <StudentChatGroupsView
