@@ -38,6 +38,7 @@ const adminDb =
   firebaseConfig.firestoreDatabaseId && firebaseConfig.firestoreDatabaseId !== '(default)'
     ? getFirestore(adminApp, firebaseConfig.firestoreDatabaseId)
     : getFirestore(adminApp);
+let adminAuthAdminUnavailable = false;
 
 class HttpError extends Error {
   status: number;
@@ -117,25 +118,63 @@ function getAllCandidateEmails(cleanId: string, domain: string): string[] {
   return list;
 }
 
+function getErrorStatusFromCause(err: unknown): number | undefined {
+  if (!err || typeof err !== 'object') return undefined;
+  const obj = err as { status?: unknown; cause?: unknown; errorInfo?: unknown };
+  if (typeof obj.status === 'number') return obj.status;
+  if (obj.cause && typeof obj.cause === 'object') {
+    const causeObj = obj.cause as { status?: unknown; response?: { status?: unknown } };
+    if (typeof causeObj.status === 'number') return causeObj.status;
+    if (causeObj.response && typeof causeObj.response.status === 'number') {
+      return causeObj.response.status;
+    }
+  }
+  return undefined;
+}
+
+function isBackendAuthAdminUnavailableError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  if (err instanceof HttpError && err.status === 403) return true;
+  const errObj = err as { code?: unknown; message?: unknown; cause?: unknown };
+  const code = errObj.code !== undefined ? String(errObj.code) : '';
+  const msg = errObj.message !== undefined ? String(errObj.message) : '';
+  const causeMsg =
+    errObj.cause && typeof errObj.cause === 'object' && 'message' in errObj.cause
+      ? String((errObj.cause as { message?: unknown }).message || '')
+      : '';
+  const combinedMsg = `${msg} ${causeMsg}`;
+  const causeStatus = getErrorStatusFromCause(err);
+
+  if (
+    code === '7' ||
+    code === 'permission-denied' ||
+    code === 'auth/insufficient-permission' ||
+    combinedMsg.includes('PERMISSION_DENIED') ||
+    combinedMsg.includes('Missing or insufficient permissions') ||
+    combinedMsg.includes('insufficient permission') ||
+    combinedMsg.includes('identitytoolkit.googleapis.com') ||
+    combinedMsg.includes('SERVICE_DISABLED')
+  ) {
+    return true;
+  }
+  if (code === 'auth/internal-error' && (causeStatus === 403 || combinedMsg.includes('status 403'))) {
+    return true;
+  }
+  return false;
+}
+
 function formatBackendError(err: unknown): { status: number; message: string } {
   if (err instanceof HttpError) {
     return { status: err.status, message: err.message };
   }
   const errObj = typeof err === 'object' && err !== null ? (err as { code?: unknown; message?: unknown }) : null;
   const code = errObj?.code !== undefined ? String(errObj.code) : '';
-  const msg = errObj?.message !== undefined ? String(errObj.message) : 'Terjadi kesalahan pada server.';
 
-  if (
-    code === '7' ||
-    code === 'permission-denied' ||
-    msg.includes('PERMISSION_DENIED') ||
-    msg.includes('Missing or insufficient permissions') ||
-    msg.includes('insufficient permission')
-  ) {
+  if (isBackendAuthAdminUnavailableError(err)) {
     return {
       status: 403,
       message:
-        'Akses backend ke Firebase ditolak (PERMISSION_DENIED). Pastikan akun layanan preview sudah diberi peran Cloud Datastore User (roles/datastore.user) dan Firebase Authentication Admin (roles/firebaseauth.admin) di IAM proyek Google Cloud.',
+        'Akses backend ke Firebase Admin ditolak atau API Identity Toolkit belum aktif di proyek lingkungan pratinjau (403). Sistem otomatis beralih ke mode sinkronisasi portal.',
     };
   }
   if (code === 'auth/weak-password') {
@@ -462,9 +501,24 @@ async function resolveAndUpsertCanonicalAuthAccount(input: {
   canonicalEmail: string;
   staleUids: string[];
 }> {
+  if (adminAuthAdminUnavailable) {
+    throw new HttpError(
+      403,
+      'Manajemen Firebase Auth Admin pada server tidak tersedia di lingkungan pratinjau.'
+    );
+  }
+
   const canonicalEmail = `${input.cleanId}@${input.domain}`;
   const candidateEmails = getAllCandidateEmails(input.cleanId, input.domain);
-  const lookup = await adminAuth.getUsers(candidateEmails.map((email) => ({ email })));
+  let lookup;
+  try {
+    lookup = await adminAuth.getUsers(candidateEmails.map((email) => ({ email })));
+  } catch (err) {
+    if (isBackendAuthAdminUnavailableError(err)) {
+      adminAuthAdminUnavailable = true;
+    }
+    throw err;
+  }
 
   let canonicalUser: UserRecord | null = null;
   const revisionUsers: UserRecord[] = [];
@@ -477,22 +531,29 @@ async function resolveAndUpsertCanonicalAuthAccount(input: {
   }
 
   let effectiveUid: string;
-  if (canonicalUser) {
-    await adminAuth.updateUser(canonicalUser.uid, {
-      password: input.password,
-      displayName: input.displayName,
-      disabled: false,
-    });
-    effectiveUid = canonicalUser.uid;
-  } else {
-    const created = await adminAuth.createUser({
-      email: canonicalEmail,
-      password: input.password,
-      displayName: input.displayName,
-      emailVerified: false,
-      disabled: false,
-    });
-    effectiveUid = created.uid;
+  try {
+    if (canonicalUser) {
+      await adminAuth.updateUser(canonicalUser.uid, {
+        password: input.password,
+        displayName: input.displayName,
+        disabled: false,
+      });
+      effectiveUid = canonicalUser.uid;
+    } else {
+      const created = await adminAuth.createUser({
+        email: canonicalEmail,
+        password: input.password,
+        displayName: input.displayName,
+        emailVerified: false,
+        disabled: false,
+      });
+      effectiveUid = created.uid;
+    }
+  } catch (err) {
+    if (isBackendAuthAdminUnavailableError(err)) {
+      adminAuthAdminUnavailable = true;
+    }
+    throw err;
   }
 
   const staleUidSet = new Set<string>();
@@ -1069,12 +1130,26 @@ async function clearSingleStudentAuthAndLinks(input: {
     uidSet.add(existingUid);
   }
 
+  if (adminAuthAdminUnavailable) {
+    throw new HttpError(
+      403,
+      'Manajemen Firebase Auth Admin pada server tidak tersedia di lingkungan pratinjau.'
+    );
+  }
+
   if (isValidNisn(cleanNisn)) {
     const emails = getAllCandidateEmails(cleanNisn, NISN_DOMAIN);
-    const lookup = await adminAuth.getUsers(emails.map((email) => ({ email })));
-    for (const u of lookup.users) {
-      uidSet.add(u.uid);
-      await adminAuth.deleteUser(u.uid).catch(() => undefined);
+    try {
+      const lookup = await adminAuth.getUsers(emails.map((email) => ({ email })));
+      for (const u of lookup.users) {
+        uidSet.add(u.uid);
+        await adminAuth.deleteUser(u.uid).catch(() => undefined);
+      }
+    } catch (err) {
+      if (isBackendAuthAdminUnavailableError(err)) {
+        adminAuthAdminUnavailable = true;
+      }
+      throw err;
     }
   }
 
@@ -1272,6 +1347,9 @@ function createApp() {
             className: out.className,
           });
         } catch (err) {
+          if (isBackendAuthAdminUnavailableError(err)) {
+            throw err;
+          }
           const { message } = formatBackendError(err);
           failures.push({
             studentId,
@@ -1380,6 +1458,9 @@ function createApp() {
           });
           created.push(out);
         } catch (err) {
+          if (isBackendAuthAdminUnavailableError(err)) {
+            throw err;
+          }
           const { message } = formatBackendError(err);
           failed.push({
             teacherId,
@@ -1431,7 +1512,10 @@ function createApp() {
         try {
           const didClear = await clearSingleStudentAuthAndLinks({ caller, studentId });
           if (didClear) clearedCount++;
-        } catch {
+        } catch (err) {
+          if (isBackendAuthAdminUnavailableError(err)) {
+            throw err;
+          }
           failedCount++;
         }
       }
@@ -1483,11 +1567,20 @@ function createApp() {
           uidsToDelete.add(uDoc.id);
         }
 
-        // Delete Firebase Auth student accounts via Admin SDK
-        for (const uid of uidsToDelete) {
-          const authUser = await adminAuth.getUser(uid).catch(() => null);
-          if (authUser && (authUser.email || '').toLowerCase().endsWith(`@${NISN_DOMAIN}`)) {
-            await adminAuth.deleteUser(uid).catch(() => undefined);
+        // Delete Firebase Auth student accounts via Admin SDK when available
+        if (!adminAuthAdminUnavailable) {
+          for (const uid of uidsToDelete) {
+            try {
+              const authUser = await adminAuth.getUser(uid);
+              if (authUser && (authUser.email || '').toLowerCase().endsWith(`@${NISN_DOMAIN}`)) {
+                await adminAuth.deleteUser(uid).catch(() => undefined);
+              }
+            } catch (err) {
+              if (isBackendAuthAdminUnavailableError(err)) {
+                adminAuthAdminUnavailable = true;
+                break;
+              }
+            }
           }
         }
 

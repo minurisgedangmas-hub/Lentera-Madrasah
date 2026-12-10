@@ -1372,6 +1372,71 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "groupId", "classId", "senderUid", "senderName", "senderRole", "message", "createdAt", "updatedAt"]
+    },
+    "LabSession": {
+      "title": "LabSession",
+      "description": "Configurable laboratory visit session schedule and daily capacity quota managed by Admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sessionName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "labRoom": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "startTime": { "type": "string", "minLength": 5, "maxLength": 5, "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$" },
+        "endTime": { "type": "string", "minLength": 5, "maxLength": 5, "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$" },
+        "quota": { "type": "integer" },
+        "orderNo": { "type": "integer" },
+        "description": { "type": "string", "maxLength": 240 },
+        "isActive": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "sessionName", "labRoom", "startTime", "endTime", "quota", "orderNo", "description", "isActive", "createdBy", "createdAt", "updatedAt"]
+    },
+    "LabVisit": {
+      "title": "LabVisit",
+      "description": "Student laboratory visit registration record with session assignment and Admin approval status.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "nisn": { "type": "string", "maxLength": 20 },
+        "classId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "className": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "studentUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "visitDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "sessionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sessionName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "sessionTime": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "labRoom": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "purpose": { "type": "string", "minLength": 3, "maxLength": 300 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["Menunggu", "Diterima", "Ditolak", "Dibatalkan"] },
+        "adminNote": { "type": "string", "maxLength": 300 },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewedByName": { "type": "string", "maxLength": 100 },
+        "reviewedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "studentId", "studentName", "nisn", "classId", "className", "studentUid", "visitDate", "sessionId", "sessionName", "sessionTime", "labRoom", "purpose", "notes", "status", "adminNote", "reviewedByUid", "reviewedByName", "createdAt", "updatedAt"]
+    },
+    "LabSlotReservation": {
+      "title": "LabSlotReservation",
+      "description": "Non-PII daily session slot occupancy entry synchronized atomically with LabVisit for quota tracking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "visitDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "sessionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["Menunggu", "Diterima", "Ditolak", "Dibatalkan"] },
+        "isActiveSlot": { "type": "boolean" },
+        "studentUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "visitDate", "sessionId", "status", "isActiveSlot", "studentUid", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1506,6 +1571,24 @@
         "$ref": "StudentGroupMessage"
       },
       "description": "Real-time messages inside a student chat group"
+    },
+    "/labSessions/{sessionId}": {
+      "schema": {
+        "$ref": "LabSession"
+      },
+      "description": "Configurable laboratory visit sessions and daily quotas managed by Admin"
+    },
+    "/labVisits/{visitId}": {
+      "schema": {
+        "$ref": "LabVisit"
+      },
+      "description": "Student laboratory visit registrations with Admin approval status"
+    },
+    "/labSlotReservations/{visitId}": {
+      "schema": {
+        "$ref": "LabSlotReservation"
+      },
+      "description": "Non-PII daily session slot occupancy entries synced with labVisits"
     }
   }
 }

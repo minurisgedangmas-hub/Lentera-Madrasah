@@ -942,6 +942,62 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidLabSession(data) {
+      return data.keys().hasAll(['id', 'sessionName', 'labRoom', 'startTime', 'endTime', 'quota', 'orderNo', 'description', 'isActive', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'sessionName', 'labRoom', 'startTime', 'endTime', 'quota', 'orderNo', 'description', 'isActive', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isBoundedString(data.sessionName, 2, 80) &&
+        isBoundedString(data.labRoom, 2, 100) &&
+        data.startTime is string && data.startTime.size() == 5 && data.startTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$') &&
+        data.endTime is string && data.endTime.size() == 5 && data.endTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$') &&
+        data.quota is int && data.quota >= 1 && data.quota <= 200 &&
+        data.orderNo is int && data.orderNo >= 0 && data.orderNo <= 999 &&
+        isBoundedString(data.description, 0, 240) &&
+        data.isActive is bool &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLabVisit(data) {
+      return data.keys().hasAll(['id', 'studentId', 'studentName', 'nisn', 'classId', 'className', 'studentUid', 'visitDate', 'sessionId', 'sessionName', 'sessionTime', 'labRoom', 'purpose', 'notes', 'status', 'adminNote', 'reviewedByUid', 'reviewedByName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'studentId', 'studentName', 'nisn', 'classId', 'className', 'studentUid', 'visitDate', 'sessionId', 'sessionName', 'sessionTime', 'labRoom', 'purpose', 'notes', 'status', 'adminNote', 'reviewedByUid', 'reviewedByName', 'reviewedAt', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.studentId) &&
+        isBoundedString(data.studentName, 2, 100) &&
+        isBoundedString(data.nisn, 0, 20) &&
+        isValidId(data.classId) &&
+        isBoundedString(data.className, 1, 60) &&
+        isValidId(data.studentUid) &&
+        data.visitDate is string && data.visitDate.size() == 10 && data.visitDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        isValidId(data.sessionId) &&
+        isBoundedString(data.sessionName, 2, 80) &&
+        isBoundedString(data.sessionTime, 3, 40) &&
+        isBoundedString(data.labRoom, 2, 100) &&
+        isBoundedString(data.purpose, 3, 300) &&
+        isBoundedString(data.notes, 0, 300) &&
+        data.status in ['Menunggu', 'Diterima', 'Ditolak', 'Dibatalkan'] &&
+        isBoundedString(data.adminNote, 0, 300) &&
+        isBoundedString(data.reviewedByUid, 0, 128) &&
+        isBoundedString(data.reviewedByName, 0, 100) &&
+        (!('reviewedAt' in data) || data.reviewedAt is timestamp) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLabSlotReservation(data) {
+      return data.keys().hasAll(['id', 'visitDate', 'sessionId', 'status', 'isActiveSlot', 'studentUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'visitDate', 'sessionId', 'status', 'isActiveSlot', 'studentUid', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.visitDate is string && data.visitDate.size() == 10 && data.visitDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        isValidId(data.sessionId) &&
+        data.status in ['Menunggu', 'Diterima', 'Ditolak', 'Dibatalkan'] &&
+        data.isActiveSlot is bool &&
+        isValidId(data.studentUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // =========================================================================
     // Collection Rules
     // =========================================================================
@@ -2133,6 +2189,141 @@ service cloud.firestore {
             isStudentGroupManager(groupId)
           );
       }
+    }
+
+    match /labSessions/{sessionId} {
+      allow get: if isValidId(sessionId) && isSignedIn() && (isAdmin() || (resource != null && existing().isActive == true));
+      allow list: if isSignedIn() && (isAdmin() || resource.data.isActive == true);
+      allow create: if isValidId(sessionId) &&
+        isAdmin() &&
+        isValidLabSession(incoming()) &&
+        incoming().id == sessionId &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(sessionId) &&
+        isAdmin() &&
+        isValidLabSession(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['sessionName', 'labRoom', 'startTime', 'endTime', 'quota', 'orderNo', 'description', 'isActive', 'updatedAt']);
+      allow delete: if isValidId(sessionId) && isAdmin();
+    }
+
+    match /labVisits/{visitId} {
+      allow get: if isValidId(visitId) && isSignedIn() && (
+        isAdmin() ||
+        existing().studentUid == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        resource.data.studentUid == request.auth.uid
+      );
+      allow create: if isValidId(visitId) &&
+        isVerifiedOrNisnStudent() &&
+        isValidLabVisit(incoming()) &&
+        incoming().id == visitId &&
+        incoming().studentUid == request.auth.uid &&
+        incoming().status == 'Menunggu' &&
+        incoming().adminNote == '' &&
+        incoming().reviewedByUid == '' &&
+        incoming().reviewedByName == '' &&
+        !('reviewedAt' in incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/students/$(incoming().studentId)) &&
+        existsAfter(/databases/$(database)/documents/labSlotReservations/$(visitId)) &&
+        getAfter(/databases/$(database)/documents/labSlotReservations/$(visitId)).data.visitDate == incoming().visitDate &&
+        getAfter(/databases/$(database)/documents/labSlotReservations/$(visitId)).data.sessionId == incoming().sessionId &&
+        getAfter(/databases/$(database)/documents/labSlotReservations/$(visitId)).data.studentUid == incoming().studentUid &&
+        getAfter(/databases/$(database)/documents/labSlotReservations/$(visitId)).data.status == 'Menunggu' &&
+        getAfter(/databases/$(database)/documents/labSlotReservations/$(visitId)).data.isActiveSlot == true;
+      allow update: if isValidId(visitId) &&
+        isVerifiedOrNisnStudent() &&
+        isValidLabVisit(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().studentId == existing().studentId &&
+        incoming().studentUid == existing().studentUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isAdmin() &&
+            incoming().status in ['Menunggu', 'Diterima', 'Ditolak', 'Dibatalkan'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['visitDate', 'sessionId', 'sessionName', 'sessionTime', 'labRoom', 'status', 'adminNote', 'reviewedByUid', 'reviewedByName', 'reviewedAt', 'updatedAt'])
+          ) ||
+          (
+            existing().studentUid == request.auth.uid &&
+            existing().status == 'Menunggu' &&
+            incoming().status == 'Dibatalkan' &&
+            incoming().visitDate == existing().visitDate &&
+            incoming().sessionId == existing().sessionId &&
+            incoming().adminNote == existing().adminNote &&
+            incoming().reviewedByUid == existing().reviewedByUid &&
+            incoming().reviewedByName == existing().reviewedByName &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+            (
+              !existsAfter(/databases/$(database)/documents/labSlotReservations/$(visitId)) ||
+              (
+                getAfter(/databases/$(database)/documents/labSlotReservations/$(visitId)).data.status == 'Dibatalkan' &&
+                getAfter(/databases/$(database)/documents/labSlotReservations/$(visitId)).data.isActiveSlot == false
+              )
+            )
+          )
+        );
+      allow delete: if isValidId(visitId) && isAdmin();
+    }
+
+    match /labSlotReservations/{visitId} {
+      allow get: if isValidId(visitId) && isSignedIn() && (
+        isAdmin() ||
+        (resource != null && (existing().isActiveSlot == true || existing().studentUid == request.auth.uid))
+      );
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        resource.data.isActiveSlot == true ||
+        resource.data.studentUid == request.auth.uid
+      );
+      allow create: if isValidId(visitId) &&
+        (
+          isAdmin() ||
+          (
+            isVerifiedOrNisnStudent() &&
+            incoming().studentUid == request.auth.uid &&
+            incoming().status == 'Menunggu' &&
+            incoming().isActiveSlot == true
+          )
+        ) &&
+        isValidLabSlotReservation(incoming()) &&
+        incoming().id == visitId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/labVisits/$(visitId));
+      allow update: if isValidId(visitId) &&
+        isVerifiedOrNisnStudent() &&
+        isValidLabSlotReservation(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().studentUid == existing().studentUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['visitDate', 'sessionId', 'status', 'isActiveSlot', 'updatedAt'])
+          ) ||
+          (
+            existing().studentUid == request.auth.uid &&
+            existing().status == 'Menunggu' &&
+            incoming().status == 'Dibatalkan' &&
+            incoming().isActiveSlot == false &&
+            incoming().visitDate == existing().visitDate &&
+            incoming().sessionId == existing().sessionId &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'isActiveSlot', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(visitId) && isAdmin();
     }
   }
 }
