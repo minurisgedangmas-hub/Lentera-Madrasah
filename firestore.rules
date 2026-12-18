@@ -998,6 +998,52 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidReportCardHandoverEntry(item) {
+      return item is map &&
+        item.keys().hasAll(['studentId', 'nisn', 'studentName', 'pickupStatus', 'pickupDate', 'pickupPersonName', 'pickupRelation', 'returnStatus', 'returnDate', 'returnReceiverName', 'notes']) &&
+        item.keys().hasOnly(['studentId', 'nisn', 'studentName', 'pickupStatus', 'pickupDate', 'pickupPersonName', 'pickupRelation', 'returnStatus', 'returnDate', 'returnReceiverName', 'notes']) &&
+        isValidId(item.studentId) &&
+        isBoundedString(item.nisn, 0, 20) &&
+        isBoundedString(item.studentName, 1, 100) &&
+        item.pickupStatus in ['Belum Diambil', 'Sudah Diambil'] &&
+        item.pickupDate is string && (item.pickupDate.size() == 0 || (item.pickupDate.size() == 10 && item.pickupDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))) &&
+        isBoundedString(item.pickupPersonName, 0, 120) &&
+        item.pickupRelation in ['', 'Ayah', 'Ibu', 'Wali', 'Siswa', 'Saudara'] &&
+        item.returnStatus in ['Belum Dikembalikan', 'Sudah Diterima'] &&
+        item.returnDate is string && (item.returnDate.size() == 0 || (item.returnDate.size() == 10 && item.returnDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))) &&
+        isBoundedString(item.returnReceiverName, 0, 120) &&
+        isBoundedString(item.notes, 0, 200);
+    }
+
+    function isValidReportCardHandover(data) {
+      return data.keys().hasAll(['id', 'title', 'classId', 'className', 'semester', 'academicYear', 'scheduledPickupDate', 'scheduledReturnDate', 'homeroomTeacherUid', 'homeroomTeacherName', 'headmasterName', 'signaturePlace', 'notes', 'teacherUids', 'entryCount', 'pickedUpCount', 'returnedCount', 'entries', 'createdBy', 'createdByName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'title', 'classId', 'className', 'semester', 'academicYear', 'scheduledPickupDate', 'scheduledReturnDate', 'homeroomTeacherUid', 'homeroomTeacherName', 'headmasterName', 'signaturePlace', 'notes', 'teacherUids', 'entryCount', 'pickedUpCount', 'returnedCount', 'entries', 'createdBy', 'createdByName', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isBoundedString(data.title, 2, 180) &&
+        isValidId(data.classId) &&
+        isBoundedString(data.className, 1, 60) &&
+        data.semester in ['Ganjil', 'Genap'] &&
+        isBoundedString(data.academicYear, 4, 20) &&
+        data.scheduledPickupDate is string && data.scheduledPickupDate.size() == 10 && data.scheduledPickupDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        data.scheduledReturnDate is string && (data.scheduledReturnDate.size() == 0 || (data.scheduledReturnDate.size() == 10 && data.scheduledReturnDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))) &&
+        isBoundedString(data.homeroomTeacherUid, 0, 128) &&
+        isBoundedString(data.homeroomTeacherName, 1, 100) &&
+        isBoundedString(data.headmasterName, 0, 120) &&
+        isBoundedString(data.signaturePlace, 0, 100) &&
+        isBoundedString(data.notes, 0, 300) &&
+        isBoundedStringList(data.teacherUids, 20) &&
+        data.entryCount is int && data.entryCount >= 1 && data.entryCount <= 80 &&
+        data.pickedUpCount is int && data.pickedUpCount >= 0 && data.pickedUpCount <= 80 &&
+        data.returnedCount is int && data.returnedCount >= 0 && data.returnedCount <= 80 &&
+        data.entries is list && data.entries.size() >= 1 && data.entries.size() <= 80 &&
+        data.entries.size() == data.entryCount &&
+        isValidReportCardHandoverEntry(data.entries[0]) &&
+        isValidId(data.createdBy) &&
+        isBoundedString(data.createdByName, 1, 100) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // =========================================================================
     // Collection Rules
     // =========================================================================
@@ -2324,6 +2370,78 @@ service cloud.firestore {
           )
         );
       allow delete: if isValidId(visitId) && isAdmin();
+    }
+
+    match /reportCardHandovers/{handoverId} {
+      allow get: if isValidId(handoverId) && isSignedIn() && (
+        isAdmin() ||
+        (
+          isTeacher() &&
+          (
+            existing().createdBy == request.auth.uid ||
+            existing().homeroomTeacherUid == request.auth.uid ||
+            (('teacherUids' in existing()) && (request.auth.uid in existing().teacherUids)) ||
+            isAssignedToClass(existing().classId)
+          )
+        )
+      );
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        (
+          isTeacher() &&
+          (
+            resource.data.createdBy == request.auth.uid ||
+            resource.data.homeroomTeacherUid == request.auth.uid ||
+            (('teacherUids' in resource.data) && (request.auth.uid in resource.data.teacherUids))
+          )
+        )
+      );
+      allow create: if isValidId(handoverId) &&
+        isVerifiedOrNikTeacher() &&
+        isValidReportCardHandover(incoming()) &&
+        incoming().id == handoverId &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || (isTeacher() && isAssignedToClass(incoming().classId))) &&
+        exists(/databases/$(database)/documents/classes/$(incoming().classId));
+      allow update: if isValidId(handoverId) &&
+        isVerifiedOrNikTeacher() &&
+        isValidReportCardHandover(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().classId == existing().classId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isTeacher() &&
+            (
+              existing().createdBy == request.auth.uid ||
+              existing().homeroomTeacherUid == request.auth.uid ||
+              (('teacherUids' in existing()) && (request.auth.uid in existing().teacherUids)) ||
+              isAssignedToClass(existing().classId)
+            )
+          )
+        ) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'semester', 'academicYear', 'scheduledPickupDate', 'scheduledReturnDate',
+          'homeroomTeacherUid', 'homeroomTeacherName', 'headmasterName', 'signaturePlace',
+          'notes', 'teacherUids', 'entryCount', 'pickedUpCount', 'returnedCount', 'entries', 'updatedAt'
+        ]);
+      allow delete: if isValidId(handoverId) && (
+        isAdmin() ||
+        (
+          isTeacher() &&
+          (
+            existing().createdBy == request.auth.uid ||
+            existing().homeroomTeacherUid == request.auth.uid ||
+            (('teacherUids' in existing()) && (request.auth.uid in existing().teacherUids)) ||
+            isAssignedToClass(existing().classId)
+          )
+        )
+      );
     }
   }
 }
