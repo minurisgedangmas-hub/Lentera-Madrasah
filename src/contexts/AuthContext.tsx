@@ -151,6 +151,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         linkedStudentIds: matchingInvite ? matchingInvite.linkedStudentIds : [],
         classIds: matchingInvite ? matchingInvite.classIds : [],
         assignedSubjects: matchingInvite?.assignedSubjects || [],
+        lastLogin: serverTimestamp(),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       };
@@ -181,6 +182,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     const currentData = existingSnap.data() as UserProfile;
+
+    // Always update lastLogin timestamp
+    try {
+      await updateDoc(userRef, {
+        lastLogin: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      // Non-blocking
+    }
 
     // Claim invite if Google user was pending and now has a matching invite
     if (currentData.role === 'pending' && matchingInvite && user.emailVerified) {

@@ -87,14 +87,181 @@ export function resolveProofSignaturePlace(
   return 'Lumajang';
 }
 
+export function isKkgPhysicalProof(
+  proof: Pick<
+    PhysicalProofRecord,
+    'proofType' | 'proofTypeLabel' | 'title' | 'activityName' | 'notes'
+  >
+): boolean {
+  if (proof.proofType === 'transport_kegiatan') return true;
+  const haystack = [
+    proof.proofType,
+    proof.proofTypeLabel,
+    proof.title,
+    proof.activityName,
+    proof.notes,
+  ]
+    .filter(Boolean)
+    .join(' ');
+  return /\b(kkg|kkm|mgmp)\b|transport\s+kegiatan/i.test(haystack);
+}
+
+interface PdfDensityPreset {
+  topY: number;
+  bottomMargin: number;
+  titleFont: number;
+  titleLineStep: number;
+  instFont: number;
+  instStep: number;
+  addrFont: number;
+  addrStep: number;
+  metaFont: number;
+  metaStep: number;
+  tableHeaderH: number;
+  tableHeaderFont: number;
+  bodyFont: number;
+  bodyLineStep: number;
+  rowPadY: number;
+  minRowH: number;
+  totalH: number;
+  gapAfterTotal: number;
+  sigFont: number;
+  sigStep: number;
+  sigBlankGap: number;
+}
+
+const PDF_DENSITY_PRESETS: PdfDensityPreset[] = [
+  // Preset 0: Standard spacious layout
+  {
+    topY: 14,
+    bottomMargin: 10,
+    titleFont: 12,
+    titleLineStep: 5.2,
+    instFont: 10,
+    instStep: 4.5,
+    addrFont: 8.5,
+    addrStep: 4.5,
+    metaFont: 8.5,
+    metaStep: 4.6,
+    tableHeaderH: 11,
+    tableHeaderFont: 8,
+    bodyFont: 8.5,
+    bodyLineStep: 4.2,
+    rowPadY: 4.0,
+    minRowH: 9.5,
+    totalH: 8.5,
+    gapAfterTotal: 6,
+    sigFont: 9,
+    sigStep: 4.5,
+    sigBlankGap: 18,
+  },
+  // Preset 1: Compact (fits ~10-15 rows on 1 page)
+  {
+    topY: 10.5,
+    bottomMargin: 8,
+    titleFont: 11,
+    titleLineStep: 4.6,
+    instFont: 9.5,
+    instStep: 4.1,
+    addrFont: 8,
+    addrStep: 3.8,
+    metaFont: 8,
+    metaStep: 4.0,
+    tableHeaderH: 9.2,
+    tableHeaderFont: 7.5,
+    bodyFont: 8,
+    bodyLineStep: 3.6,
+    rowPadY: 3.0,
+    minRowH: 7.5,
+    totalH: 7.5,
+    gapAfterTotal: 4.5,
+    sigFont: 8.5,
+    sigStep: 4.0,
+    sigBlankGap: 14,
+  },
+  // Preset 2: Dense (fits ~16-21 rows on 1 page)
+  {
+    topY: 9,
+    bottomMargin: 7,
+    titleFont: 10.5,
+    titleLineStep: 4.2,
+    instFont: 9,
+    instStep: 3.8,
+    addrFont: 7.5,
+    addrStep: 3.5,
+    metaFont: 7.5,
+    metaStep: 3.6,
+    tableHeaderH: 8.2,
+    tableHeaderFont: 7,
+    bodyFont: 7.4,
+    bodyLineStep: 3.1,
+    rowPadY: 2.0,
+    minRowH: 6.0,
+    totalH: 6.5,
+    gapAfterTotal: 3.5,
+    sigFont: 8,
+    sigStep: 3.6,
+    sigBlankGap: 12,
+  },
+  // Preset 3: Ultra-Compact (fits ~22-28 rows on 1 page)
+  {
+    topY: 7.5,
+    bottomMargin: 6,
+    titleFont: 10,
+    titleLineStep: 3.9,
+    instFont: 8.5,
+    instStep: 3.5,
+    addrFont: 7,
+    addrStep: 3.2,
+    metaFont: 7.1,
+    metaStep: 3.3,
+    tableHeaderH: 7.4,
+    tableHeaderFont: 6.6,
+    bodyFont: 6.7,
+    bodyLineStep: 2.75,
+    rowPadY: 1.5,
+    minRowH: 4.9,
+    totalH: 5.8,
+    gapAfterTotal: 3.0,
+    sigFont: 7.5,
+    sigStep: 3.3,
+    sigBlankGap: 10,
+  },
+  // Preset 4: Max-Fit (fits up to ~38 rows on 1 page)
+  {
+    topY: 6.5,
+    bottomMargin: 5,
+    titleFont: 9.5,
+    titleLineStep: 3.6,
+    instFont: 8,
+    instStep: 3.2,
+    addrFont: 6.5,
+    addrStep: 2.9,
+    metaFont: 6.8,
+    metaStep: 3.0,
+    tableHeaderH: 6.8,
+    tableHeaderFont: 6.2,
+    bodyFont: 6.0,
+    bodyLineStep: 2.4,
+    rowPadY: 1.0,
+    minRowH: 4.0,
+    totalH: 5.2,
+    gapAfterTotal: 2.4,
+    sigFont: 7,
+    sigStep: 3.0,
+    sigBlankGap: 9,
+  },
+];
+
 function drawTableHeader(
   doc: jsPDF,
   startX: number,
   y: number,
   colWidths: number[],
-  headers: string[]
+  headers: string[],
+  headerH = 11,
+  fontSize = 8
 ): number {
-  const headerH = 11;
   doc.setFillColor(241, 245, 249);
   doc.setDrawColor(15, 23, 42);
   doc.setLineWidth(0.3);
@@ -110,13 +277,13 @@ function drawTableHeader(
 
   // Pass 2: Draw header labels in dark slate
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8);
+  doc.setFontSize(fontSize);
   doc.setTextColor(15, 23, 42);
   cx = startX;
   for (let i = 0; i < headers.length; i += 1) {
     const w = colWidths[i];
     const lines = doc.splitTextToSize(headers[i], w - 2.4) as string[];
-    const textY = lines.length > 1 ? y + 4.3 : y + 6.7;
+    const textY = lines.length > 1 ? y + headerH * 0.39 : y + headerH * 0.62;
     doc.text(lines, cx + w / 2, textY, { align: 'center' });
     cx += w;
   }
@@ -126,7 +293,8 @@ function drawTableHeader(
 export async function downloadPhysicalProofPdf(
   proof: PhysicalProofRecord,
   madrasahIdentity?: MadrasahIdentity | null,
-  customTemplates?: PhysicalProofTypeTemplate[]
+  customTemplates?: PhysicalProofTypeTemplate[],
+  options?: { fitOnePage?: boolean }
 ): Promise<void> {
   const doc = new jsPDF({
     orientation: 'landscape',
@@ -144,26 +312,109 @@ export async function downloadPhysicalProofPdf(
   const institutionAddress = madrasahIdentity?.alamat?.trim() || '';
   const extraTitles = customTemplates?.map((t) => t.defaultTitle);
   const displayTitle = resolveProofDisplayTitle(proof, extraTitles);
+  const recipients = proof.recipients || [];
+  const colWidths = [9, 48, 36, 12, 20, 26, 26, 22, 28, 42]; // Sum = 269mm
+  const headers = [
+    'No.',
+    'Nama Penerima',
+    'Jabatan / Tugas',
+    'Vol',
+    'Satuan',
+    'Honor / Satuan (Rp)',
+    'Jumlah Kotor (Rp)',
+    'Pot. PPh (Rp)',
+    'Jumlah Bersih (Rp)',
+    'Tanda Tangan Penerima',
+  ];
+
+  const shouldFitOnePage = options?.fitOnePage ?? isKkgPhysicalProof(proof);
+
+  const measureLayoutForPreset = (preset: PdfDensityPreset) => {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(preset.titleFont);
+    const titleLines = doc.splitTextToSize(displayTitle.toUpperCase(), usableW) as string[];
+
+    let headerEndY = preset.topY;
+    headerEndY += titleLines.length * preset.titleLineStep;
+    headerEndY += preset.instStep;
+    if (institutionAddress) {
+      headerEndY += preset.addrStep;
+    }
+    headerEndY += 1.5 + 4.5; // divider + gap
+    headerEndY += 3 * preset.metaStep + 1.5; // 3 meta rows + gap before table
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(preset.bodyFont);
+    const rowHeights = recipients.map((item) => {
+      const nameLines = doc.splitTextToSize(item.recipientName || '-', colWidths[1] - 3) as string[];
+      const roleLines = doc.splitTextToSize(item.roleTitle || '-', colWidths[2] - 3) as string[];
+      const maxLines = Math.max(1, nameLines.length, roleLines.length);
+      return Math.max(preset.minRowH, maxLines * preset.bodyLineStep + preset.rowPadY);
+    });
+
+    const rowsTotalH = rowHeights.reduce((sum, h) => sum + h, 0);
+    const sigTotalH = preset.sigStep * 3 + preset.sigBlankGap + 2;
+    const totalEndY =
+      headerEndY +
+      preset.tableHeaderH +
+      rowsTotalH +
+      preset.totalH +
+      preset.gapAfterTotal +
+      sigTotalH;
+
+    return {
+      titleLines,
+      rowHeights,
+      totalEndY,
+      maxAllowedY: pageH - preset.bottomMargin,
+    };
+  };
+
+  let activePreset = PDF_DENSITY_PRESETS[0];
+  let measured = measureLayoutForPreset(activePreset);
+
+  if (shouldFitOnePage) {
+    for (let pIdx = 0; pIdx < PDF_DENSITY_PRESETS.length; pIdx += 1) {
+      const candidate = PDF_DENSITY_PRESETS[pIdx];
+      const check = measureLayoutForPreset(candidate);
+      activePreset = candidate;
+      measured = check;
+      if (check.totalEndY <= check.maxAllowedY) {
+        break;
+      }
+    }
+
+    // If even the tightest preset slightly overflows (e.g. 34-45 rows), proportionally tighten row heights so it stays on 1 page
+    if (measured.totalEndY > measured.maxAllowedY && recipients.length > 0) {
+      const overflow = measured.totalEndY - measured.maxAllowedY;
+      const currentRowsH = measured.rowHeights.reduce((sum, h) => sum + h, 0);
+      const targetRowsH = currentRowsH - overflow;
+      if (targetRowsH >= recipients.length * 3.5) {
+        const ratio = targetRowsH / currentRowsH;
+        measured.rowHeights = measured.rowHeights.map((h) => Math.max(3.5, h * ratio));
+        measured.totalEndY = measured.maxAllowedY;
+      }
+    }
+  }
 
   // Document Title (without logo)
-  let y = 14;
+  let y = activePreset.topY;
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(12);
-  const titleLines = doc.splitTextToSize(displayTitle.toUpperCase(), usableW) as string[];
-  doc.text(titleLines, pageW / 2, y, { align: 'center' });
-  y += titleLines.length * 5.2;
+  doc.setFontSize(activePreset.titleFont);
+  doc.text(measured.titleLines, pageW / 2, y, { align: 'center' });
+  y += measured.titleLines.length * activePreset.titleLineStep;
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10);
+  doc.setFontSize(activePreset.instFont);
   doc.text(institutionName.toUpperCase(), pageW / 2, y, { align: 'center' });
-  y += 4.5;
+  y += activePreset.instStep;
 
   if (institutionAddress) {
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8.5);
+    doc.setFontSize(activePreset.addrFont);
     doc.text(institutionAddress, pageW / 2, y, { align: 'center' });
-    y += 4.5;
+    y += activePreset.addrStep;
   }
 
   // Divider line
@@ -171,7 +422,7 @@ export async function downloadPhysicalProofPdf(
   doc.setDrawColor(15, 23, 42);
   doc.setLineWidth(0.5);
   doc.line(marginX, y, marginX + usableW, y);
-  y += 5;
+  y += 4.5;
 
   // Metadata 2-column grid
   const leftX = marginX;
@@ -181,7 +432,7 @@ export async function downloadPhysicalProofPdf(
   const rightColonX = rightX + 30;
   const rightValX = rightColonX + 3;
 
-  doc.setFontSize(8.5);
+  doc.setFontSize(activePreset.metaFont);
   const metaRows: Array<{
     lLabel: string;
     lVal: string;
@@ -223,42 +474,44 @@ export async function downloadPhysicalProofPdf(
     const rLines = doc.splitTextToSize(row.rVal, usableW - (rightValX - marginX)) as string[];
     doc.text(rLines[0] || '-', rightValX, y);
 
-    y += 4.6;
+    y += activePreset.metaStep;
   }
 
-  y += 2;
+  y += 1.5;
 
-  const colWidths = [9, 48, 36, 12, 20, 26, 26, 22, 28, 42]; // Sum = 269mm
-  const headers = [
-    'No.',
-    'Nama Penerima',
-    'Jabatan / Tugas',
-    'Vol',
-    'Satuan',
-    'Honor / Satuan (Rp)',
-    'Jumlah Kotor (Rp)',
-    'Pot. PPh (Rp)',
-    'Jumlah Bersih (Rp)',
-    'Tanda Tangan Penerima',
-  ];
+  y = drawTableHeader(
+    doc,
+    marginX,
+    y,
+    colWidths,
+    headers,
+    activePreset.tableHeaderH,
+    activePreset.tableHeaderFont
+  );
 
-  y = drawTableHeader(doc, marginX, y, colWidths, headers);
+  const singlePageLock = shouldFitOnePage && measured.totalEndY <= measured.maxAllowedY + 0.5;
 
-  const recipients = proof.recipients || [];
   for (let idx = 0; idx < recipients.length; idx += 1) {
     const item = recipients[idx];
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8.5);
+    doc.setFontSize(activePreset.bodyFont);
 
     const nameLines = doc.splitTextToSize(item.recipientName || '-', colWidths[1] - 3) as string[];
     const roleLines = doc.splitTextToSize(item.roleTitle || '-', colWidths[2] - 3) as string[];
-    const maxLines = Math.max(1, nameLines.length, roleLines.length);
-    const rowH = Math.max(9.5, maxLines * 4.2 + 4);
+    const rowH = measured.rowHeights[idx] ?? activePreset.minRowH;
 
-    if (y + rowH > pageH - 22) {
+    if (!singlePageLock && y + rowH > pageH - 22) {
       doc.addPage();
-      y = 14;
-      y = drawTableHeader(doc, marginX, y, colWidths, headers);
+      y = activePreset.topY;
+      y = drawTableHeader(
+        doc,
+        marginX,
+        y,
+        colWidths,
+        headers,
+        activePreset.tableHeaderH,
+        activePreset.tableHeaderFont
+      );
     }
 
     let cx = marginX;
@@ -269,7 +522,11 @@ export async function downloadPhysicalProofPdf(
       cx += w;
     }
 
-    const midY = y + 5.6;
+    const midY = y + rowH * 0.62;
+    const topTextY =
+      nameLines.length > 1 || roleLines.length > 1
+        ? y + Math.min(activePreset.bodyLineStep + 0.6, rowH * 0.45)
+        : midY;
     cx = marginX;
 
     // 0: No
@@ -278,12 +535,20 @@ export async function downloadPhysicalProofPdf(
 
     // 1: Nama Penerima
     doc.setFont('helvetica', 'bold');
-    doc.text(nameLines, cx + 1.8, y + 4.8);
+    doc.text(
+      nameLines.length > 1 ? nameLines : nameLines[0] || '-',
+      cx + 1.8,
+      nameLines.length > 1 ? topTextY : midY
+    );
     cx += colWidths[1];
 
     // 2: Jabatan / Tugas
     doc.setFont('helvetica', 'normal');
-    doc.text(roleLines, cx + 1.8, y + 4.8);
+    doc.text(
+      roleLines.length > 1 ? roleLines : roleLines[0] || '-',
+      cx + 1.8,
+      roleLines.length > 1 ? topTextY : midY
+    );
     cx += colWidths[2];
 
     // 3: Vol
@@ -324,7 +589,7 @@ export async function downloadPhysicalProofPdf(
 
     // 9: Tanda Tangan Penerima (zig-zag left/right numbering)
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8);
+    doc.setFontSize(Math.max(5.8, activePreset.bodyFont - 0.5));
     const sigText = `${idx + 1}. ..............`;
     if (idx % 2 === 0) {
       doc.text(sigText, cx + 2, midY);
@@ -336,10 +601,10 @@ export async function downloadPhysicalProofPdf(
   }
 
   // Total Row
-  const totalH = 8.5;
-  if (y + totalH > pageH - 22) {
+  const totalH = activePreset.totalH;
+  if (!singlePageLock && y + totalH > pageH - 22) {
     doc.addPage();
-    y = 14;
+    y = activePreset.topY;
   }
 
   const labelSpanW = colWidths.slice(0, 6).reduce((a, b) => a + b, 0);
@@ -361,14 +626,15 @@ export async function downloadPhysicalProofPdf(
 
   // Pass 2: Draw total-row labels & values
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.5);
+  doc.setFontSize(activePreset.bodyFont);
   doc.setTextColor(15, 23, 42);
+  const totalTextY = y + totalH * 0.65;
 
   tx = marginX;
-  doc.text('JUMLAH TOTAL', tx + labelSpanW - 3, y + 5.6, { align: 'right' });
+  doc.text('JUMLAH TOTAL', tx + labelSpanW - 3, totalTextY, { align: 'right' });
   tx += labelSpanW;
 
-  doc.text(`Rp ${formatReceiptRupiahNumber(proof.totalGross)}`, tx + colWidths[6] - 1.8, y + 5.6, {
+  doc.text(`Rp ${formatReceiptRupiahNumber(proof.totalGross)}`, tx + colWidths[6] - 1.8, totalTextY, {
     align: 'right',
   });
   tx += colWidths[6];
@@ -376,19 +642,20 @@ export async function downloadPhysicalProofPdf(
   doc.text(
     proof.totalTax > 0 ? `Rp ${formatReceiptRupiahNumber(proof.totalTax)}` : '-',
     tx + colWidths[7] - 1.8,
-    y + 5.6,
+    totalTextY,
     { align: 'right' }
   );
   tx += colWidths[7];
 
-  doc.text(`Rp ${formatReceiptRupiahNumber(proof.totalNet)}`, tx + colWidths[8] - 1.8, y + 5.6, {
+  doc.text(`Rp ${formatReceiptRupiahNumber(proof.totalNet)}`, tx + colWidths[8] - 1.8, totalTextY, {
     align: 'right',
   });
 
-  y += totalH + 6;
+  y += totalH + activePreset.gapAfterTotal;
 
   // Signature block (Kepala & Bendahara)
-  if (y + 38 > pageH - 10) {
+  const sigNeededH = activePreset.sigStep * 3 + activePreset.sigBlankGap + 4;
+  if (!singlePageLock && y + sigNeededH > pageH - 10) {
     doc.addPage();
     y = 18;
   }
@@ -398,18 +665,18 @@ export async function downloadPhysicalProofPdf(
   const sigPlace = resolveProofSignaturePlace(proof.signaturePlace, madrasahIdentity);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9);
+  doc.setFontSize(activePreset.sigFont);
   doc.text('Mengetahui,', leftSigX, y);
   doc.text(`${sigPlace}, ${formatReceiptIndoDate(proof.proofDate)}`, rightSigX, y);
-  y += 4.5;
+  y += activePreset.sigStep;
 
   doc.text('Kepala Madrasah', leftSigX, y);
   doc.text('Bendahara', rightSigX, y);
-  y += 4.5;
+  y += activePreset.sigStep;
 
   doc.text(institutionName, leftSigX, y);
   doc.text(institutionName, rightSigX, y);
-  y += 18;
+  y += activePreset.sigBlankGap;
 
   doc.setFont('helvetica', 'bold');
   const headmasterText = proof.headmasterName || madrasahIdentity?.namaKepalaMadrasah || '-';

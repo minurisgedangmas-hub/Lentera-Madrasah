@@ -41,6 +41,7 @@ import {
 } from '../utils/financeExcel';
 import {
   downloadPhysicalProofPdf,
+  isKkgPhysicalProof,
   resolveProofDisplayTitle,
   resolveProofSignaturePlace,
 } from '../utils/physicalProofPdf';
@@ -183,15 +184,52 @@ export function PhysicalProofView({
     null
   );
   const [previewProof, setPreviewProof] = useState<PhysicalProofRecord | null>(null);
+  const [onePageMode, setOnePageMode] = useState(false);
   const [downloadingPdfId, setDownloadingPdfId] = useState<string | null>(null);
 
-  const handleDownloadPdf = async (proof: PhysicalProofRecord) => {
+  const openPreview = (proof: PhysicalProofRecord) => {
+    setPreviewProof(proof);
+    setOnePageMode(isKkgPhysicalProof(proof));
+  };
+
+  const handleDownloadPdf = async (proof: PhysicalProofRecord, explicitFitOnePage?: boolean) => {
     setDownloadingPdfId(proof.id);
     try {
-      await downloadPhysicalProofPdf(proof, madrasahIdentity, []);
+      const fitOnePage =
+        explicitFitOnePage !== undefined
+          ? explicitFitOnePage
+          : previewProof?.id === proof.id
+          ? onePageMode
+          : isKkgPhysicalProof(proof);
+      await downloadPhysicalProofPdf(proof, madrasahIdentity, [], { fitOnePage });
     } finally {
       setDownloadingPdfId(null);
     }
+  };
+
+  const handlePrintProof = () => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    const styleId = 'lentera-print-proof-page-rule';
+    let styleEl = document.getElementById(styleId) as HTMLStyleElement | null;
+    if (!styleEl) {
+      styleEl = document.createElement('style');
+      styleEl.id = styleId;
+      document.head.appendChild(styleEl);
+    }
+    styleEl.textContent =
+      '@media print { @page { size: A4 landscape; margin: 7mm 8mm; } }';
+    document.body.classList.add('printing-proof');
+
+    const cleanup = () => {
+      document.body.classList.remove('printing-proof');
+      const existing = document.getElementById(styleId);
+      if (existing) existing.remove();
+      window.removeEventListener('afterprint', cleanup);
+    };
+    window.addEventListener('afterprint', cleanup);
+    window.print();
+    // Fallback cleanup in case browser does not fire afterprint
+    window.setTimeout(cleanup, 1500);
   };
 
   // Teacher / staff suggestion directory
@@ -1007,10 +1045,11 @@ export function PhysicalProofView({
                     <button
                       type="button"
                       onClick={() => {
-                        const currentTitleLower = title.toLowerCase();
+                        const currentTitleLower = `${title} ${activityName}`.toLowerCase();
                         const isOperatorTarget = currentTitleLower.includes('operator') || currentTitleLower.endsWith('operator');
                         const isExtracurricularTarget = currentTitleLower.includes('ekstra') || currentTitleLower.includes('pembina');
                         const isCleaningTarget = currentTitleLower.includes('kebersihan') || currentTitleLower.includes('penjaga');
+                        const isKkgTarget = /\b(kkg|kkm|mgmp)\b|transport/i.test(currentTitleLower);
 
                         const sorted = [...proofs].sort((a, b) => {
                           const timeA = a.createdAt?.toMillis?.() || 0;
@@ -1021,11 +1060,23 @@ export function PhysicalProofView({
                         // Try to find a previous proof matching the same category / title type first
                         const matchedProof = sorted.find((p) => {
                           if (!p.recipients || p.recipients.length === 0) return false;
-                          const pt = (p.title || '').toLowerCase();
+                          const pt = `${p.title || ''} ${p.activityName || ''}`.toLowerCase();
+                          if (isKkgTarget && /\b(kkg|kkm|mgmp)\b|transport/i.test(pt)) return true;
                           if (isOperatorTarget && (pt.includes('operator') || pt.includes('tendik'))) return true;
                           if (isExtracurricularTarget && pt.includes('ekstra')) return true;
                           if (isCleaningTarget && (pt.includes('kebersihan') || pt.includes('penjaga'))) return true;
-                          if (!isOperatorTarget && !isExtracurricularTarget && !isCleaningTarget && !pt.includes('operator') && !pt.includes('ekstra') && !pt.includes('kebersihan')) return true;
+                          if (
+                            !isKkgTarget &&
+                            !isOperatorTarget &&
+                            !isExtracurricularTarget &&
+                            !isCleaningTarget &&
+                            !pt.includes('operator') &&
+                            !pt.includes('ekstra') &&
+                            !pt.includes('kebersihan') &&
+                            !/\b(kkg|kkm|mgmp)\b|transport/i.test(pt)
+                          ) {
+                            return true;
+                          }
                           return false;
                         });
 
@@ -1276,18 +1327,39 @@ export function PhysicalProofView({
         <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl overflow-hidden">
           <div className="no-print px-5 py-3.5 bg-[#F5F3EC] border-b border-[#EAE6DB] flex flex-wrap items-center justify-between gap-2.5">
             <div>
-              <h2 className="text-sm font-bold text-slate-900">
-                Pratinjau Dokumen Bukti Fisik Resmi
-              </h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-bold text-slate-900">
+                  Pratinjau Dokumen Bukti Fisik Resmi
+                </h2>
+                {isKkgPhysicalProof(previewProof) && (
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-900 border border-emerald-300 text-[10px] font-bold">
+                    KKG · Otomatis 1 Lembar
+                  </span>
+                )}
+              </div>
               <p className="text-[11px] text-slate-600">
-                Siap diunduh sebagai PDF (A4 Landscape), Ekspor Excel, atau dicetak langsung.
+                {onePageMode
+                  ? 'Mode 1 Lembar aktif: PDF & Cetak dipadatkan agar seluruh baris dan tanda tangan muat dalam 1 halaman A4 Landscape.'
+                  : 'Siap diunduh sebagai PDF (A4 Landscape), Ekspor Excel, atau dicetak langsung.'}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
+                onClick={() => setOnePageMode((prev) => !prev)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
+                  onePageMode
+                    ? 'bg-emerald-50 border-emerald-400 text-[#064E3B]'
+                    : 'bg-white border-[#D4CFC2] text-slate-700 hover:bg-[#F5F3EC]'
+                }`}
+              >
+                <CheckCircle2 className={`w-3.5 h-3.5 ${onePageMode ? 'text-[#064E3B]' : 'text-slate-400'}`} />
+                <span>{onePageMode ? '1 Lembar: Aktif' : 'Padatkan 1 Lembar'}</span>
+              </button>
+              <button
+                type="button"
                 disabled={downloadingPdfId === previewProof.id}
-                onClick={() => void handleDownloadPdf(previewProof)}
+                onClick={() => void handleDownloadPdf(previewProof, onePageMode)}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#064E3B] text-[#FAF8F2] text-xs font-semibold hover:bg-[#04392B] cursor-pointer disabled:opacity-60"
               >
                 <FileDown className="w-3.5 h-3.5" />
@@ -1308,7 +1380,7 @@ export function PhysicalProofView({
               </button>
               <button
                 type="button"
-                onClick={() => window.print()}
+                onClick={handlePrintProof}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#D4CFC2] bg-white text-slate-800 text-xs font-semibold hover:bg-[#F5F3EC] cursor-pointer"
               >
                 <Printer className="w-3.5 h-3.5" />
@@ -1327,9 +1399,21 @@ export function PhysicalProofView({
 
           {/* Printable A4 Sheet */}
           <div className="p-4 sm:p-6 bg-[#EFECE3] print:p-0 print:bg-white overflow-x-auto">
-            <div className="print-proof-sheet bg-white border border-slate-900 text-slate-950 p-6 sm:p-8 min-w-[780px] max-w-[1040px] mx-auto shadow-sm print:shadow-none print:border-none print:p-2">
-              <div className="text-center border-b-2 border-slate-900 pb-3 mb-4">
-                <h3 className="text-sm sm:text-base font-bold uppercase tracking-wide">
+            <div
+              className={`print-proof-sheet ${
+                onePageMode ? 'print-proof-onepage p-4 sm:p-5' : 'p-6 sm:p-8'
+              } bg-white border border-slate-900 text-slate-950 min-w-[780px] max-w-[1040px] mx-auto shadow-sm print:shadow-none print:border-none`}
+            >
+              <div
+                className={`text-center border-b-2 border-slate-900 ${
+                  onePageMode ? 'pb-2 mb-2.5' : 'pb-3 mb-4'
+                }`}
+              >
+                <h3
+                  className={`${
+                    onePageMode ? 'text-xs sm:text-sm' : 'text-sm sm:text-base'
+                  } font-bold uppercase tracking-wide`}
+                >
                   {resolveProofDisplayTitle(previewProof, [])}
                 </h3>
                 <p className="text-xs sm:text-sm font-bold uppercase mt-0.5">
@@ -1340,7 +1424,11 @@ export function PhysicalProofView({
                 )}
               </div>
 
-              <div className="grid grid-cols-2 gap-x-8 gap-y-1 text-xs mb-4">
+              <div
+                className={`grid grid-cols-2 gap-x-8 ${
+                  onePageMode ? 'gap-y-0.5 text-[11px] mb-2.5' : 'gap-y-1 text-xs mb-4'
+                }`}
+              >
                 <div className="flex gap-2">
                   <span className="w-32 shrink-0">Tahun / Periode</span>
                   <span>:</span>
@@ -1375,48 +1463,52 @@ export function PhysicalProofView({
                 </div>
               </div>
 
-              <table className="w-full border-collapse border border-slate-900 text-xs">
+              <table
+                className={`w-full border-collapse border border-slate-900 ${
+                  onePageMode ? 'text-[11px]' : 'text-xs'
+                }`}
+              >
                 <thead>
                   <tr className="bg-slate-100 text-center font-bold">
-                    <th className="border border-slate-900 py-2 px-1.5 w-9">No.</th>
-                    <th className="border border-slate-900 py-2 px-2">Nama Penerima</th>
-                    <th className="border border-slate-900 py-2 px-2">Jabatan / Tugas</th>
-                    <th className="border border-slate-900 py-2 px-1.5 w-12">Vol</th>
-                    <th className="border border-slate-900 py-2 px-1.5 w-16">Satuan</th>
-                    <th className="border border-slate-900 py-2 px-2 w-24">Honor / Satuan</th>
-                    <th className="border border-slate-900 py-2 px-2 w-24">Jumlah Kotor</th>
-                    <th className="border border-slate-900 py-2 px-2 w-20">PPh</th>
-                    <th className="border border-slate-900 py-2 px-2 w-28">Jumlah Bersih</th>
-                    <th className="border border-slate-900 py-2 px-2 w-40">Tanda Tangan</th>
+                    <th className={`border border-slate-900 px-1.5 w-9 ${onePageMode ? 'py-1' : 'py-2'}`}>No.</th>
+                    <th className={`border border-slate-900 px-2 ${onePageMode ? 'py-1' : 'py-2'}`}>Nama Penerima</th>
+                    <th className={`border border-slate-900 px-2 ${onePageMode ? 'py-1' : 'py-2'}`}>Jabatan / Tugas</th>
+                    <th className={`border border-slate-900 px-1.5 w-12 ${onePageMode ? 'py-1' : 'py-2'}`}>Vol</th>
+                    <th className={`border border-slate-900 px-1.5 w-16 ${onePageMode ? 'py-1' : 'py-2'}`}>Satuan</th>
+                    <th className={`border border-slate-900 px-2 w-24 ${onePageMode ? 'py-1' : 'py-2'}`}>Honor / Satuan</th>
+                    <th className={`border border-slate-900 px-2 w-24 ${onePageMode ? 'py-1' : 'py-2'}`}>Jumlah Kotor</th>
+                    <th className={`border border-slate-900 px-2 w-20 ${onePageMode ? 'py-1' : 'py-2'}`}>PPh</th>
+                    <th className={`border border-slate-900 px-2 w-28 ${onePageMode ? 'py-1' : 'py-2'}`}>Jumlah Bersih</th>
+                    <th className={`border border-slate-900 px-2 w-40 ${onePageMode ? 'py-1' : 'py-2'}`}>Tanda Tangan</th>
                   </tr>
                 </thead>
                 <tbody>
                   {previewProof.recipients.map((item, idx) => (
                     <tr key={idx}>
-                      <td className="border border-slate-900 py-2 px-1.5 text-center">{idx + 1}</td>
-                      <td className="border border-slate-900 py-2 px-2 font-semibold">
+                      <td className={`border border-slate-900 px-1.5 text-center ${onePageMode ? 'py-1' : 'py-2'}`}>{idx + 1}</td>
+                      <td className={`border border-slate-900 px-2 font-semibold ${onePageMode ? 'py-1' : 'py-2'}`}>
                         {item.recipientName}
                       </td>
-                      <td className="border border-slate-900 py-2 px-2">{item.roleTitle || '-'}</td>
-                      <td className="border border-slate-900 py-2 px-1.5 text-center">
+                      <td className={`border border-slate-900 px-2 ${onePageMode ? 'py-1' : 'py-2'}`}>{item.roleTitle || '-'}</td>
+                      <td className={`border border-slate-900 px-1.5 text-center ${onePageMode ? 'py-1' : 'py-2'}`}>
                         {item.volume}
                       </td>
-                      <td className="border border-slate-900 py-2 px-1.5 text-center">
+                      <td className={`border border-slate-900 px-1.5 text-center ${onePageMode ? 'py-1' : 'py-2'}`}>
                         {item.unitLabel}
                       </td>
-                      <td className="border border-slate-900 py-2 px-2 text-right font-mono">
+                      <td className={`border border-slate-900 px-2 text-right font-mono ${onePageMode ? 'py-1' : 'py-2'}`}>
                         {formatReceiptRupiahNumber(item.unitRate)}
                       </td>
-                      <td className="border border-slate-900 py-2 px-2 text-right font-mono">
+                      <td className={`border border-slate-900 px-2 text-right font-mono ${onePageMode ? 'py-1' : 'py-2'}`}>
                         {formatReceiptRupiahNumber(item.grossAmount)}
                       </td>
-                      <td className="border border-slate-900 py-2 px-2 text-right font-mono">
+                      <td className={`border border-slate-900 px-2 text-right font-mono ${onePageMode ? 'py-1' : 'py-2'}`}>
                         {item.taxAmount > 0 ? formatReceiptRupiahNumber(item.taxAmount) : '-'}
                       </td>
-                      <td className="border border-slate-900 py-2 px-2 text-right font-mono font-bold">
+                      <td className={`border border-slate-900 px-2 text-right font-mono font-bold ${onePageMode ? 'py-1' : 'py-2'}`}>
                         {formatReceiptRupiahNumber(item.netAmount)}
                       </td>
-                      <td className="border border-slate-900 py-2 px-2 text-[11px] font-mono">
+                      <td className={`border border-slate-900 px-2 text-[11px] font-mono ${onePageMode ? 'py-1' : 'py-2'}`}>
                         <div className={idx % 2 === 0 ? 'text-left' : 'text-right'}>
                           {idx + 1}. ................
                         </div>
@@ -1426,31 +1518,35 @@ export function PhysicalProofView({
                 </tbody>
                 <tfoot>
                   <tr className="bg-slate-100 font-bold">
-                    <td colSpan={6} className="border border-slate-900 py-2 px-2 text-right">
+                    <td colSpan={6} className={`border border-slate-900 px-2 text-right ${onePageMode ? 'py-1' : 'py-2'}`}>
                       JUMLAH TOTAL
                     </td>
-                    <td className="border border-slate-900 py-2 px-2 text-right font-mono">
+                    <td className={`border border-slate-900 px-2 text-right font-mono ${onePageMode ? 'py-1' : 'py-2'}`}>
                       Rp {formatReceiptRupiahNumber(previewProof.totalGross)}
                     </td>
-                    <td className="border border-slate-900 py-2 px-2 text-right font-mono">
+                    <td className={`border border-slate-900 px-2 text-right font-mono ${onePageMode ? 'py-1' : 'py-2'}`}>
                       {previewProof.totalTax > 0
                         ? `Rp ${formatReceiptRupiahNumber(previewProof.totalTax)}`
                         : '-'}
                     </td>
-                    <td className="border border-slate-900 py-2 px-2 text-right font-mono">
+                    <td className={`border border-slate-900 px-2 text-right font-mono ${onePageMode ? 'py-1' : 'py-2'}`}>
                       Rp {formatReceiptRupiahNumber(previewProof.totalNet)}
                     </td>
-                    <td className="border border-slate-900 py-2 px-2" />
+                    <td className={`border border-slate-900 px-2 ${onePageMode ? 'py-1' : 'py-2'}`} />
                   </tr>
                 </tfoot>
               </table>
 
-              <div className="flex justify-between items-start gap-6 mt-7 text-xs">
+              <div
+                className={`print-proof-sig flex justify-between items-start gap-6 ${
+                  onePageMode ? 'mt-4 text-[11px]' : 'mt-7 text-xs'
+                }`}
+              >
                 <div className="pl-6">
                   <p>Mengetahui,</p>
                   <p>Kepala Madrasah</p>
                   <p>{madrasahIdentity?.namaMadrasah || 'MI Nurul Islam Gedangmas'}</p>
-                  <div className="h-14" />
+                  <div className={`print-proof-sig-gap ${onePageMode ? 'h-10' : 'h-14'}`} />
                   <p className="font-bold underline underline-offset-2">
                     {previewProof.headmasterName || madrasahIdentity?.namaKepalaMadrasah || '-'}
                   </p>
@@ -1463,7 +1559,7 @@ export function PhysicalProofView({
                   </p>
                   <p>Bendahara</p>
                   <p>{madrasahIdentity?.namaMadrasah || 'MI Nurul Islam Gedangmas'}</p>
-                  <div className="h-14" />
+                  <div className={`print-proof-sig-gap ${onePageMode ? 'h-10' : 'h-14'}`} />
                   <p className="font-bold underline underline-offset-2">
                     {previewProof.treasurerName || '-'}
                   </p>
@@ -1550,9 +1646,16 @@ export function PhysicalProofView({
                         </p>
                       </td>
                       <td className="py-3 px-4 max-w-xs">
-                        <p className="font-semibold text-slate-900">
-                          {resolveProofDisplayTitle(proof, [])}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="font-semibold text-slate-900">
+                            {resolveProofDisplayTitle(proof, [])}
+                          </p>
+                          {isKkgPhysicalProof(proof) && (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[#064E3B] text-[10px] font-semibold">
+                              1 Lembar
+                            </span>
+                          )}
+                        </div>
                         <p className="text-[11px] text-slate-500 truncate mt-0.5">
                           {previewNames}
                           {extraCount > 0 ? ` (+${extraCount} lainnya)` : ''}
@@ -1602,7 +1705,7 @@ export function PhysicalProofView({
                           <div className="inline-flex items-center justify-end gap-1.5 relative">
                             <button
                               type="button"
-                              onClick={() => setPreviewProof(proof)}
+                              onClick={() => openPreview(proof)}
                               title="Pratinjau & Cetak Dokumen"
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#064E3B] text-[#FAF8F2] text-xs font-semibold hover:bg-[#04392B] cursor-pointer"
                             >

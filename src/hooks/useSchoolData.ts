@@ -54,6 +54,7 @@ import {
   LabSessionRecord,
   LabVisitRecord,
   LabSlotReservationRecord,
+  ReportCardHandoverRecord,
 } from '../types/school';
 
 function sortByCreatedDesc<T extends { createdAt?: { toMillis?: () => number } }>(items: T[]): T[] {
@@ -212,6 +213,7 @@ export function useSchoolData() {
   const [labSessions, setLabSessions] = useState<LabSessionRecord[]>([]);
   const [labVisits, setLabVisits] = useState<LabVisitRecord[]>([]);
   const [labSlotReservations, setLabSlotReservations] = useState<LabSlotReservationRecord[]>([]);
+  const [reportCardHandovers, setReportCardHandovers] = useState<ReportCardHandoverRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [latestToast, setLatestToast] = useState<NotificationRecord | null>(null);
 
@@ -300,6 +302,7 @@ export function useSchoolData() {
       setLabSessions([]);
       setLabVisits([]);
       setLabSlotReservations([]);
+      setReportCardHandovers([]);
       setLoading(false);
       initialNotifLoadedRef.current = false;
       personalNotifLoadedRef.current = false;
@@ -998,6 +1001,45 @@ export function useSchoolData() {
       setLabSlotReservations([]);
     }
 
+    // 17. Report Card Handovers (Daftar Pengambilan & Penerimaan Raport - Admin & Guru)
+    if (role === 'guru') {
+      attachMergedSnapshots<ReportCardHandoverRecord>(
+        [
+          query(collection(db, 'reportCardHandovers'), where('createdBy', '==', uid), limit(200)),
+          query(
+            collection(db, 'reportCardHandovers'),
+            where('homeroomTeacherUid', '==', uid),
+            limit(200)
+          ),
+          query(
+            collection(db, 'reportCardHandovers'),
+            where('teacherUids', 'array-contains', uid),
+            limit(200)
+          ),
+        ],
+        setReportCardHandovers,
+        'reportCardHandovers',
+        sortByCreatedDesc,
+        unsubs
+      );
+    } else if (role === 'admin') {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'reportCardHandovers'), orderBy('createdAt', 'desc'), limit(400)),
+          (snap) => {
+            setReportCardHandovers(
+              sortByCreatedDesc(
+                snap.docs.map((d) => ({ ...(d.data() as ReportCardHandoverRecord), id: d.id }))
+              )
+            );
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'reportCardHandovers')
+        )
+      );
+    } else {
+      setReportCardHandovers([]);
+    }
+
     return () => {
       unsubs.forEach((fn) => fn());
     };
@@ -1507,6 +1549,7 @@ export function useSchoolData() {
     labSessions,
     labVisits,
     labSlotReservations,
+    reportCardHandovers,
     loading,
     latestToast,
     dismissToast: () => setLatestToast(null),

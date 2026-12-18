@@ -940,6 +940,7 @@ export function AdminManagementView({
                 <th className="py-3 px-4">Nama</th>
                 <th className="py-3 px-4">Email</th>
                 <th className="py-3 px-4">Mapel / Anak Terkait</th>
+                <th className="py-3 px-4">Waktu Login Terakhir</th>
                 <th className="py-3 px-4">Peran Aktif</th>
                 <th className="py-3 px-4 text-right">Aksi</th>
               </tr>
@@ -947,7 +948,7 @@ export function AdminManagementView({
             <tbody className="divide-y divide-[#EFECE2] text-sm">
               {filteredUsers.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="py-8 text-center text-[#5C6660]">
+                  <td colSpan={6} className="py-8 text-center text-[#5C6660]">
                     Tidak ada pengguna terdaftar yang sesuai pencarian.
                   </td>
                 </tr>
@@ -969,6 +970,12 @@ export function AdminManagementView({
                         : st.studentUid !== u.uid;
                     });
                   const protectedAccount = isProtectedUser(u);
+                  const lastLoginDate = u.lastLogin?.toDate
+                    ? u.lastLogin.toDate().toLocaleString('id-ID', {
+                        dateStyle: 'medium',
+                        timeStyle: 'short',
+                      })
+                    : 'Belum tercatat';
 
                   return (
                     <tr key={u.uid} className="hover:bg-[#F5F3EC]/70 align-top">
@@ -1109,6 +1116,9 @@ export function AdminManagementView({
                         ) : (
                           <span className="text-xs text-[#8A928C]">-</span>
                         )}
+                      </td>
+                      <td className="py-3 px-4 font-mono text-xs text-[#4A5550]">
+                        {lastLoginDate}
                       </td>
                       <td className="py-3 px-4">
                         <select

@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Award,
   BellRing,
+  BookCheck,
   BookOpen,
   Building2,
   CalendarCheck,
@@ -92,6 +93,7 @@ import { ClassChatAndPermitView } from './ClassChatAndPermitView';
 import { SpmbReportView } from './SpmbReportView';
 import { TeacherSavingsCashView } from './TeacherSavingsCashView';
 import { LabVisitView } from './LabVisitView';
+import { ReportCardHandoverView } from './ReportCardHandoverView';
 import { AnimatedMetricValue, InteractiveKineticText } from './MotionPrimitives';
 
 type NavTab =
@@ -104,6 +106,7 @@ type NavTab =
   | 'jurnal_mengajar'
   | 'ujian_lms'
   | 'buku_nilai'
+  | 'daftar_raport'
   | 'kedisiplinan'
   | 'tabungan_kas'
   | 'spmb'
@@ -225,6 +228,7 @@ export function DashboardWorkspace() {
     labSessions,
     labVisits,
     labSlotReservations,
+    reportCardHandovers,
     loading,
     latestToast,
     dismissToast,
@@ -247,6 +251,7 @@ export function DashboardWorkspace() {
       if (tabParam === 'pengumuman') return 'pengumuman';
       if (tabParam === 'perizinan') return 'perizinan';
       if (tabParam === 'kunjungan_lab') return 'kunjungan_lab';
+      if (tabParam === 'daftar_raport') return 'daftar_raport';
       if (tabParam === 'grup_chat_siswa') return 'grup_chat_siswa';
       if (tabParam === 'ruang_guru_chat') {
         return profile?.role === 'siswa' || profile?.role === 'orangtua'
@@ -320,6 +325,13 @@ export function DashboardWorkspace() {
       if (tab === 'kunjungan_lab') {
         if (effectiveRole === 'siswa' || effectiveRole === 'admin') {
           setActiveTab('kunjungan_lab');
+        }
+        return true;
+      }
+      if (tab === 'daftar_raport') {
+        if (!isParentOrStudentRole) {
+          setActiveTab('daftar_raport');
+          setRuangGuruMenuOpen(true);
         }
         return true;
       }
@@ -544,6 +556,18 @@ export function DashboardWorkspace() {
     [classCashTransactions, assignedClassIdsSet]
   );
 
+  const scopedReportCardHandovers = useMemo(
+    () =>
+      assignedClassIdsSet
+        ? reportCardHandovers.filter(
+            (r) =>
+              assignedClassIdsSet.has(r.classId) ||
+              (firebaseUser?.uid ? r.createdBy === firebaseUser.uid || r.homeroomTeacherUid === firebaseUser.uid : false)
+          )
+        : reportCardHandovers,
+    [reportCardHandovers, assignedClassIdsSet, firebaseUser?.uid]
+  );
+
   const scopedClassSchedules = useMemo(() => {
     if (!assignedClassIdsSet || !profile) return classSchedules;
     return classSchedules.filter(
@@ -651,6 +675,13 @@ export function DashboardWorkspace() {
         iconIdleClass: 'bg-amber-500/20 text-amber-300',
       },
       {
+        id: 'daftar_raport',
+        label: 'Pengambilan & Penerimaan Raport',
+        icon: BookCheck,
+        iconIdleClass: 'bg-emerald-500/20 text-emerald-300',
+        badgeCount: scopedReportCardHandovers.length > 0 ? scopedReportCardHandovers.length : undefined,
+      },
+      {
         id: 'kedisiplinan',
         label: 'Buku Kedisiplinan & BK',
         icon: ShieldAlert,
@@ -679,7 +710,12 @@ export function DashboardWorkspace() {
           ]
         : []),
     ],
-    [isAdminView, scopedClassSchedules.length, scopedTeachingJournals.length]
+    [
+      isAdminView,
+      scopedClassSchedules.length,
+      scopedTeachingJournals.length,
+      scopedReportCardHandovers.length,
+    ]
   );
 
   const ruangGuruTabSet = useMemo(
@@ -1901,6 +1937,17 @@ export function DashboardWorkspace() {
                 />
               )}
 
+              {activeTab === 'daftar_raport' && canTeach && (
+                <ReportCardHandoverView
+                  handovers={scopedReportCardHandovers}
+                  classes={scopedClasses}
+                  students={scopedStudents}
+                  madrasahIdentity={madrasahIdentity}
+                  classTeacherUidsMap={classTeacherUidsMap}
+                  isAdmin={isAdminView}
+                />
+              )}
+
               {activeTab === 'kedisiplinan' && canTeach && (
                 <StudentDisciplineManagementView
                   classes={scopedClasses}
@@ -2300,29 +2347,6 @@ function TeacherOverview({
                 : 'Pantau perkembangan data siswa kelas yang Anda ampu, absensi bulanan, buku nilai, kedisiplinan, dan ujian LMS.'}
             </motion.p>
           </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <motion.button
-            type="button"
-            whileHover={{ scale: 1.1, y: -2 }}
-            whileTap={{ scale: 0.92 }}
-            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-            onClick={() => onNavigate('data_siswa')}
-            className="px-4 py-2 rounded-lg bg-[#D4A74A] text-[#062C21] text-sm font-semibold hover:bg-[#DFB763] transition-colors whitespace-nowrap cursor-pointer shadow-xs"
-          >
-            Data Siswa
-          </motion.button>
-          <motion.button
-            type="button"
-            whileHover={{ scale: 1.1, y: -2 }}
-            whileTap={{ scale: 0.92 }}
-            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-            onClick={() => onNavigate('ujian_lms')}
-            className="px-4 py-2 rounded-lg border border-[#2C6B57] bg-[#0B3A2C] text-[#FAF8F2] text-sm font-medium hover:bg-[#104A39] hover:border-[#D4A74A]/40 transition-colors whitespace-nowrap cursor-pointer"
-          >
-            Ujian LMS
-          </motion.button>
         </div>
       </motion.div>
 

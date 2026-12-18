@@ -44,6 +44,7 @@ const BACKUP_COLLECTIONS: Array<{
   { key: 'physicalProofTypes', label: 'Jenis Bukti Fisik (Kustom)', immutableOnUpdate: ['id', 'createdBy', 'createdByName', 'createdAt'] },
   { key: 'outgoingMails', label: 'Surat Keluar & SK', immutableOnUpdate: ['id', 'createdBy', 'createdByName', 'createdAt'] },
   { key: 'attendanceReportLinks', label: 'Tautan Laporan Absensi', immutableOnUpdate: ['id', 'createdBy', 'createdAt'] },
+  { key: 'reportCardHandovers', label: 'Daftar Pengambilan & Penerimaan Raport', immutableOnUpdate: ['id', 'classId', 'createdBy', 'createdAt'] },
   { key: 'publicProfiles', label: 'Profil Publik', immutableOnUpdate: ['uid'] },
   { key: 'roleInvites', label: 'Undangan Peran', immutableOnUpdate: ['email', 'createdBy', 'createdAt'] },
 ];
@@ -159,6 +160,7 @@ export function BackupRestoreView({ madrasahName }: { madrasahName?: string }) {
       case 'erkamPlans':
       case 'physicalProofs':
       case 'outgoingMails':
+      case 'reportCardHandovers':
         qRef = query(collection(db, colName), where('createdBy', '==', uid));
         break;
       default:

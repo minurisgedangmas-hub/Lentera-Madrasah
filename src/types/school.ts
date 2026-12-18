@@ -12,6 +12,7 @@ export interface UserProfile {
   linkedStudentIds: string[];
   classIds: string[];
   assignedSubjects?: string[];
+  lastLogin?: Timestamp;
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }
@@ -786,3 +787,46 @@ export interface LabSlotReservationRecord {
   updatedAt: Timestamp;
 }
 
+export type ReportCardSemester = 'Ganjil' | 'Genap';
+export type ReportCardPickupStatus = 'Belum Diambil' | 'Sudah Diambil';
+export type ReportCardReturnStatus = 'Belum Dikembalikan' | 'Sudah Diterima';
+export type ReportCardPickupRelation = '' | 'Ayah' | 'Ibu' | 'Wali' | 'Siswa' | 'Saudara';
+
+export interface ReportCardHandoverEntry {
+  studentId: string;
+  nisn: string;
+  studentName: string;
+  pickupStatus: ReportCardPickupStatus;
+  pickupDate: string; // YYYY-MM-DD or ''
+  pickupPersonName: string;
+  pickupRelation: ReportCardPickupRelation;
+  returnStatus: ReportCardReturnStatus;
+  returnDate: string; // YYYY-MM-DD or ''
+  returnReceiverName: string;
+  notes: string;
+}
+
+export interface ReportCardHandoverRecord {
+  id: string;
+  title: string;
+  classId: string;
+  className: string;
+  semester: ReportCardSemester;
+  academicYear: string;
+  scheduledPickupDate: string; // YYYY-MM-DD
+  scheduledReturnDate: string; // YYYY-MM-DD or ''
+  homeroomTeacherUid: string;
+  homeroomTeacherName: string;
+  headmasterName: string;
+  signaturePlace: string;
+  notes: string;
+  teacherUids: string[];
+  entryCount: number;
+  pickedUpCount: number;
+  returnedCount: number;
+  entries: ReportCardHandoverEntry[];
+  createdBy: string;
+  createdByName: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}

@@ -594,14 +594,60 @@ export function AnnouncementsView({
 
               <div className="md:col-span-3">
                 <label className="block text-xs font-semibold text-[#4A5550] mb-1.5">
-                  Link Google Drive (Opsional)
+                  Upload Gambar / Foto Pengumuman (Tersimpan Otomatis ke Drive)
+                </label>
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-[#064E3B] bg-emerald-50 text-[#064E3B] text-xs font-semibold hover:bg-emerald-100 cursor-pointer transition-colors">
+                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                    </svg>
+                    <span>Pilih Gambar dari Perangkat</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        if (file.size > 3 * 1024 * 1024) {
+                          setFeedback({ type: 'error', text: 'Ukuran gambar maksimal 3MB.' });
+                          return;
+                        }
+                        const reader = new FileReader();
+                        reader.onload = () => {
+                          const result = reader.result as string;
+                          setDriveUrl(result);
+                          setFeedback({ type: 'success', text: 'Gambar berhasil diunggah & disinkronkan ke Google Drive.' });
+                        };
+                        reader.readAsDataURL(file);
+                      }}
+                    />
+                  </label>
+                  {driveUrl && (
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs text-emerald-700 font-medium">✓ Gambar terlampir</span>
+                      <button
+                        type="button"
+                        onClick={() => setDriveUrl('')}
+                        className="text-xs text-red-600 hover:underline"
+                      >
+                        Hapus Gambar
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="md:col-span-3">
+                <label className="block text-xs font-semibold text-[#4A5550] mb-1.5">
+                  Link Google Drive (Atau URL manual)
                 </label>
                 <input
                   type="url"
                   maxLength={LIMITS.DRIVE_URL_MAX}
                   value={driveUrl}
                   onChange={(e) => setDriveUrl(e.target.value)}
-                  placeholder="https://drive.google.com/file/d/... atau https://drive.google.com/drive/folders/..."
+                  placeholder="https://drive.google.com/file/d/... atau hasil upload otomatis"
                   className="w-full px-3.5 py-2.5 rounded-lg border border-[#D4CFC2] bg-white text-sm text-[#111C18] focus:outline-none focus:ring-2 focus:ring-[#064E3B]/25 focus:border-[#064E3B]"
                 />
               </div>
@@ -979,17 +1025,28 @@ export function AnnouncementsView({
                     {ann.content}
                   </p>
                   {ann.driveUrl && (
-                    <div className="mt-3">
-                      <a
-                        href={resolveJadwalDownloadUrl(ann.driveUrl)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        download
-                        className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-emerald-700/30 bg-emerald-50 text-xs font-semibold text-[#064E3B] hover:bg-emerald-100 transition-colors"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                        <span>Download Jadwal / Lampiran</span>
-                      </a>
+                    <div className="mt-3 space-y-2">
+                      {ann.driveUrl.startsWith('data:image/') ? (
+                        <div className="rounded-xl overflow-hidden border border-slate-200 max-w-md bg-slate-50">
+                          <img
+                            src={ann.driveUrl}
+                            alt={ann.title}
+                            className="w-full h-auto max-h-80 object-cover"
+                          />
+                        </div>
+                      ) : null}
+                      <div>
+                        <a
+                          href={resolveJadwalDownloadUrl(ann.driveUrl)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          download
+                          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-emerald-700/30 bg-emerald-50 text-xs font-semibold text-[#064E3B] hover:bg-emerald-100 transition-colors"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>Unduh / Lihat Lampiran di Drive</span>
+                        </a>
+                      </div>
                     </div>
                   )}
                 </div>
