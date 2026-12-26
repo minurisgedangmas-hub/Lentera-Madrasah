@@ -93,6 +93,7 @@ import {
   LmsAnswerValue,
   LmsExamRecord,
   LmsExamSubmissionRecord,
+  LmsExamType,
   LmsQuestion,
   LmsQuestionType,
   TeachingJournalStatus,
@@ -3136,6 +3137,7 @@ export async function deleteOutgoingMail(record: OutgoingMailRecord) {
 export interface LmsExamInput {
   title: string;
   subject: string;
+  examType?: LmsExamType;
   classId: string;
   className: string;
   durationMinutes: number;
@@ -3342,6 +3344,7 @@ export async function createLmsExam(input: LmsExamInput) {
       id,
       title: clampString(input.title, 140),
       subject: clampString(input.subject, 60),
+      examType: input.examType || 'Sumatif Harian',
       classId: clampString(input.classId, 128),
       className: clampString(input.className, 60),
       durationMinutes: Math.max(5, Math.min(300, input.durationMinutes || 60)),
@@ -3370,6 +3373,7 @@ export async function updateLmsExam(examId: string, input: Partial<LmsExamInput>
     const patch: Record<string, unknown> = { updatedAt: serverTimestamp() };
     if (input.title !== undefined) patch.title = clampString(input.title, 140);
     if (input.subject !== undefined) patch.subject = clampString(input.subject, 60);
+    if (input.examType !== undefined) patch.examType = input.examType;
     if (input.classId !== undefined) patch.classId = clampString(input.classId, 128);
     if (input.className !== undefined) patch.className = clampString(input.className, 60);
     if (input.durationMinutes !== undefined) {
@@ -3535,12 +3539,19 @@ export async function syncExamSubmissionsToGrades(input: {
       classId: sanitizeIdToken(studentRecord?.classId || exam.classId, 'class_all'),
       className: clampString(studentRecord?.className || exam.className, 60),
       subject: clampString(exam.subject, 60),
-      assessmentType: 'UH',
-      title: clampString(`Ujian LMS: ${exam.title}`, 120),
+      assessmentType:
+        exam.examType === 'TKA' || exam.examType === 'Try Out TKA'
+          ? 'TKA'
+          : exam.examType === 'STS'
+          ? 'STS'
+          : exam.examType === 'SAS' || exam.examType === 'SAT'
+          ? 'SAS'
+          : 'UH',
+      title: clampString(`Ujian CBT: ${exam.title}`, 120),
       score: Math.max(0, Math.min(100, Math.round(sub.score))),
       maxScore: 100,
       notes: clampString(
-        `Nilai otomatis dari Ujian LMS (${exam.title}). Pelanggaran tab: ${sub.tabSwitches || 0}x`,
+        `Nilai otomatis dari Ujian CBT (${exam.title}). Pelanggaran tab: ${sub.tabSwitches || 0}x`,
         400
       ),
       semester: 'Genap 2026/2027',

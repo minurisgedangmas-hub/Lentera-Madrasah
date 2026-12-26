@@ -211,7 +211,7 @@ export function StudentNisnAccountModal({
   };
 
   const handleCopyCredential = async (cred: ProvisionedStudentCredential) => {
-    const text = `Kartu Login Portal & Ujian LMS ${madrasahName}\nNama: ${cred.fullName}\nKelas: ${cred.className}\nUsername (NISN): ${cred.nisn}\nPassword: ${cred.password}`;
+    const text = `Kartu Login Portal & Ujian CBT ${madrasahName}\nNama: ${cred.fullName}\nKelas: ${cred.className}\nUsername (NISN): ${cred.nisn}\nPassword: ${cred.password}`;
     try {
       await navigator.clipboard.writeText(text);
       setCopiedKey(cred.studentId);
@@ -268,7 +268,7 @@ export function StudentNisnAccountModal({
       doc.setTextColor(243, 216, 139);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(8);
-      doc.text('KARTU LOGIN PORTAL & UJIAN LMS', x + 4, y + 5.2);
+      doc.text('KARTU LOGIN PORTAL & UJIAN CBT', x + 4, y + 5.2);
       doc.setTextColor(255, 255, 255);
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(7.5);
@@ -333,7 +333,7 @@ export function StudentNisnAccountModal({
             </div>
             <div className="min-w-0">
               <p className="text-xs font-semibold text-[#F3D88B]">
-                Kredensial Portal &amp; Ujian LMS Siswa
+                Kredensial Portal &amp; Ujian CBT Siswa
               </p>
               <h2 className="font-display text-lg font-bold text-white truncate">
                 Buat Akun Login Siswa (Username NISN &amp; Password)

@@ -40,26 +40,32 @@ const DEFAULT_SUBJECTS = [
   'Bahasa Arab',
   'Bahasa Indonesia',
   'Matematika',
-  'IPA (Ilmu Pengetahuan Alam)',
-  'IPS (Ilmu Pengetahuan Sosial)',
+  'IPAS (Ilmu Pengetahuan Alam dan Sosial)',
   'Pendidikan Pancasila',
   'Seni Budaya',
   'PJOK',
   'Bahasa Inggris',
+  'TKA (Tes Kemampuan Akademik)',
 ];
 
 const ASSESSMENT_TYPE_LABELS: Record<AssessmentType, string> = {
-  UH: 'Ulangan Harian (UH)',
+  UH: 'Sumatif / Ulangan Harian (UH)',
+  STS: 'Sumatif Tengah Semester (STS)',
   UTS: 'Sumatif Tengah Semester (STS / UTS)',
+  SAS: 'Sumatif Akhir Semester (SAS)',
   UAS: 'Sumatif Akhir Semester (SAS / UAS)',
+  TKA: 'Tes Kemampuan Akademik (TKA)',
   Tugas: 'Tugas Mandiri / Kelompok',
   Praktik: 'Asesmen Praktik / Unjuk Kerja',
 };
 
 const ASSESSMENT_TYPE_BADGES: Record<AssessmentType, string> = {
   UH: 'bg-blue-50 text-blue-800 border-blue-200',
+  STS: 'bg-purple-50 text-purple-800 border-purple-200',
   UTS: 'bg-purple-50 text-purple-800 border-purple-200',
+  SAS: 'bg-emerald-50 text-emerald-800 border-emerald-200',
   UAS: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+  TKA: 'bg-fuchsia-50 text-fuchsia-800 border-fuchsia-200',
   Tugas: 'bg-amber-50 text-amber-800 border-amber-200',
   Praktik: 'bg-teal-50 text-teal-800 border-teal-200',
 };
@@ -491,9 +497,12 @@ export function AcademicGradesManagementView({
               className="w-full px-3 py-2 rounded-lg border border-[#D4CFC2] bg-white text-xs font-medium text-[#111C18]"
             >
               <option value="semua">Semua Asesmen</option>
-              <option value="UH">Ulangan Harian (UH)</option>
+              <option value="UH">Sumatif / Ulangan Harian (UH)</option>
+              <option value="STS">Sumatif Tengah Semester (STS)</option>
               <option value="UTS">Sumatif Tengah Semester (STS/UTS)</option>
+              <option value="SAS">Sumatif Akhir Semester (SAS)</option>
               <option value="UAS">Sumatif Akhir Semester (SAS/UAS)</option>
+              <option value="TKA">Tes Kemampuan Akademik (TKA)</option>
               <option value="Tugas">Tugas</option>
               <option value="Praktik">Praktik</option>
             </select>
@@ -654,9 +663,12 @@ export function AcademicGradesManagementView({
                     onChange={(e) => setBatchAssessmentType(e.target.value as AssessmentType)}
                     className="w-full px-3 py-2 rounded-lg border border-[#D4CFC2] bg-white text-xs font-semibold text-[#111C18]"
                   >
-                    <option value="UH">Ulangan Harian (UH)</option>
+                    <option value="UH">Sumatif / Ulangan Harian (UH)</option>
+                    <option value="STS">Sumatif Tengah Semester (STS)</option>
                     <option value="UTS">Sumatif Tengah Semester (STS/UTS)</option>
+                    <option value="SAS">Sumatif Akhir Semester (SAS)</option>
                     <option value="UAS">Sumatif Akhir Semester (SAS/UAS)</option>
+                    <option value="TKA">Tes Kemampuan Akademik (TKA)</option>
                     <option value="Tugas">Tugas</option>
                     <option value="Praktik">Praktik</option>
                   </select>
@@ -785,9 +797,12 @@ export function AcademicGradesManagementView({
                     onChange={(e) => setSingleAssessmentType(e.target.value as AssessmentType)}
                     className="w-full px-3 py-2 rounded-lg border border-[#D4CFC2] bg-white text-xs text-[#111C18]"
                   >
-                    <option value="UH">Ulangan Harian (UH)</option>
+                    <option value="UH">Sumatif / Ulangan Harian (UH)</option>
+                    <option value="STS">Sumatif Tengah Semester (STS)</option>
                     <option value="UTS">STS / UTS</option>
+                    <option value="SAS">Sumatif Akhir Semester (SAS)</option>
                     <option value="UAS">SAS / UAS</option>
+                    <option value="TKA">Tes Kemampuan Akademik (TKA)</option>
                     <option value="Tugas">Tugas</option>
                     <option value="Praktik">Praktik</option>
                   </select>

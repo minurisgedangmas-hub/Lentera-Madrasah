@@ -563,7 +563,7 @@ export function TeacherNikAccountsView({
             Akun Login Guru (NIK) &amp; Hak Akses Kelas
           </h1>
           <p className="text-xs sm:text-sm text-[#C6DDD4] mt-1 max-w-2xl">
-            Buat akun login guru menggunakan NIK dan tetapkan kelas yang diampu. Guru hanya dapat mengakses data siswa, absensi, nilai, BK, dan ujian LMS pada kelas yang diampunya.
+            Buat akun login guru menggunakan NIK dan tetapkan kelas yang diampu. Guru hanya dapat mengakses data siswa, pantau absensi, nilai, BK, dan Ujian CBT pada kelas yang diampunya.
           </p>
         </div>
 
@@ -1005,7 +1005,7 @@ export function TeacherNikAccountsView({
                   Pilih Kelas yang Diampu Guru <span className="text-red-600">*</span>
                 </p>
                 <p className="text-xs text-slate-600 mt-0.5">
-                  Guru hanya akan melihat data siswa, absensi, nilai, BK, dan ujian LMS pada kelas yang dicentang.
+                  Guru hanya akan melihat data siswa, pantau absensi, nilai, BK, dan Ujian CBT pada kelas yang dicentang.
                 </p>
               </div>
               <span className="text-xs font-mono font-semibold text-[#064E3B] whitespace-nowrap">
@@ -1321,7 +1321,7 @@ export function TeacherNikAccountsView({
 
             <div className="p-5 space-y-4">
               <p className="text-xs text-slate-600">
-                Pilih kelas yang dapat dikelola oleh guru ini. Data siswa, absensi, nilai, pelanggaran BK, dan ujian LMS pada kelas lain akan disembunyikan.
+                Pilih kelas yang dapat dikelola oleh guru ini. Data siswa, pantau absensi, nilai, pelanggaran BK, dan Ujian CBT pada kelas lain akan disembunyikan.
               </p>
 
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">

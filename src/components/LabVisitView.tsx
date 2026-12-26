@@ -919,7 +919,7 @@ export function LabVisitView({
                   maxLength={LIMITS.LAB_VISIT_PURPOSE_MAX}
                   value={purpose}
                   onChange={(e) => setPurpose(e.target.value)}
-                  placeholder="Contoh: Praktik mengetik, mengerjakan tugas IPA, atau membaca materi digital"
+                  placeholder="Contoh: Praktik mengetik, mengerjakan tugas IPAS, atau membaca materi digital"
                   className="w-full px-3.5 py-2 rounded-lg border border-[#D4CFC2] bg-white text-sm text-[#111C18]"
                 />
               </div>

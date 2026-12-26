@@ -1,3 +1,13 @@
+import {
+  ChannelSoundConfig,
+  RingtoneChannel,
+  ensureCustomAudioUrl,
+  extractCustomTrackId,
+  getCachedCustomAudioUrl,
+  getRingtoneSettings,
+  preloadCustomRingtones,
+} from './customRingtoneStore';
+
 const BASE_DOCUMENT_TITLE =
   'Lentera Madrasah — Portal Akademik Terpadu Madrasah Ibtidaiyah (MI)';
 const EXTERNAL_NOTIF_PREF_KEY = 'lentera_external_notif_enabled';
@@ -29,6 +39,7 @@ function getOrCreateAudioContext(): AudioContext | null {
 export function initNotificationAudioUnlock(): void {
   if (typeof window === 'undefined' || audioUnlockAttached) return;
   audioUnlockAttached = true;
+  void preloadCustomRingtones();
 
   const unlock = () => {
     try {
@@ -130,7 +141,7 @@ export function setExternalSoundEnabled(enabled: boolean): void {
   }
 }
 
-export type NotificationSoundKind = 'default' | 'absensi' | 'absensi_alert' | 'pengumuman' | 'nilai';
+export type NotificationSoundKind = 'default' | 'absensi' | 'absensi_alert' | 'pengumuman' | 'nilai' | 'alarm';
 
 interface ChimeToneSpec {
   freq: number;
@@ -140,7 +151,42 @@ interface ChimeToneSpec {
   wave: OscillatorType;
 }
 
-function getChimeNotes(kind: NotificationSoundKind): ChimeToneSpec[] {
+function getChimeNotes(kind: NotificationSoundKind, presetId = 'preset:system'): ChimeToneSpec[] {
+  if (presetId === 'preset:lonceng_madrasah') {
+    return [
+      { freq: 523.25, start: 0.0, duration: 0.28, gain: 0.28, wave: 'triangle' },
+      { freq: 659.25, start: 0.2, duration: 0.28, gain: 0.28, wave: 'triangle' },
+      { freq: 783.99, start: 0.4, duration: 0.42, gain: 0.3, wave: 'triangle' },
+      { freq: 1046.5, start: 0.62, duration: 0.55, gain: 0.26, wave: 'sine' },
+    ];
+  }
+  if (presetId === 'preset:kristal_lembut') {
+    return [
+      { freq: 880.0, start: 0.0, duration: 0.16, gain: 0.2, wave: 'sine' },
+      { freq: 1174.66, start: 0.12, duration: 0.2, gain: 0.22, wave: 'sine' },
+      { freq: 1567.98, start: 0.24, duration: 0.35, gain: 0.2, wave: 'sine' },
+    ];
+  }
+  if (presetId === 'preset:sirine_halus') {
+    return [
+      { freq: 740.0, start: 0.0, duration: 0.22, gain: 0.32, wave: 'triangle' },
+      { freq: 987.77, start: 0.24, duration: 0.26, gain: 0.34, wave: 'triangle' },
+      { freq: 740.0, start: 0.56, duration: 0.22, gain: 0.32, wave: 'triangle' },
+      { freq: 987.77, start: 0.8, duration: 0.32, gain: 0.34, wave: 'triangle' },
+    ];
+  }
+  if (kind === 'alarm' || presetId === 'preset:alarm_tegas') {
+    return [
+      { freq: 880.0, start: 0.0, duration: 0.14, gain: 0.34, wave: 'triangle' },
+      { freq: 1174.66, start: 0.13, duration: 0.14, gain: 0.34, wave: 'triangle' },
+      { freq: 1567.98, start: 0.26, duration: 0.22, gain: 0.36, wave: 'triangle' },
+      { freq: 1174.66, start: 0.56, duration: 0.14, gain: 0.34, wave: 'triangle' },
+      { freq: 1567.98, start: 0.69, duration: 0.28, gain: 0.38, wave: 'triangle' },
+      { freq: 880.0, start: 1.05, duration: 0.14, gain: 0.34, wave: 'triangle' },
+      { freq: 1174.66, start: 1.18, duration: 0.14, gain: 0.34, wave: 'triangle' },
+      { freq: 1567.98, start: 1.31, duration: 0.32, gain: 0.38, wave: 'triangle' },
+    ];
+  }
   if (kind === 'absensi_alert') {
     return [
       { freq: 783.99, start: 0, duration: 0.18, gain: 0.28, wave: 'triangle' },
@@ -161,15 +207,16 @@ function getChimeNotes(kind: NotificationSoundKind): ChimeToneSpec[] {
   ];
 }
 
-function scheduleChimeOnContext(ctx: AudioContext, notes: ChimeToneSpec[]): void {
+function scheduleChimeOnContext(ctx: AudioContext, notes: ChimeToneSpec[], volumeScale = 1): void {
   const now = ctx.currentTime;
+  const clampedScale = Math.max(0.05, Math.min(1, volumeScale));
   for (const note of notes) {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = note.wave;
     osc.frequency.setValueAtTime(note.freq, now + note.start);
     gain.gain.setValueAtTime(0.0001, now + note.start);
-    gain.gain.linearRampToValueAtTime(note.gain, now + note.start + 0.02);
+    gain.gain.linearRampToValueAtTime(Math.min(0.95, note.gain * clampedScale), now + note.start + 0.02);
     gain.gain.exponentialRampToValueAtTime(0.0008, now + note.start + note.duration);
     osc.connect(gain);
     gain.connect(ctx.destination);
@@ -245,12 +292,12 @@ function getFallbackWavBlobUrl(cacheKey: string, notes: ChimeToneSpec[]): string
 
 const activeAudioElements = new Set<HTMLAudioElement>();
 
-function playWavFallback(cacheKey: string, notes: ChimeToneSpec[]): void {
+function playWavFallback(cacheKey: string, notes: ChimeToneSpec[], volumeScale = 1): void {
   try {
     const url = getFallbackWavBlobUrl(cacheKey, notes);
     if (!url) return;
     const audio = new Audio(url);
-    audio.volume = 0.85;
+    audio.volume = Math.max(0.05, Math.min(1, 0.85 * volumeScale));
     activeAudioElements.add(audio);
     audio.onended = () => {
       activeAudioElements.delete(audio);
@@ -274,12 +321,12 @@ function playWavFallback(cacheKey: string, notes: ChimeToneSpec[]): void {
   }
 }
 
-function playNotesReliable(cacheKey: string, notes: ChimeToneSpec[]): void {
+function playNotesReliable(cacheKey: string, notes: ChimeToneSpec[], volumeScale = 1): void {
   try {
     const ctx = getOrCreateAudioContext();
     if (ctx) {
       if (ctx.state === 'running') {
-        scheduleChimeOnContext(ctx, notes);
+        scheduleChimeOnContext(ctx, notes, volumeScale);
         return;
       }
 
@@ -288,7 +335,7 @@ function playNotesReliable(cacheKey: string, notes: ChimeToneSpec[]): void {
         const fallbackTimer = window.setTimeout(() => {
           if (!handled) {
             handled = true;
-            playWavFallback(cacheKey, notes);
+            playWavFallback(cacheKey, notes, volumeScale);
           }
         }, 120);
 
@@ -299,16 +346,16 @@ function playNotesReliable(cacheKey: string, notes: ChimeToneSpec[]): void {
             handled = true;
             window.clearTimeout(fallbackTimer);
             if (ctx.state === 'running') {
-              scheduleChimeOnContext(ctx, notes);
+              scheduleChimeOnContext(ctx, notes, volumeScale);
             } else {
-              playWavFallback(cacheKey, notes);
+              playWavFallback(cacheKey, notes, volumeScale);
             }
           })
           .catch(() => {
             if (handled) return;
             handled = true;
             window.clearTimeout(fallbackTimer);
-            playWavFallback(cacheKey, notes);
+            playWavFallback(cacheKey, notes, volumeScale);
           });
         return;
       }
@@ -317,24 +364,326 @@ function playNotesReliable(cacheKey: string, notes: ChimeToneSpec[]): void {
     // Fallback below
   }
 
-  playWavFallback(cacheKey, notes);
+  playWavFallback(cacheKey, notes, volumeScale);
+}
+
+let activeNotifCustomAudio: HTMLAudioElement | null = null;
+let activeNotifCustomStopTimer: number | null = null;
+let activeReminderAudio: HTMLAudioElement | null = null;
+let activePreviewAudio: HTMLAudioElement | null = null;
+let activePreviewAudioEndedCb: (() => void) | null = null;
+
+export function stopNotificationAudio(): void {
+  if (typeof window === 'undefined') return;
+  if (activeNotifCustomStopTimer !== null) {
+    window.clearTimeout(activeNotifCustomStopTimer);
+    activeNotifCustomStopTimer = null;
+  }
+  if (activeNotifCustomAudio) {
+    try {
+      activeNotifCustomAudio.pause();
+      activeNotifCustomAudio.currentTime = 0;
+    } catch {
+      // Ignore
+    }
+    activeNotifCustomAudio = null;
+  }
+}
+
+export function stopTrackPreviewAudio(): void {
+  if (activePreviewAudio) {
+    try {
+      activePreviewAudio.pause();
+      activePreviewAudio.currentTime = 0;
+    } catch {
+      // Ignore
+    }
+    activePreviewAudio = null;
+  }
+  if (activePreviewAudioEndedCb) {
+    const cb = activePreviewAudioEndedCb;
+    activePreviewAudioEndedCb = null;
+    cb();
+  }
+}
+
+export function stopAllCustomAudioPlayback(): void {
+  stopNotificationAudio();
+  stopReminderRingtone();
+  stopTrackPreviewAudio();
+}
+
+export async function playCustomTrackPreview(
+  trackId: string,
+  options?: { volume?: number; onEnded?: () => void }
+): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  stopAllCustomAudioPlayback();
+  const url = await ensureCustomAudioUrl(trackId);
+  if (!url) return false;
+  try {
+    const audio = new Audio(url);
+    audio.volume = Math.max(0.05, Math.min(1, options?.volume ?? 0.9));
+    activePreviewAudio = audio;
+    activePreviewAudioEndedCb = options?.onEnded || null;
+    audio.onended = () => {
+      if (activePreviewAudio === audio) {
+        activePreviewAudio = null;
+      }
+      const cb = activePreviewAudioEndedCb;
+      activePreviewAudioEndedCb = null;
+      cb?.();
+    };
+    audio.onerror = () => {
+      if (activePreviewAudio === audio) {
+        activePreviewAudio = null;
+      }
+      const cb = activePreviewAudioEndedCb;
+      activePreviewAudioEndedCb = null;
+      cb?.();
+    };
+    await audio.play();
+    return true;
+  } catch {
+    stopTrackPreviewAudio();
+    return false;
+  }
+}
+
+function playCustomUrlForChannel(
+  url: string,
+  cfg: ChannelSoundConfig,
+  fallbackKind: NotificationSoundKind
+): void {
+  stopNotificationAudio();
+  try {
+    const audio = new Audio(url);
+    audio.volume = Math.max(0.05, Math.min(1, cfg.volume ?? 0.85));
+    activeNotifCustomAudio = audio;
+    const maxMs = Math.max(3000, (cfg.maxDurationSec || 10) * 1000);
+    activeNotifCustomStopTimer = window.setTimeout(() => {
+      stopNotificationAudio();
+    }, maxMs);
+    audio.onended = () => {
+      if (activeNotifCustomAudio === audio) {
+        stopNotificationAudio();
+      }
+    };
+    audio.onerror = () => {
+      if (activeNotifCustomAudio === audio) {
+        stopNotificationAudio();
+        playNotesReliable(`notif_${fallbackKind}`, getChimeNotes(fallbackKind, 'preset:system'), cfg.volume);
+      }
+    };
+    const p = audio.play();
+    if (p !== undefined) {
+      p.catch(() => {
+        stopNotificationAudio();
+        playNotesReliable(`notif_${fallbackKind}`, getChimeNotes(fallbackKind, 'preset:system'), cfg.volume);
+      });
+    }
+  } catch {
+    stopNotificationAudio();
+    playNotesReliable(`notif_${fallbackKind}`, getChimeNotes(fallbackKind, 'preset:system'), cfg.volume);
+  }
 }
 
 /**
- * Plays a distinct, pleasant chime using Web Audio API (with async resume support)
- * and a valid synthesized PCM WAV fallback.
+ * Plays a distinct chime or user-selected device audio file using configured settings.
  */
-export function playNotificationChime(kind: NotificationSoundKind = 'default'): void {
+export function playNotificationChime(
+  kind: NotificationSoundKind = 'default',
+  options?: { force?: boolean }
+): void {
   if (typeof window === 'undefined') return;
-  if (!isExternalSoundEnabled()) return;
+  const force = Boolean(options?.force);
+  if (!force && !isExternalSoundEnabled()) return;
 
   const nowMs = Date.now();
   const prevMs = lastChimePlayedAt.get(kind) || 0;
-  if (nowMs - prevMs < 280) return;
+  if (!force && nowMs - prevMs < 280) return;
   lastChimePlayedAt.set(kind, nowMs);
 
-  const notes = getChimeNotes(kind);
-  playNotesReliable(`notif_${kind}`, notes);
+  const channel: RingtoneChannel = kind === 'alarm' ? 'operator_alarm' : 'notif_info';
+  const cfg = getRingtoneSettings()[channel];
+  const trackId = extractCustomTrackId(cfg.sourceId);
+
+  if (cfg.vibrate && channel === 'notif_info') {
+    triggerDeviceVibration([160, 80, 160]);
+  }
+
+  if (trackId) {
+    const cachedUrl = getCachedCustomAudioUrl(trackId);
+    if (cachedUrl) {
+      playCustomUrlForChannel(cachedUrl, cfg, kind);
+      return;
+    }
+    void ensureCustomAudioUrl(trackId).then((resolvedUrl) => {
+      if (resolvedUrl) {
+        playCustomUrlForChannel(resolvedUrl, cfg, kind);
+      } else {
+        playNotesReliable(`notif_${kind}`, getChimeNotes(kind, 'preset:system'), cfg.volume);
+      }
+    });
+    return;
+  }
+
+  const presetId = cfg.sourceId || 'preset:system';
+  const notes = getChimeNotes(kind, presetId);
+  playNotesReliable(`notif_${kind}_${presetId}`, notes, cfg.volume);
+}
+
+export function previewChannelSound(channel: RingtoneChannel): void {
+  if (channel === 'operator_alarm') {
+    startReminderRingtone({ force: true, maxDurationMs: 8000 });
+  } else {
+    playNotificationChime('pengumuman', { force: true });
+  }
+}
+
+let activeRingtoneTimer: number | null = null;
+let activeRingtoneStopTimer: number | null = null;
+
+function triggerDeviceVibration(pattern: number[] = [350, 150, 350, 150, 500]): void {
+  if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
+  try {
+    navigator.vibrate(pattern);
+  } catch {
+    // Ignore vibration errors in restricted browsers/iframes
+  }
+}
+
+export function stopReminderRingtone(): void {
+  if (typeof window === 'undefined') return;
+  if (activeRingtoneTimer !== null) {
+    window.clearInterval(activeRingtoneTimer);
+    activeRingtoneTimer = null;
+  }
+  if (activeRingtoneStopTimer !== null) {
+    window.clearTimeout(activeRingtoneStopTimer);
+    activeRingtoneStopTimer = null;
+  }
+  if (activeReminderAudio) {
+    try {
+      activeReminderAudio.pause();
+      activeReminderAudio.currentTime = 0;
+    } catch {
+      // Ignore
+    }
+    activeReminderAudio = null;
+  }
+  if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+    try {
+      navigator.vibrate(0);
+    } catch {
+      // Ignore
+    }
+  }
+}
+
+/**
+ * Starts a repeating ringtone chime (or custom uploaded audio file) + mobile vibration
+ * for operator task reminders. Automatically stops after maxDurationMs unless stopped earlier.
+ */
+export function startReminderRingtone(options?: {
+  force?: boolean;
+  maxDurationMs?: number;
+  onAutoStop?: () => void;
+}): void {
+  if (typeof window === 'undefined') return;
+  const force = Boolean(options?.force);
+  if (!force && !isExternalSoundEnabled()) return;
+
+  stopReminderRingtone();
+
+  const cfg = getRingtoneSettings().operator_alarm;
+  const maxMs = Math.max(4000, options?.maxDurationMs ?? (cfg.maxDurationSec || 45) * 1000);
+  const trackId = extractCustomTrackId(cfg.sourceId);
+
+  const startPresetLoop = (presetId: string) => {
+    const notes = getChimeNotes('alarm', presetId);
+    const ringOnce = () => {
+      playNotesReliable(`notif_alarm_${presetId}`, notes, cfg.volume);
+      if (cfg.vibrate) {
+        triggerDeviceVibration([350, 150, 350, 150, 500]);
+      }
+    };
+
+    ringOnce();
+    if (cfg.loopAlarm) {
+      activeRingtoneTimer = window.setInterval(ringOnce, 2400);
+    }
+    activeRingtoneStopTimer = window.setTimeout(() => {
+      stopReminderRingtone();
+      options?.onAutoStop?.();
+    }, cfg.loopAlarm ? maxMs : 4000);
+  };
+
+  const startCustomAudio = (url: string, fallbackPresetId: string) => {
+    try {
+      const audio = new Audio(url);
+      audio.volume = Math.max(0.05, Math.min(1, cfg.volume ?? 0.95));
+      audio.loop = Boolean(cfg.loopAlarm);
+      activeReminderAudio = audio;
+
+      if (cfg.vibrate) {
+        triggerDeviceVibration([350, 150, 350, 150, 500]);
+        activeRingtoneTimer = window.setInterval(() => {
+          triggerDeviceVibration([350, 150, 350, 150, 500]);
+        }, 2800);
+      }
+
+      audio.onended = () => {
+        if (!cfg.loopAlarm && activeReminderAudio === audio) {
+          stopReminderRingtone();
+          options?.onAutoStop?.();
+        }
+      };
+
+      audio.onerror = () => {
+        if (activeReminderAudio === audio) {
+          stopReminderRingtone();
+          startPresetLoop(fallbackPresetId);
+        }
+      };
+
+      activeRingtoneStopTimer = window.setTimeout(() => {
+        stopReminderRingtone();
+        options?.onAutoStop?.();
+      }, maxMs);
+
+      const playPromise = audio.play();
+      if (playPromise !== undefined) {
+        playPromise.catch(() => {
+          if (activeReminderAudio === audio) {
+            stopReminderRingtone();
+            startPresetLoop(fallbackPresetId);
+          }
+        });
+      }
+    } catch {
+      stopReminderRingtone();
+      startPresetLoop(fallbackPresetId);
+    }
+  };
+
+  if (trackId) {
+    const cachedUrl = getCachedCustomAudioUrl(trackId);
+    if (cachedUrl) {
+      startCustomAudio(cachedUrl, 'preset:alarm_tegas');
+      return;
+    }
+    void ensureCustomAudioUrl(trackId).then((resolvedUrl) => {
+      if (resolvedUrl) {
+        startCustomAudio(resolvedUrl, 'preset:alarm_tegas');
+      } else {
+        startPresetLoop('preset:alarm_tegas');
+      }
+    });
+    return;
+  }
+
+  startPresetLoop(cfg.sourceId || 'preset:alarm_tegas');
 }
 
 /**
@@ -419,6 +768,9 @@ export interface ExternalNotificationPayload {
   silent?: boolean;
   soundKind?: NotificationSoundKind;
   requireInteraction?: boolean;
+  vibrate?: number[];
+  skipChime?: boolean;
+  actions?: Array<{ action: string; title: string }>;
 }
 
 export async function showExternalSystemNotification(
@@ -426,7 +778,7 @@ export async function showExternalSystemNotification(
   unreadCount?: number
 ): Promise<boolean> {
   // Play chime synchronously BEFORE any async badge/service-worker calls so there is zero delay
-  if (!payload.silent) {
+  if (!payload.silent && !payload.skipChime) {
     playNotificationChime(payload.soundKind || 'default');
   }
 
@@ -441,9 +793,14 @@ export async function showExternalSystemNotification(
     return false;
   }
 
+  const vibratePattern =
+    payload.vibrate ||
+    (payload.soundKind === 'alarm' ? [400, 150, 400, 150, 600] : [240, 100, 240]);
+
   const options: NotificationOptions & {
     renotify?: boolean;
     vibrate?: number[];
+    actions?: Array<{ action: string; title: string }>;
   } = {
     body: payload.message,
     icon: '/pwa-192x192.png',
@@ -452,8 +809,9 @@ export async function showExternalSystemNotification(
     renotify: true,
     silent: Boolean(payload.silent),
     requireInteraction: Boolean(payload.requireInteraction),
-    vibrate: [240, 100, 240],
+    vibrate: vibratePattern,
     data: { url: payload.url || '/?tab=notifikasi' },
+    ...(payload.actions && payload.actions.length > 0 ? { actions: payload.actions } : {}),
   };
 
   // 1. Prefer registration.showNotification directly (avoids duplicate popups & works in background PWA)
@@ -483,6 +841,8 @@ export async function showExternalSystemNotification(
             url: payload.url || '/?tab=notifikasi',
             silent: Boolean(payload.silent),
             requireInteraction: Boolean(payload.requireInteraction),
+            vibrate: vibratePattern,
+            actions: payload.actions || [],
           },
         });
         return true;

@@ -45,6 +45,8 @@ const BACKUP_COLLECTIONS: Array<{
   { key: 'outgoingMails', label: 'Surat Keluar & SK', immutableOnUpdate: ['id', 'createdBy', 'createdByName', 'createdAt'] },
   { key: 'attendanceReportLinks', label: 'Tautan Laporan Absensi', immutableOnUpdate: ['id', 'createdBy', 'createdAt'] },
   { key: 'reportCardHandovers', label: 'Daftar Pengambilan & Penerimaan Raport', immutableOnUpdate: ['id', 'classId', 'createdBy', 'createdAt'] },
+  { key: 'operatorTasks', label: 'List Kerjaan Operator', immutableOnUpdate: ['id', 'createdBy', 'createdByName', 'createdAt'] },
+  { key: 'driveLinks', label: 'Penyimpanan Link Drive', immutableOnUpdate: ['id', 'createdBy', 'createdByName', 'createdAt'] },
   { key: 'publicProfiles', label: 'Profil Publik', immutableOnUpdate: ['uid'] },
   { key: 'roleInvites', label: 'Undangan Peran', immutableOnUpdate: ['email', 'createdBy', 'createdAt'] },
 ];

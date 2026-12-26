@@ -43,7 +43,7 @@ export const DEFAULT_LAB_SESSIONS: Array<{
     endTime: '09:30',
     quota: 15,
     orderNo: 1,
-    description: 'Sesi pagi untuk praktikum TIK dasar, literasi digital, dan eksperimen IPA.',
+    description: 'Sesi pagi untuk praktikum TIK dasar, literasi digital, dan eksperimen IPAS.',
     isActive: true,
   },
   {

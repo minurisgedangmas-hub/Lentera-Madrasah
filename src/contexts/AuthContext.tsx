@@ -183,16 +183,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const currentData = existingSnap.data() as UserProfile;
 
-    // Always update lastLogin timestamp
-    try {
-      await updateDoc(userRef, {
-        lastLogin: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } catch {
-      // Non-blocking
-    }
-
     // Claim invite if Google user was pending and now has a matching invite
     if (currentData.role === 'pending' && matchingInvite && user.emailVerified) {
       try {
@@ -201,6 +191,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           linkedStudentIds: matchingInvite.linkedStudentIds,
           classIds: matchingInvite.classIds,
           assignedSubjects: matchingInvite.assignedSubjects || [],
+          lastLogin: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
         await setDoc(
@@ -220,6 +211,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         handleFirestoreError(err, OperationType.UPDATE, `users/${user.uid}`);
       }
       return;
+    }
+
+    // Record server login timestamp for returning users (all roles)
+    try {
+      await updateDoc(userRef, {
+        lastLogin: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (err) {
+      console.warn('Failed to update lastLogin timestamp:', err);
     }
 
     // Ensure publicProfile exists for verified Google users

@@ -55,6 +55,8 @@ import {
   LabVisitRecord,
   LabSlotReservationRecord,
   ReportCardHandoverRecord,
+  OperatorTaskRecord,
+  DriveLinkRecord,
 } from '../types/school';
 
 function sortByCreatedDesc<T extends { createdAt?: { toMillis?: () => number } }>(items: T[]): T[] {
@@ -214,6 +216,8 @@ export function useSchoolData() {
   const [labVisits, setLabVisits] = useState<LabVisitRecord[]>([]);
   const [labSlotReservations, setLabSlotReservations] = useState<LabSlotReservationRecord[]>([]);
   const [reportCardHandovers, setReportCardHandovers] = useState<ReportCardHandoverRecord[]>([]);
+  const [operatorTasks, setOperatorTasks] = useState<OperatorTaskRecord[]>([]);
+  const [driveLinks, setDriveLinks] = useState<DriveLinkRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [latestToast, setLatestToast] = useState<NotificationRecord | null>(null);
 
@@ -1040,6 +1044,40 @@ export function useSchoolData() {
       setReportCardHandovers([]);
     }
 
+    // 18. Operator Tasks (List Kerjaan Operator - Admin only)
+    if (role === 'admin') {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'operatorTasks'), orderBy('deadlineDate', 'asc'), limit(300)),
+          (snap) => {
+            setOperatorTasks(
+              snap.docs.map((d) => ({ ...(d.data() as OperatorTaskRecord), id: d.id }))
+            );
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'operatorTasks')
+        )
+      );
+    } else {
+      setOperatorTasks([]);
+    }
+
+    // 19. Drive Links (Penyimpanan Link Google Drive - Admin only)
+    if (role === 'admin') {
+      unsubs.push(
+        onSnapshot(
+          query(collection(db, 'driveLinks'), orderBy('createdAt', 'desc'), limit(200)),
+          (snap) => {
+            setDriveLinks(
+              snap.docs.map((d) => ({ ...(d.data() as DriveLinkRecord), id: d.id }))
+            );
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'driveLinks')
+        )
+      );
+    } else {
+      setDriveLinks([]);
+    }
+
     return () => {
       unsubs.forEach((fn) => fn());
     };
@@ -1550,6 +1588,8 @@ export function useSchoolData() {
     labVisits,
     labSlotReservations,
     reportCardHandovers,
+    operatorTasks,
+    driveLinks,
     loading,
     latestToast,
     dismissToast: () => setLatestToast(null),

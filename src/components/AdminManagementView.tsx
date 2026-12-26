@@ -140,6 +140,75 @@ export function AdminManagementView({
     [users]
   );
 
+  const [loginHistoryRole, setLoginHistoryRole] = useState<'all' | UserRole>('all');
+  const [loginHistorySearch, setLoginHistorySearch] = useState('');
+
+  const formatLoginTimestamp = (u: UserProfile): string => {
+    if (!u.lastLogin || typeof u.lastLogin.toDate !== 'function') return 'Belum tercatat';
+    const d = u.lastLogin.toDate();
+    return d.toLocaleString('id-ID', {
+      weekday: 'short',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+  };
+
+  const roleBadgeLabel = (role: UserRole): { label: string; className: string } => {
+    switch (role) {
+      case 'admin':
+        return { label: 'Admin', className: 'bg-[#064E3B] text-[#F3D88B]' };
+      case 'guru':
+        return { label: 'Guru', className: 'bg-violet-100 text-violet-800 border border-violet-200' };
+      case 'siswa':
+        return { label: 'Siswa', className: 'bg-sky-100 text-sky-800 border border-sky-200' };
+      case 'orangtua':
+        return { label: 'Orang Tua', className: 'bg-emerald-100 text-emerald-800 border border-emerald-200' };
+      default:
+        return { label: 'Pending', className: 'bg-amber-100 text-amber-800 border border-amber-200' };
+    }
+  };
+
+  const loginStats = useMemo(() => {
+    const now = new Date();
+    const todayKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
+    let recorded = 0;
+    let todayCount = 0;
+    users.forEach((u) => {
+      if (u.lastLogin && typeof u.lastLogin.toDate === 'function') {
+        recorded += 1;
+        const d = u.lastLogin.toDate();
+        if (`${d.getFullYear()}-${d.getMonth()}-${d.getDate()}` === todayKey) {
+          todayCount += 1;
+        }
+      }
+    });
+    return { total: users.length, recorded, todayCount };
+  }, [users]);
+
+  const loggedInUsers = useMemo(() => {
+    const q = loginHistorySearch.trim().toLowerCase();
+    return [...users]
+      .filter((u) => u.lastLogin && typeof u.lastLogin.toDate === 'function')
+      .filter((u) => {
+        if (loginHistoryRole !== 'all' && u.role !== loginHistoryRole) return false;
+        if (!q) return true;
+        return (
+          u.displayName.toLowerCase().includes(q) ||
+          u.email.toLowerCase().includes(q) ||
+          u.role.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => {
+        const msA = a.lastLogin?.toDate ? a.lastLogin.toDate().getTime() : 0;
+        const msB = b.lastLogin?.toDate ? b.lastLogin.toDate().getTime() : 0;
+        return msB - msA;
+      });
+  }, [users, loginHistoryRole, loginHistorySearch]);
+
   const filteredUsers = useMemo(() => {
     const q = userSearch.trim().toLowerCase();
     return [...users]
@@ -155,6 +224,9 @@ export function AdminManagementView({
       .sort((a, b) => {
         if (a.role === 'pending' && b.role !== 'pending') return -1;
         if (a.role !== 'pending' && b.role === 'pending') return 1;
+        const msA = a.lastLogin?.toDate ? a.lastLogin.toDate().getTime() : 0;
+        const msB = b.lastLogin?.toDate ? b.lastLogin.toDate().getTime() : 0;
+        if (msA !== msB) return msB - msA;
         return a.displayName.localeCompare(b.displayName, 'id-ID');
       });
   }, [users, userSearch, roleFilter]);
@@ -428,6 +500,103 @@ export function AdminManagementView({
           <span>{errorFeedback}</span>
         </div>
       )}
+
+      {/* Riwayat Pengguna yang Sudah Login */}
+      <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl overflow-hidden shadow-sm">
+        <div className="px-6 py-4 bg-[#062C21] text-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Clock className="w-5 h-5 text-[#F3D88B]" />
+            <div>
+              <h2 className="font-display text-base font-bold text-white">
+                Pengguna yang Sudah Login ({loginStats.recorded} dari {loginStats.total} akun)
+              </h2>
+              <p className="text-xs text-[#C6DDD4]">
+                Diurutkan dari waktu login paling baru · {loginStats.todayCount} pengguna aktif hari ini
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-[#8BB7A7] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={loginHistorySearch}
+                onChange={(e) => setLoginHistorySearch(e.target.value)}
+                placeholder="Cari nama / email..."
+                className="pl-8 pr-3 py-1.5 rounded-lg border border-[#2C6B57] bg-[#0B3A2C] text-xs text-white placeholder:text-[#8BB7A7] focus:outline-none focus:border-[#D4A74A]"
+              />
+            </div>
+            <select
+              value={loginHistoryRole}
+              onChange={(e) => setLoginHistoryRole(e.target.value as 'all' | UserRole)}
+              className="px-2.5 py-1.5 rounded-lg border border-[#2C6B57] bg-[#0B3A2C] text-xs font-medium text-white focus:outline-none focus:border-[#D4A74A]"
+            >
+              <option value="all">Semua Peran</option>
+              <option value="admin">Admin</option>
+              <option value="guru">Guru</option>
+              <option value="siswa">Siswa</option>
+              <option value="orangtua">Orang Tua</option>
+              <option value="pending">Pending</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="p-5">
+          {loggedInUsers.length === 0 ? (
+            <div className="py-6 text-center space-y-1">
+              <p className="text-sm font-medium text-[#111C18]">
+                Belum ada riwayat login yang cocok dengan filter ini.
+              </p>
+              <p className="text-xs text-[#5C6660]">
+                Waktu login otomatis tercatat setiap kali pengguna masuk atau membuka ulang aplikasi (termasuk akun Admin, Guru NIK, Siswa NISN, dan Orang Tua).
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto max-h-80 overflow-y-auto border border-[#EAE6DB] rounded-lg bg-white">
+              <table className="w-full text-left border-collapse">
+                <thead className="sticky top-0 bg-[#F5F3EC] border-b border-[#EAE6DB] text-xs font-semibold text-[#5C6660]">
+                  <tr>
+                    <th className="py-2.5 px-3 w-10 text-center">No</th>
+                    <th className="py-2.5 px-3">Nama Lengkap</th>
+                    <th className="py-2.5 px-3">Peran</th>
+                    <th className="py-2.5 px-3 hidden sm:table-cell">Email / Akun Login</th>
+                    <th className="py-2.5 px-3 text-right">Waktu Login Terakhir</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EFECE2] text-xs sm:text-sm">
+                  {loggedInUsers.map((u, idx) => {
+                    const badge = roleBadgeLabel(u.role);
+                    return (
+                      <tr key={`login-log-${u.uid}`} className="hover:bg-[#F7F5EE]">
+                        <td className="py-2.5 px-3 text-center font-mono text-xs text-slate-400 tabular-nums">
+                          {idx + 1}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <p className="font-semibold text-[#111C18]">{u.displayName}</p>
+                          <p className="text-[11px] text-[#5C6660] sm:hidden break-all">{u.email}</p>
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded text-[11px] font-semibold ${badge.className}`}
+                          >
+                            {badge.label}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 text-[#4A5550] text-xs hidden sm:table-cell break-all">
+                          {u.email}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono text-xs text-[#064E3B] font-semibold whitespace-nowrap tabular-nums">
+                          {formatLoginTimestamp(u)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
 
       {/* Persetujuan Pendaftaran Madrasah Baru */}
       <div className="bg-[#FCFBF8] border border-[#DDD9CE] rounded-xl overflow-hidden shadow-sm">
@@ -853,6 +1022,10 @@ export function AdminManagementView({
                     <div className="min-w-0">
                       <p className="font-semibold text-sm text-[#111C18] truncate">{u.displayName}</p>
                       <p className="text-xs text-[#4A5550] break-all">{u.email}</p>
+                      <p className="text-[11px] text-[#064E3B] font-medium mt-1 flex items-center gap-1">
+                        <Clock className="w-3 h-3 shrink-0" />
+                        <span className="font-mono tabular-nums">{formatLoginTimestamp(u)}</span>
+                      </p>
                       <p className="font-mono text-[10px] text-[#8A928C] truncate mt-0.5">{u.uid}</p>
                     </div>
                     <select
@@ -970,12 +1143,7 @@ export function AdminManagementView({
                         : st.studentUid !== u.uid;
                     });
                   const protectedAccount = isProtectedUser(u);
-                  const lastLoginDate = u.lastLogin?.toDate
-                    ? u.lastLogin.toDate().toLocaleString('id-ID', {
-                        dateStyle: 'medium',
-                        timeStyle: 'short',
-                      })
-                    : 'Belum tercatat';
+                  const lastLoginDate = formatLoginTimestamp(u);
 
                   return (
                     <tr key={u.uid} className="hover:bg-[#F5F3EC]/70 align-top">

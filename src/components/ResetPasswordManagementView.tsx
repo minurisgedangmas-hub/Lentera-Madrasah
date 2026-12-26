@@ -577,7 +577,7 @@ export function ResetPasswordManagementView({
     doc.setTextColor(30, 41, 59);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.5);
-    doc.text('CARA MASUK PORTAL & UJIAN LMS:', 12, 88);
+    doc.text('CARA MASUK PORTAL & UJIAN CBT:', 12, 88);
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7);

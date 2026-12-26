@@ -1305,7 +1305,7 @@ export async function downloadLmsQuestionTemplate(): Promise<void> {
   ];
 
   const wb = new ExcelJS.Workbook();
-  wb.creator = 'Lentera Madrasah LMS';
+  wb.creator = 'Lentera Madrasah CBT';
   wb.created = new Date();
 
   const wsTemplate = wb.addWorksheet('Template Soal', {
@@ -1437,7 +1437,7 @@ export async function downloadLmsQuestionTemplate(): Promise<void> {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'Template_Upload_Soal_LMS_MI.xlsx';
+  link.download = 'Format_Upload_Soal_CBT_MI.xlsx';
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
@@ -1574,7 +1574,7 @@ export function exportLmsExamResultsToExcel(
   });
 
   const headerMeta = [
-    ['REKAPITULASI HASIL UJIAN LMS MADRASAH'],
+    ['REKAPITULASI HASIL UJIAN CBT MADRASAH'],
     [`Judul Ujian: ${exam.title}`],
     [`Mata Pelajaran: ${exam.subject} | Kelas: ${exam.className}`],
     [`KKM / Nilai Kelulusan: ${exam.passingScore} | Durasi: ${exam.durationMinutes} Menit`],
@@ -1623,7 +1623,7 @@ export function exportLmsExamResultsToExcel(
   ]);
 
   const wsAnalysis = XLSX.utils.aoa_to_sheet([
-    ['ANALISIS BUTIR SOAL UJIAN LMS'],
+    ['ANALISIS BUTIR SOAL UJIAN CBT'],
     [`Ujian: ${exam.title} (${exam.subject})`],
     [`Jumlah Peserta Mengerjakan: ${submissions.length} Siswa`],
     [],

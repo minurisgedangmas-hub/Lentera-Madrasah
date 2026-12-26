@@ -1089,8 +1089,8 @@ export function TeachingJournalView({
                     }`}
                   >
                     {activeAttendanceSync.hasRecords
-                      ? `Tersinkron dengan Absensi Harian (${activeAttendanceSync.present} Hadir · ${activeAttendanceSync.absent} Tidak Hadir)`
-                      : 'Belum ada catatan Absensi Harian untuk kelas & tanggal ini'}
+                      ? `Tersinkron dengan Pantau Absensi (${activeAttendanceSync.present} Hadir · ${activeAttendanceSync.absent} Tidak Hadir)`
+                      : 'Belum ada catatan Pantau Absensi untuk kelas & tanggal ini'}
                   </span>
 
                   <div className="flex items-center gap-2">
@@ -1115,7 +1115,7 @@ export function TeachingJournalView({
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[#D4CFC2] bg-white text-[11px] font-semibold text-[#111C18] hover:bg-[#FAF8F2] cursor-pointer"
                       >
                         <span>
-                          {activeAttendanceSync.hasRecords ? 'Lihat Absensi' : 'Isi Absensi Harian'}
+                          {activeAttendanceSync.hasRecords ? 'Lihat Pantau Absensi' : 'Buka Link Pantau Absensi'}
                         </span>
                       </button>
                     )}

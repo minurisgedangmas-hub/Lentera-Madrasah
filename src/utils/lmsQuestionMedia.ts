@@ -53,7 +53,7 @@ export const LMS_PRESET_IMAGES: LmsPresetImage[] = [
   {
     id: 'preset:peta',
     title: 'Peta Kepulauan Nusantara & Kompas',
-    subject: 'IPS / PPKn',
+    subject: 'IPAS / Pendidikan Pancasila',
     description: 'Peta wilayah kepulauan Indonesia lengkap dengan arah mata angin dan nama pulau utama.',
     src: imgPeta,
   },

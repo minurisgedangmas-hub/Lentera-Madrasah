@@ -112,7 +112,7 @@ export interface StudentMutationRecord {
   updatedAt: Timestamp;
 }
 
-export type AssessmentType = 'Tugas' | 'UH' | 'UTS' | 'UAS' | 'Praktik';
+export type AssessmentType = 'Tugas' | 'UH' | 'STS' | 'UTS' | 'SAS' | 'UAS' | 'TKA' | 'Praktik';
 export type SemesterType = 'Ganjil 2026/2027' | 'Genap 2026/2027';
 
 export interface GradeRecord {
@@ -498,10 +498,20 @@ export interface LmsQuestion {
   points: number;
 }
 
+export type LmsExamType =
+  | 'Sumatif Harian'
+  | 'STS'
+  | 'SAS'
+  | 'SAT'
+  | 'TKA'
+  | 'Try Out TKA'
+  | 'Ujian Madrasah';
+
 export interface LmsExamRecord {
   id: string;
   title: string;
   subject: string;
+  examType?: LmsExamType;
   classId: string;
   className: string;
   durationMinutes: number;
@@ -830,3 +840,44 @@ export interface ReportCardHandoverRecord {
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }
+
+export type OperatorTaskStatus = 'Belum' | 'Sedang Dikerjakan' | 'Selesai';
+
+export interface OperatorTaskRecord {
+  id: string;
+  title: string;
+  notes: string;
+  deadlineDate: string; // YYYY-MM-DD
+  status: OperatorTaskStatus;
+  reminderEnabled: boolean;
+  reminderDate: string; // YYYY-MM-DD or ''
+  reminderTime: string; // HH:mm or ''
+  createdBy: string;
+  createdByName: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export type DriveLinkCategory =
+  | 'Arsip Madrasah'
+  | 'Keuangan & BOS'
+  | 'Akademik & Kurikulum'
+  | 'EMIS & Data'
+  | 'Surat & SK'
+  | 'Dokumentasi'
+  | 'Lainnya';
+
+export interface DriveLinkRecord {
+  id: string;
+  title: string;
+  url: string;
+  category: DriveLinkCategory;
+  notes: string;
+  isPinned: boolean;
+  createdBy: string;
+  createdByName: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+

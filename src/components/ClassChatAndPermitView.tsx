@@ -764,7 +764,7 @@ export function ClassChatAndPermitView({
                 Daftar Pengajuan Izin &amp; Sakit Siswa
               </h2>
               <p className="text-xs text-[#5C6660]">
-                Orang tua dapat mengajukan izin/sakit secara online; setelah disetujui wali kelas, absensi harian akan otomatis terupdate.
+                Orang tua dapat mengajukan izin/sakit secara online; setelah disetujui wali kelas, pantau absensi siswa akan otomatis terupdate.
               </p>
             </div>
 

@@ -544,7 +544,7 @@ export function ClassScheduleView({
           <p className="text-sm text-[#4A5550] mt-1">
             {readOnly
               ? 'Jadwal mata pelajaran mingguan per hari untuk kelas Anda di madrasah.'
-              : 'Atur jadwal mingguan per kelas & jam pelajaran yang terhubung langsung dengan pengisian Jurnal Mengajar dan Absensi Harian.'}
+              : 'Atur jadwal mingguan per kelas & jam pelajaran yang terhubung langsung dengan pengisian Jurnal Mengajar dan Link Pantau Absensi.'}
           </p>
         </div>
 

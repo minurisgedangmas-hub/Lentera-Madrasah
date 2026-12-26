@@ -6,6 +6,7 @@ import {
   CalendarCheck,
   Check,
   Megaphone,
+  Music,
   Smartphone,
   Volume2,
   VolumeX,
@@ -260,8 +261,10 @@ export function NotificationBellPopover({
 
 export function NotificationCenterPage({
   notifications,
+  onOpenRingtoneSettings,
 }: {
   notifications: NotificationRecord[];
+  onOpenRingtoneSettings?: () => void;
 }) {
   const { firebaseUser } = useAuth();
   const [filterType, setFilterType] = useState<'semua' | NotificationType>('semua');
@@ -302,7 +305,7 @@ export function NotificationCenterPage({
         unreadTotal
       );
       setStatusMessage(
-        'Izin notifikasi perangkat & suara peringatan aktif! Notifikasi absensi harian, nilai, dan pengumuman akan muncul di luar aplikasi.'
+        'Izin notifikasi perangkat & suara peringatan aktif! Notifikasi pantau absensi, nilai, dan pengumuman akan muncul di luar aplikasi.'
       );
     } else if (result === 'denied') {
       setStatusMessage(
@@ -390,7 +393,7 @@ export function NotificationCenterPage({
             Pusat Notifikasi Real-Time
           </h1>
           <p className="text-sm text-[#4A5550] mt-1">
-            Pembaruan otomatis untuk nilai mata pelajaran, absensi harian, dan pengumuman kegiatan madrasah.
+            Pembaruan otomatis untuk nilai mata pelajaran, pantau absensi, dan pengumuman kegiatan madrasah.
           </p>
         </div>
 
@@ -435,7 +438,7 @@ export function NotificationCenterPage({
                 </span>
               </div>
               <p className="text-xs sm:text-sm text-[#D4E7E0] mt-1 leading-relaxed">
-                Saat aplikasi sudah diinstal (PWA) ke layar utama HP atau desktop, notifikasi absensi harian, nilai, dan pengumuman akan muncul langsung di luar aplikasi disertai nada suara serta angka lencana pada ikon aplikasi.
+                Saat aplikasi sudah diinstal (PWA) ke layar utama HP atau desktop, notifikasi pantau absensi, nilai, dan pengumuman akan muncul langsung di luar aplikasi disertai nada suara serta angka lencana pada ikon aplikasi.
               </p>
             </div>
           </div>
@@ -453,6 +456,17 @@ export function NotificationCenterPage({
               {soundEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
               <span>{soundEnabled ? 'Suara Aktif' : 'Suara Senyap'}</span>
             </button>
+
+            {onOpenRingtoneSettings && (
+              <button
+                type="button"
+                onClick={onOpenRingtoneSettings}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0B3A2C] hover:bg-[#104A39] text-[#F3D88B] border border-[#2C6B57] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Music className="w-3.5 h-3.5" />
+                <span>Atur Nada Dering</span>
+              </button>
+            )}
 
             {permission === 'default' && (
               <button
@@ -484,7 +498,7 @@ export function NotificationCenterPage({
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-amber-400 to-yellow-400 text-slate-950 text-xs font-bold hover:from-amber-300 hover:to-yellow-300 cursor-pointer whitespace-nowrap"
                 >
                   <BellRing className="w-3.5 h-3.5" />
-                  <span>Uji Notif Absensi + Suara</span>
+                  <span>Uji Notif + Nada Dering</span>
                 </button>
               </>
             )}
