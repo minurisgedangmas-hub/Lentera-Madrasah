@@ -26,8 +26,9 @@ self.addEventListener('message', (event) => {
       renotify: true,
       silent: Boolean(p.silent),
       requireInteraction: Boolean(p.requireInteraction),
-      vibrate: [240, 100, 240],
+      vibrate: Array.isArray(p.vibrate) && p.vibrate.length > 0 ? p.vibrate : [240, 100, 240],
       data: { url: p.url || '/?tab=notifikasi' },
+      ...(Array.isArray(p.actions) && p.actions.length > 0 ? { actions: p.actions } : {}),
     };
     event.waitUntil(self.registration.showNotification(title, options).catch(() => {}));
   }
