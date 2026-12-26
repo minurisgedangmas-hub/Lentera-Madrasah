@@ -12,6 +12,7 @@ import {
   type DocumentData,
   type DocumentReference,
 } from 'firebase-admin/firestore';
+import { registerPushRoutes } from './server/pushManager.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BOOTSTRAP_ADMIN_EMAIL = 'hagoyalitu@gmail.com';
@@ -1629,6 +1630,8 @@ function createApp() {
       res.status(status).json({ error: message });
     }
   });
+
+  registerPushRoutes(app, adminAuth, __dirname);
 
   return app;
 }
