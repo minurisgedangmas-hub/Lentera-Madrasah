@@ -173,7 +173,7 @@ service cloud.firestore {
     // =========================================================================
     function isValidUser(data) {
       return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'linkedStudentIds', 'classIds', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'linkedStudentIds', 'classIds', 'assignedSubjects', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'linkedStudentIds', 'classIds', 'assignedSubjects', 'lastLogin', 'createdAt', 'updatedAt']) &&
         isValidId(data.uid) &&
         isBoundedString(data.email, 3, 160) &&
         isBoundedString(data.displayName, 1, 100) &&
@@ -181,6 +181,7 @@ service cloud.firestore {
         isBoundedStringList(data.linkedStudentIds, 10) &&
         isBoundedStringList(data.classIds, 15) &&
         (!('assignedSubjects' in data) || isBoundedStringList(data.assignedSubjects, 20)) &&
+        (!('lastLogin' in data) || data.lastLogin is timestamp) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -294,7 +295,7 @@ service cloud.firestore {
         isValidId(data.classId) &&
         isBoundedString(data.className, 1, 60) &&
         isBoundedString(data.subject, 2, 60) &&
-        data.assessmentType in ['Tugas', 'UH', 'UTS', 'UAS', 'Praktik'] &&
+        data.assessmentType in ['Tugas', 'UH', 'STS', 'UTS', 'SAS', 'UAS', 'TKA', 'Praktik'] &&
         isBoundedString(data.title, 2, 120) &&
         (data.score is int || data.score is float) && data.score >= 0 && data.score <= 100 &&
         (data.maxScore is int || data.maxScore is float) && data.maxScore == 100 &&
@@ -678,10 +679,11 @@ service cloud.firestore {
 
     function isValidLmsExam(data) {
       return data.keys().hasAll(['id', 'title', 'subject', 'classId', 'className', 'durationMinutes', 'startTime', 'endTime', 'passingScore', 'questions', 'isPublished', 'createdBy', 'createdByName', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['id', 'title', 'subject', 'classId', 'className', 'durationMinutes', 'startTime', 'endTime', 'passingScore', 'questions', 'randomizeQuestions', 'randomizeOptions', 'isPublished', 'teacherUids', 'createdBy', 'createdByName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'title', 'subject', 'examType', 'classId', 'className', 'durationMinutes', 'startTime', 'endTime', 'passingScore', 'questions', 'randomizeQuestions', 'randomizeOptions', 'isPublished', 'teacherUids', 'createdBy', 'createdByName', 'createdAt', 'updatedAt']) &&
         isValidId(data.id) &&
         isBoundedString(data.title, 2, 140) &&
         isBoundedString(data.subject, 2, 60) &&
+        (!('examType' in data) || data.examType in ['Sumatif Harian', 'STS', 'SAS', 'SAT', 'TKA', 'Try Out TKA', 'Ujian Madrasah']) &&
         isBoundedString(data.classId, 0, 128) &&
         isBoundedString(data.className, 1, 60) &&
         data.durationMinutes is int && data.durationMinutes >= 5 && data.durationMinutes <= 300 &&
@@ -1044,6 +1046,38 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidOperatorTask(data) {
+      return data.keys().hasAll(['id', 'title', 'notes', 'deadlineDate', 'status', 'reminderEnabled', 'reminderDate', 'reminderTime', 'createdBy', 'createdByName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'title', 'notes', 'deadlineDate', 'status', 'reminderEnabled', 'reminderDate', 'reminderTime', 'createdBy', 'createdByName', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isBoundedString(data.title, 2, 160) &&
+        isBoundedString(data.notes, 0, 500) &&
+        data.deadlineDate is string && data.deadlineDate.size() == 10 && data.deadlineDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        data.status in ['Belum', 'Sedang Dikerjakan', 'Selesai'] &&
+        data.reminderEnabled is bool &&
+        data.reminderDate is string && (data.reminderDate.size() == 0 || (data.reminderDate.size() == 10 && data.reminderDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'))) &&
+        data.reminderTime is string && (data.reminderTime.size() == 0 || (data.reminderTime.size() == 5 && data.reminderTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$'))) &&
+        isValidId(data.createdBy) &&
+        isBoundedString(data.createdByName, 1, 100) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDriveLink(data) {
+      return data.keys().hasAll(['id', 'title', 'url', 'category', 'notes', 'isPinned', 'createdBy', 'createdByName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'title', 'url', 'category', 'notes', 'isPinned', 'createdBy', 'createdByName', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isBoundedString(data.title, 2, 140) &&
+        data.url is string && data.url.size() >= 10 && data.url.size() <= 1000 && data.url.matches('^https?://.+') &&
+        data.category in ['Arsip Madrasah', 'Keuangan & BOS', 'Akademik & Kurikulum', 'EMIS & Data', 'Surat & SK', 'Dokumentasi', 'Lainnya'] &&
+        isBoundedString(data.notes, 0, 300) &&
+        data.isPinned is bool &&
+        isValidId(data.createdBy) &&
+        isBoundedString(data.createdByName, 1, 100) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // =========================================================================
     // Collection Rules
     // =========================================================================
@@ -1111,6 +1145,7 @@ service cloud.firestore {
         incoming().uid == userId &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
+        (!('lastLogin' in incoming()) || incoming().lastLogin == request.time) &&
         (
           (
             isOwner(userId) &&
@@ -1135,6 +1170,7 @@ service cloud.firestore {
         incoming().email == existing().email &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
+        (!('lastLogin' in incoming().diff(existing()).affectedKeys()) || incoming().lastLogin == request.time) &&
         (
           isAdmin() ||
           (
@@ -1145,15 +1181,16 @@ service cloud.firestore {
           (
             isOwner(userId) &&
             matchesRoleInvite(incoming()) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'linkedStudentIds', 'classIds', 'assignedSubjects', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'linkedStudentIds', 'classIds', 'assignedSubjects', 'lastLogin', 'updatedAt'])
           ) ||
           (
             isOwner(userId) &&
             incoming().role == existing().role &&
             incoming().linkedStudentIds == existing().linkedStudentIds &&
             incoming().classIds == existing().classIds &&
+            (('assignedSubjects' in existing()) == ('assignedSubjects' in incoming())) &&
             (!('assignedSubjects' in existing()) || incoming().assignedSubjects == existing().assignedSubjects) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'lastLogin', 'updatedAt'])
           )
         );
       allow delete: if isValidId(userId) && (isAdmin() || (isTeacher() && existing().role == 'siswa'));
@@ -1669,7 +1706,7 @@ service cloud.firestore {
             isAssignedToClass(incoming().classId)
           )
         ) &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subject', 'classId', 'className', 'durationMinutes', 'startTime', 'endTime', 'passingScore', 'questions', 'randomizeQuestions', 'randomizeOptions', 'isPublished', 'teacherUids', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subject', 'examType', 'classId', 'className', 'durationMinutes', 'startTime', 'endTime', 'passingScore', 'questions', 'randomizeQuestions', 'randomizeOptions', 'isPublished', 'teacherUids', 'updatedAt']);
       allow delete: if isValidId(examId) && (isAdmin() || (isTeacher() && (existing().createdBy == request.auth.uid || (('teacherUids' in existing()) && (request.auth.uid in existing().teacherUids)))));
     }
 
@@ -2442,6 +2479,55 @@ service cloud.firestore {
           )
         )
       );
+    }
+
+    match /operatorTasks/{taskId} {
+      allow get: if isValidId(taskId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(taskId) &&
+        isAdmin() &&
+        isValidOperatorTask(incoming()) &&
+        incoming().id == taskId &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(taskId) &&
+        isAdmin() &&
+        isValidOperatorTask(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdByName == existing().createdByName &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'notes', 'deadlineDate', 'status',
+          'reminderEnabled', 'reminderDate', 'reminderTime', 'updatedAt'
+        ]);
+      allow delete: if isValidId(taskId) && isAdmin();
+    }
+
+    match /driveLinks/{linkId} {
+      allow get: if isValidId(linkId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(linkId) &&
+        isAdmin() &&
+        isValidDriveLink(incoming()) &&
+        incoming().id == linkId &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(linkId) &&
+        isAdmin() &&
+        isValidDriveLink(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdByName == existing().createdByName &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'url', 'category', 'notes', 'isPinned', 'updatedAt'
+        ]);
+      allow delete: if isValidId(linkId) && isAdmin();
     }
   }
 }
