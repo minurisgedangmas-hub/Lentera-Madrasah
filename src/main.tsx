@@ -4,23 +4,32 @@ import App from './App.tsx';
 import './index.css';
 
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-  // Clean up any stale dev-sw.js registrations (or all SWs in dev mode)
-  navigator.serviceWorker
-    .getRegistrations()
-    .then((registrations) => {
-      for (const reg of registrations) {
-        const scriptUrl =
-          reg.active?.scriptURL || reg.waiting?.scriptURL || reg.installing?.scriptURL || '';
-        if (!import.meta.env.PROD || scriptUrl.includes('dev-sw.js')) {
-          void reg.unregister();
+  if (!import.meta.env.PROD) {
+    // In dev/preview, remove stale Vite/Workbox SWs and register lightweight notification SW directly
+    navigator.serviceWorker
+      .getRegistrations()
+      .then(async (registrations) => {
+        let hasNotifSw = false;
+        for (const reg of registrations) {
+          const scriptUrl =
+            reg.active?.scriptURL || reg.waiting?.scriptURL || reg.installing?.scriptURL || '';
+          if (scriptUrl.includes('sw-notifications.js')) {
+            hasNotifSw = true;
+            void reg.update().catch(() => {});
+          } else if (scriptUrl.includes('dev-sw.js') || scriptUrl.endsWith('/sw.js')) {
+            await reg.unregister().catch(() => {});
+          }
         }
-      }
-    })
-    .catch(() => {
-      // Ignore cleanup errors
-    });
-
-  if (import.meta.env.PROD) {
+        if (!hasNotifSw) {
+          await navigator.serviceWorker
+            .register('/sw-notifications.js', {scope: '/'})
+            .catch(() => {});
+        }
+      })
+      .catch(() => {
+        // Ignore cleanup errors
+      });
+  } else {
     let refreshing = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (refreshing) return;

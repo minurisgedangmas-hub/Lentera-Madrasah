@@ -7,6 +7,10 @@ import {
   getRingtoneSettings,
   preloadCustomRingtones,
 } from './customRingtoneStore';
+import {
+  ensureWebPushSubscribed,
+  syncSwSessionState,
+} from './webPushClient';
 
 const BASE_DOCUMENT_TITLE =
   'Lentera Madrasah — Portal Akademik Terpadu Madrasah Ibtidaiyah (MI)';
@@ -66,6 +70,19 @@ export function initNotificationAudioUnlock(): void {
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', handleVisibility, { passive: true });
   }
+  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('message', (event) => {
+      const data = event?.data as { type?: string; payload?: { kind?: string; silent?: boolean } } | null;
+      if (!data || data.type !== 'PUSH_RECEIVED' || !data.payload) return;
+      if (data.payload.silent) return;
+      const kind = (data.payload.kind || 'default') as NotificationSoundKind;
+      if (kind === 'alarm') {
+        startReminderRingtone({ maxDurationMs: 25000 });
+      } else {
+        playNotificationChime(kind);
+      }
+    });
+  }
 }
 
 export function markLocalAttendanceRecord(attId: string, status: string): void {
@@ -121,6 +138,10 @@ export function setExternalNotifEnabled(enabled: boolean): void {
     window.localStorage.setItem(EXTERNAL_NOTIF_PREF_KEY, enabled ? 'true' : 'false');
   } catch {
     // Ignore storage quota / privacy mode failures
+  }
+  void syncSwSessionState({ loggedIn: true, externalNotifEnabled: enabled });
+  if (enabled) {
+    void ensureWebPushSubscribed();
   }
 }
 
@@ -752,6 +773,7 @@ export async function requestBrowserNotificationPermission(): Promise<
     const result = await Notification.requestPermission();
     if (result === 'granted') {
       setExternalNotifEnabled(true);
+      await ensureWebPushSubscribed();
       playNotificationChime('absensi');
     }
     return result;

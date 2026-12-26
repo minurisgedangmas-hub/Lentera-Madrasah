@@ -19,6 +19,10 @@ import {
   startReminderRingtone,
   stopReminderRingtone,
 } from '../utils/externalNotifications';
+import {
+  snoozeServerOperatorTask,
+  syncSwAndServerOperatorTasks,
+} from '../utils/webPushClient';
 
 interface OperatorTaskAlarmMonitorProps {
   tasks: OperatorTaskRecord[];
@@ -191,6 +195,7 @@ export function OperatorTaskAlarmMonitor({
   }, [triggerAlarm]);
 
   useEffect(() => {
+    void syncSwAndServerOperatorTasks(tasks);
     checkDueReminders();
     const timer = window.setInterval(checkDueReminders, 15000);
     const handleVisibility = () => {
@@ -250,6 +255,7 @@ export function OperatorTaskAlarmMonitor({
       const untilMs = Date.now() + minutes * 60 * 1000;
       alarm.tasks.forEach((task) => {
         snoozeMap[buildReminderKey(task)] = untilMs;
+        void snoozeServerOperatorTask(task, minutes);
       });
       writeJsonMap(window.localStorage, SNOOZE_STORAGE_KEY, snoozeMap);
     }

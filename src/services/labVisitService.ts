@@ -23,6 +23,7 @@ import {
   LabVisitRecord,
   StudentRecord,
 } from '../types/school';
+import { dispatchBackgroundPush } from '../utils/webPushClient';
 
 export const DEFAULT_LAB_SESSIONS: Array<{
   id: string;
@@ -306,6 +307,16 @@ export async function submitLabVisitRequest(params: {
 
   try {
     await batch.commit();
+    void dispatchBackgroundPush({
+      title: `Pengajuan Kunjungan Lab · ${clampString(student.fullName, 60)}`,
+      message: `${clampString(student.fullName, 50)} (${clampString(student.className, 30)}) mengajukan ${clampString(session.sessionName, 50)} tanggal ${visitDate}.`,
+      targetRoles: ['admin'],
+      includeAdmin: true,
+      excludeSelf: true,
+      kind: 'pengumuman',
+      tag: `labv_${id}`,
+      url: '/?tab=kunjungan_lab',
+    });
     return id;
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `labVisits/${id}`);
@@ -454,6 +465,24 @@ export async function reviewLabVisitRequest(params: {
     }
 
     await batch.commit();
+    if (ID_PATTERN.test(visit.studentUid)) {
+      const pushTitle =
+        status === 'Diterima'
+          ? `Kunjungan Lab Diterima · ${targetSessionName}`
+          : `Kunjungan Lab Ditolak · ${visit.visitDate}`;
+      const pushMessage =
+        status === 'Diterima'
+          ? `Pendaftaran kunjungan Lab tanggal ${visit.visitDate} (${targetSessionTime}, ${targetLabRoom}) telah DITERIMA.${cleanAdminNote ? ` Catatan: ${cleanAdminNote}` : ''}`
+          : `Permohonan kunjungan Lab tanggal ${visit.visitDate} (${targetSessionName}) tidak disetujui.${cleanAdminNote ? ` Alasan: ${cleanAdminNote}` : ''}`;
+      void dispatchBackgroundPush({
+        title: clampString(pushTitle, LIMITS.NOTIFICATION_TITLE_MAX),
+        message: clampString(pushMessage, LIMITS.NOTIFICATION_MESSAGE_MAX),
+        targetUids: [visit.studentUid],
+        kind: 'pengumuman',
+        tag: `labv_rev_${visit.id}`,
+        url: '/?tab=kunjungan_lab',
+      });
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `labVisits/${visit.id}`);
   }

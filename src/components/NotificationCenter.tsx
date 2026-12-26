@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Bell,
   BellRing,
   BookOpen,
   CalendarCheck,
   Check,
+  Clock,
   Megaphone,
   Music,
   Smartphone,
@@ -27,6 +28,11 @@ import {
   showExternalSystemNotification,
   syncAppBadge,
 } from '../utils/externalNotifications';
+import {
+  ensureWebPushSubscribed,
+  getWebPushStatus,
+  sendTestBackgroundPush,
+} from '../utils/webPushClient';
 
 function isNotifRead(n: NotificationRecord, uid: string): boolean {
   if (n.isBroadcast) {
@@ -271,9 +277,32 @@ export function NotificationCenterPage({
   const [permission, setPermission] = useState(() => getBrowserNotificationPermission());
   const [externalEnabled, setExternalEnabled] = useState(() => isExternalNotifEnabled());
   const [soundEnabled, setSoundEnabled] = useState(() => isExternalSoundEnabled());
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushSupported, setPushSupported] = useState(true);
+  const [testingDelayedPush, setTestingDelayedPush] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const badgeSupported = isAppBadgeSupported();
   const uid = firebaseUser?.uid || '';
+
+  const refreshPushStatus = async () => {
+    const status = await getWebPushStatus();
+    setPermission(status.permission);
+    setPushSupported(status.supported);
+    setPushSubscribed(status.subscribed);
+  };
+
+  useEffect(() => {
+    void refreshPushStatus();
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshPushStatus();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [uid]);
 
   const unreadTotal = notifications.filter((n) => !isNotifRead(n, uid)).length;
 
@@ -292,6 +321,9 @@ export function NotificationCenterPage({
     setPermission(result);
     if (result === 'granted') {
       setExternalEnabled(true);
+      setExternalNotifEnabled(true);
+      const subscribed = await ensureWebPushSubscribed();
+      await refreshPushStatus();
       await syncAppBadge(unreadTotal);
       await showExternalSystemNotification(
         {
@@ -299,13 +331,15 @@ export function NotificationCenterPage({
           message:
             unreadTotal > 0
               ? `Notifikasi aktif! Saat ini ada ${unreadTotal} pemberitahuan belum dibaca.`
-              : 'Notifikasi perangkat aktif. Pemberitahuan absensi & info baru akan muncul di luar aplikasi.',
+              : 'Notifikasi perangkat aktif 24 jam selama Anda tidak logout, meski aplikasi ditutup.',
           soundKind: 'absensi',
         },
         unreadTotal
       );
       setStatusMessage(
-        'Izin notifikasi perangkat & suara peringatan aktif! Notifikasi pantau absensi, nilai, dan pengumuman akan muncul di luar aplikasi.'
+        subscribed
+          ? 'Izin notifikasi & Push Latar Belakang 24 jam aktif! Notifikasi tetap masuk meski aplikasi ditutup selama tidak logout.'
+          : 'Izin notifikasi browser aktif! Pemberitahuan pantau absensi, nilai, dan pengumuman akan muncul di luar aplikasi.'
       );
     } else if (result === 'denied') {
       setStatusMessage(
@@ -318,13 +352,27 @@ export function NotificationCenterPage({
     }
   };
 
-  const handleToggleExternal = (next: boolean) => {
+  const handleReconnectBackgroundPush = async () => {
+    const ok = await ensureWebPushSubscribed();
+    await refreshPushStatus();
+    setStatusMessage(
+      ok
+        ? 'Koneksi Push Latar Belakang 24 jam berhasil diaktifkan! Notifikasi tetap masuk selama Anda tidak logout.'
+        : 'Belum dapat menyambungkan Web Push pada browser/konteks ini. Pastikan izin notifikasi aktif dan bukan mode pratinjau terbatas.'
+    );
+  };
+
+  const handleToggleExternal = async (next: boolean) => {
     setExternalEnabled(next);
     setExternalNotifEnabled(next);
+    if (next) {
+      await ensureWebPushSubscribed();
+    }
+    await refreshPushStatus();
     setStatusMessage(
       next
-        ? 'Notifikasi perangkat otomatis saat ada absensi / info baru diaktifkan.'
-        : 'Notifikasi popup perangkat dimatikan (angka lencana ikon tetap disinkronkan).'
+        ? 'Notifikasi perangkat otomatis & push latar belakang (selama tidak logout) diaktifkan.'
+        : 'Notifikasi popup perangkat dimatikan sementara hingga Anda mengaktifkannya kembali.'
     );
   };
 
@@ -358,6 +406,26 @@ export function NotificationCenterPage({
         ? `Notifikasi absensi luar aplikasi & nada suara (${testCount}) berhasil dikirim!`
         : 'Tidak dapat menampilkan notifikasi perangkat dari konteks ini. Pastikan izin notifikasi browser aktif dan aplikasi dibuka di tab penuh / terinstal (PWA).'
     );
+  };
+
+  const handleTestDelayedBackgroundPush = async () => {
+    setTestingDelayedPush(true);
+    try {
+      const res = await sendTestBackgroundPush(5);
+      await refreshPushStatus();
+      if (res.ok) {
+        setStatusMessage(
+          'Uji Push Latar Belakang dijadwalkan 5 detik lagi! Silakan tutup/minimalkan tab atau aplikasi sekarang — notifikasi akan tetap masuk selama tidak logout.'
+        );
+      } else {
+        setStatusMessage(
+          res.error ||
+            'Gagal menjadwalkan uji push latar belakang. Pastikan izin notifikasi aktif dan browser mendukung Web Push.'
+        );
+      }
+    } finally {
+      setTestingDelayedPush(false);
+    }
   };
 
   return (
@@ -436,9 +504,24 @@ export function NotificationCenterPage({
                     ? 'Browser Tidak Mendukung'
                     : 'Belum Diaktifkan'}
                 </span>
+                {permission === 'granted' && pushSupported && (
+                  <span
+                    className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-md ${
+                      externalEnabled && pushSubscribed
+                        ? 'bg-teal-500/25 text-teal-100 border border-teal-400/40'
+                        : 'bg-amber-400/20 text-amber-200 border border-amber-300/35'
+                    }`}
+                  >
+                    {externalEnabled && pushSubscribed
+                      ? 'Push 24 Jam Aktif (Selama Tidak Logout)'
+                      : externalEnabled
+                      ? 'Push Latar Belakang Belum Terhubung'
+                      : 'Notif Latar Belakang Dijeda'}
+                  </span>
+                )}
               </div>
               <p className="text-xs sm:text-sm text-[#D4E7E0] mt-1 leading-relaxed">
-                Saat aplikasi sudah diinstal (PWA) ke layar utama HP atau desktop, notifikasi pantau absensi, nilai, dan pengumuman akan muncul langsung di luar aplikasi disertai nada suara serta angka lencana pada ikon aplikasi.
+                Selama Anda tidak menekan Keluar (Logout), notifikasi pengumuman, pantau absensi, nilai, pesan, dan alarm tugas operator tetap aktif dikirim ke perangkat meski aplikasi atau tab browser ditutup.
               </p>
             </div>
           </div>
@@ -483,7 +566,7 @@ export function NotificationCenterPage({
               <>
                 <button
                   type="button"
-                  onClick={() => handleToggleExternal(!externalEnabled)}
+                  onClick={() => void handleToggleExternal(!externalEnabled)}
                   className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
                     externalEnabled
                       ? 'bg-emerald-600 text-white border-emerald-400 hover:bg-emerald-500'
@@ -492,6 +575,16 @@ export function NotificationCenterPage({
                 >
                   <span>Notif Otomatis: {externalEnabled ? 'Aktif' : 'Nonaktif'}</span>
                 </button>
+                {externalEnabled && pushSupported && !pushSubscribed && (
+                  <button
+                    type="button"
+                    onClick={() => void handleReconnectBackgroundPush()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold border border-teal-400 cursor-pointer whitespace-nowrap"
+                  >
+                    <BellRing className="w-3.5 h-3.5" />
+                    <span>Sambungkan Push 24 Jam</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={handleTestNotification}
@@ -500,6 +593,19 @@ export function NotificationCenterPage({
                   <BellRing className="w-3.5 h-3.5" />
                   <span>Uji Notif + Nada Dering</span>
                 </button>
+                {pushSupported && externalEnabled && (
+                  <button
+                    type="button"
+                    disabled={testingDelayedPush}
+                    onClick={() => void handleTestDelayedBackgroundPush()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0B3A2C] hover:bg-[#104A39] text-emerald-100 border border-emerald-400/50 text-xs font-semibold cursor-pointer whitespace-nowrap disabled:opacity-60"
+                  >
+                    <Clock className="w-3.5 h-3.5" />
+                    <span>
+                      {testingDelayedPush ? 'Menjadwalkan...' : 'Uji Push (Tutup App 5 Detik)'}
+                    </span>
+                  </button>
+                )}
               </>
             )}
           </div>
@@ -513,7 +619,8 @@ export function NotificationCenterPage({
               : 'Perangkat menampilkan lencana melalui notifikasi aktif / judul tab browser.'}
           </p>
           <p>
-            <strong className="text-[#F3D88B]">Catatan Penting:</strong> Notifikasi &amp; angka ikon berjalan real-time selama aplikasi terpasang/terbuka di latar belakang; agar masuk saat aplikasi tertutup penuh 24 jam dibutuhkan server Push (FCM).
+            <strong className="text-[#F3D88B]">Mode Aktif Terus (Tanpa Buka Aplikasi):</strong>{' '}
+            Selama Anda tidak menekan Keluar / Logout, layanan Web Push menjaga notifikasi &amp; alarm operator tetap aktif 24 jam penuh meski tab ditutup. Saat Logout, push langsung dihentikan otomatis.
           </p>
         </div>
 

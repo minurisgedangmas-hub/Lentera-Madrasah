@@ -117,6 +117,21 @@ import {
   normalizeClassKey,
   type ParsedStudentInput,
 } from '../utils/studentExcel';
+import { dispatchBackgroundPush } from '../utils/webPushClient';
+
+function mapAudienceToPushRoles(audience: TargetAudience): string[] {
+  switch (audience) {
+    case 'Guru':
+      return ['guru'];
+    case 'Siswa':
+      return ['siswa'];
+    case 'Orang Tua':
+      return ['orangtua'];
+    case 'Semua':
+    default:
+      return ['ALL'];
+  }
+}
 
 const GRADE_LEVEL_TO_ATTENDANCE_LEVEL: Record<string, AttendanceClassLevel> = {
   I: 'Kelas 1',
@@ -1352,6 +1367,14 @@ export async function recordAttendanceBatchWithNotifications(input: {
     }
   };
 
+  const pendingPushItems: Array<{
+    targetUids: string[];
+    title: string;
+    message: string;
+    kind: string;
+    tag: string;
+  }> = [];
+
   try {
     for (const entry of input.entries) {
       const attId = `att_${safeDate.replace(/-/g, '')}_${entry.student.id.slice(0, 32)}`;
@@ -1426,6 +1449,24 @@ export async function recordAttendanceBatchWithNotifications(input: {
       studentsInBatch += 1;
 
       if (shouldNotify) {
+        const pushUids = recipientTargets.filter((u) => u !== input.teacherUid);
+        const notifTitle = clampString(`Absensi ${entry.status} · ${safeStudentName}`, LIMITS.NOTIFICATION_TITLE_MAX);
+        const notifMessage = clampString(
+          `Kehadiran tanggal ${safeDate} (${safeClassName}): ${entry.status}.${notes ? ` Keterangan: ${notes}` : ''}`,
+          LIMITS.NOTIFICATION_MESSAGE_MAX
+        );
+        if (pushUids.length > 0) {
+          pendingPushItems.push({
+            targetUids: pushUids,
+            title: notifTitle,
+            message: notifMessage,
+            kind:
+              entry.status === 'Alpha' || entry.status === 'Sakit' || entry.status === 'Izin'
+                ? 'absensi_alert'
+                : 'absensi',
+            tag: `att_${attId}_${entry.status}`,
+          });
+        }
         for (const recipientUid of recipientTargets) {
           const notifId = makeDocId('ntf');
           batch.set(doc(db, 'notifications', notifId), {
@@ -1433,11 +1474,8 @@ export async function recordAttendanceBatchWithNotifications(input: {
             recipientUid,
             isBroadcast: false,
             type: 'absensi',
-            title: clampString(`Absensi ${entry.status} · ${safeStudentName}`, LIMITS.NOTIFICATION_TITLE_MAX),
-            message: clampString(
-              `Kehadiran tanggal ${safeDate} (${safeClassName}): ${entry.status}.${notes ? ` Keterangan: ${notes}` : ''}`,
-              LIMITS.NOTIFICATION_MESSAGE_MAX
-            ),
+            title: notifTitle,
+            message: notifMessage,
             studentId: entry.student.id,
             studentName: safeStudentName,
             relatedId: attId,
@@ -1455,6 +1493,19 @@ export async function recordAttendanceBatchWithNotifications(input: {
 
     if (opsInBatch > 0) {
       await batch.commit();
+    }
+
+    if (pendingPushItems.length > 0) {
+      for (const item of pendingPushItems.slice(0, 40)) {
+        void dispatchBackgroundPush({
+          title: item.title,
+          message: item.message,
+          targetUids: item.targetUids,
+          kind: item.kind,
+          tag: item.tag,
+          url: '/?tab=absensi',
+        });
+      }
     }
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'attendance');
@@ -1524,6 +1575,18 @@ export async function publishAnnouncementWithNotification(input: {
 
   try {
     await batch.commit();
+    if (isPublished) {
+      void dispatchBackgroundPush({
+        title: `Pengumuman ${input.category}: ${title}`.slice(0, LIMITS.NOTIFICATION_TITLE_MAX),
+        message: content.slice(0, LIMITS.NOTIFICATION_MESSAGE_MAX),
+        targetRoles: mapAudienceToPushRoles(input.targetAudience),
+        includeAdmin: true,
+        excludeSelf: true,
+        kind: 'pengumuman',
+        tag: `ann_${annId}`,
+        url: '/?tab=pengumuman',
+      });
+    }
     return annId;
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `announcements/${annId}`);
@@ -1591,6 +1654,16 @@ export async function updateAnnouncementRecord(
         updatedAt: serverTimestamp(),
       });
       await batch.commit();
+      void dispatchBackgroundPush({
+        title: `Pembaruan Info: ${cleanTitle}`.slice(0, LIMITS.NOTIFICATION_TITLE_MAX),
+        message: cleanContent.slice(0, LIMITS.NOTIFICATION_MESSAGE_MAX),
+        targetRoles: mapAudienceToPushRoles(input.targetAudience),
+        includeAdmin: true,
+        excludeSelf: true,
+        kind: 'pengumuman',
+        tag: `ann_upd_${ann.id}`,
+        url: '/?tab=pengumuman',
+      });
     } else {
       await updateDoc(doc(db, 'announcements', ann.id), {
         title: cleanTitle,
@@ -3519,6 +3592,7 @@ export async function syncExamSubmissionsToGrades(input: {
 
   const studentMap = new Map(allStudents.map((s) => [s.id, s]));
   const batch = writeBatch(db);
+  const recipientUidSet = new Set<string>();
   let syncCount = 0;
 
   for (const sub of submissions) {
@@ -3529,12 +3603,17 @@ export async function syncExamSubmissionsToGrades(input: {
     const parentUids = Array.isArray(studentRecord?.parentUids)
       ? studentRecord.parentUids.slice(0, 4).map((u) => clampString(u, 128))
       : [];
+    const safeStudentUid = clampString(sub.studentUid || '', 128);
+    if (safeStudentUid) recipientUidSet.add(safeStudentUid);
+    for (const pUid of parentUids) {
+      if (pUid) recipientUidSet.add(pUid);
+    }
 
     batch.set(doc(db, 'grades', gradeId), {
       id: gradeId,
       studentId: safeStudentId,
       studentName: clampString(sub.studentName, 100),
-      studentUid: clampString(sub.studentUid || '', 128),
+      studentUid: safeStudentUid,
       parentUids,
       classId: sanitizeIdToken(studentRecord?.classId || exam.classId, 'class_all'),
       className: clampString(studentRecord?.className || exam.className, 60),
@@ -3571,6 +3650,17 @@ export async function syncExamSubmissionsToGrades(input: {
 
   try {
     await batch.commit();
+    const targetUids = Array.from(recipientUidSet).filter(Boolean);
+    for (let i = 0; i < targetUids.length; i += 80) {
+      void dispatchBackgroundPush({
+        title: `Nilai Ujian CBT Dirilis · ${exam.subject}`,
+        message: `Hasil Ujian CBT "${exam.title}" telah masuk ke Buku Nilai Akademik.`,
+        targetUids: targetUids.slice(i, i + 80),
+        kind: 'nilai',
+        tag: `cbt_sync_${exam.id}`,
+        url: '/?tab=nilai',
+      });
+    }
     return syncCount;
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, 'grades/batch_sync');
@@ -4654,18 +4744,20 @@ export async function createGradeRecord(input: {
     : [];
 
   try {
+    const safeScore = Math.max(0, Math.min(100, Math.round(Number(input.score) || 0)));
+    const safeStudentUid = clampString(input.student.studentUid || '', 128);
     await setDoc(doc(db, 'grades', id), {
       id,
       studentId: sanitizeIdToken(input.student.id, ''),
       studentName: clampString(input.student.fullName, 100),
-      studentUid: clampString(input.student.studentUid || '', 128),
+      studentUid: safeStudentUid,
       parentUids,
       classId: sanitizeIdToken(input.classId, 'class_all'),
       className: clampString(input.className, 60),
       subject: clampString(input.subject, 60),
       assessmentType: input.assessmentType,
       title: clampString(input.title, 120),
-      score: Math.max(0, Math.min(100, Math.round(Number(input.score) || 0))),
+      score: safeScore,
       maxScore: 100,
       notes: clampString(input.notes || '', 400),
       semester: input.semester,
@@ -4675,6 +4767,17 @@ export async function createGradeRecord(input: {
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    const pushTargets = Array.from(new Set([safeStudentUid, ...parentUids].filter(Boolean)));
+    if (pushTargets.length > 0) {
+      void dispatchBackgroundPush({
+        title: `Nilai Baru · ${clampString(input.subject, 40)} (${input.assessmentType})`,
+        message: `${clampString(input.student.fullName, 60)}: ${clampString(input.title, 80)} — Skor ${safeScore}/100.`,
+        targetUids: pushTargets,
+        kind: 'nilai',
+        tag: `grade_${id}`,
+        url: '/?tab=nilai',
+      });
+    }
     return id;
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path);

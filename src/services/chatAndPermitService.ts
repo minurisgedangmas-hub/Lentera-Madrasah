@@ -17,6 +17,7 @@ import {
   StudentGroupCategory,
 } from '../types/chatAndPermit';
 import { StudentRecord } from '../types/school';
+import { dispatchBackgroundPush } from '../utils/webPushClient';
 
 export async function submitParentPermitRequest(input: {
   student: StudentRecord;
@@ -51,6 +52,17 @@ export async function submitParentPermitRequest(input: {
       reviewedByName: '',
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
+    });
+    void dispatchBackgroundPush({
+      title: `Pengajuan ${input.status} · ${clampString(input.student.fullName, 60)}`,
+      message: `${clampString(input.parentName || 'Orang Tua', 60)} mengajukan ${input.status} (${input.student.className}) tanggal ${input.date || todayIsoDate()}.`,
+      targetRoles: ['guru'],
+      targetClassId: input.student.classId,
+      includeAdmin: true,
+      excludeSelf: true,
+      kind: 'absensi_alert',
+      tag: `permit_req_${permitId}`,
+      url: '/?tab=ruang_guru_chat&sub=permits',
     });
     return permitId;
   } catch (err) {
@@ -217,6 +229,16 @@ export async function reviewParentPermitRequest(input: {
 
   try {
     await batch.commit();
+    if (cleanRecipients.length > 0) {
+      void dispatchBackgroundPush({
+        title: notifTitle,
+        message: notifMessage,
+        targetUids: cleanRecipients,
+        kind: 'absensi',
+        tag: `permit_rev_${input.permit.id}`,
+        url: '/?tab=perizinan',
+      });
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
@@ -243,6 +265,16 @@ export async function sendClassChatMessage(input: {
       message: clampString(input.message, 1000),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
+    });
+    void dispatchBackgroundPush({
+      title: `Pesan Kelas ${clampString(input.className, 40)} · ${clampString(input.senderName, 50)}`,
+      message: clampString(input.message, 180),
+      targetClassId: input.classId,
+      includeAdmin: true,
+      excludeSelf: true,
+      kind: 'default',
+      tag: `chat_cls_${input.classId}`,
+      url: '/?tab=ruang_guru_chat&sub=chat',
     });
     return msgId;
   } catch (err) {
@@ -503,6 +535,16 @@ export async function sendStudentGroupMessage(input: {
       message: cleanMsg,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
+    });
+    void dispatchBackgroundPush({
+      title: `Grup Belajar · ${clampString(input.senderName || 'Siswa', 50)}`,
+      message: cleanMsg.slice(0, 180),
+      targetClassId: clampString(input.classId, LIMITS.ID_MAX),
+      includeAdmin: true,
+      excludeSelf: true,
+      kind: 'default',
+      tag: `chat_grp_${cleanGroupId}`,
+      url: '/?tab=grup_chat_siswa',
     });
     return msgId;
   } catch (err) {

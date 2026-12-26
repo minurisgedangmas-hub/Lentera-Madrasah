@@ -43,6 +43,13 @@ import {
   normalizeNisnUsername,
 } from '../lib/validation';
 import { PortalPreviewMode, RoleInvite, UserProfile, UserRole } from '../types/school';
+import { stopAllCustomAudioPlayback } from '../utils/externalNotifications';
+import {
+  ensureWebPushSubscribed,
+  setCurrentPushUserMeta,
+  syncSwSessionState,
+  unregisterWebPushOnLogout,
+} from '../utils/webPushClient';
 
 const BOOTSTRAP_ADMIN_EMAIL = 'hagoyalitu@gmail.com';
 
@@ -259,6 +266,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       if (!user) {
         setProfile(null);
+        setCurrentPushUserMeta(null);
+        void syncSwSessionState({ loggedIn: false });
         setAuthReady(true);
         return;
       }
@@ -274,8 +283,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               if (data.role !== 'admin' && data.role !== 'pending') {
                 setPreviewMode(data.role);
               }
+              if (data.role !== 'pending') {
+                const pushMeta = {
+                  uid: user.uid,
+                  role: data.role,
+                  displayName: data.displayName || user.displayName || 'Pengguna',
+                  classIds: data.classIds || [],
+                  linkedStudentIds: data.linkedStudentIds || [],
+                };
+                setCurrentPushUserMeta(pushMeta);
+                void syncSwSessionState({ loggedIn: true, ...pushMeta });
+                void ensureWebPushSubscribed(pushMeta);
+              } else {
+                setCurrentPushUserMeta(null);
+                void syncSwSessionState({ loggedIn: false });
+              }
             } else {
               setProfile(null);
+              setCurrentPushUserMeta(null);
+              void syncSwSessionState({ loggedIn: false });
             }
             setAuthReady(true);
           },
@@ -546,6 +572,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = async () => {
     setAuthError(null);
+    stopAllCustomAudioPlayback();
+    await unregisterWebPushOnLogout();
     await firebaseSignOut(auth);
     setProfile(null);
   };
